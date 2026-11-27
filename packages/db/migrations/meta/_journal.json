@@ -29,6 +29,13 @@
       "when": 1796269198564,
       "tag": "0003_notification_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796756082136,
+      "tag": "0004_rate_limit",
+      "breakpoints": true
     }
   ]
 }
