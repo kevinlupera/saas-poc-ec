@@ -68,8 +68,9 @@ const pad = (n: number, width = 2) => String(n).padStart(width, '0')
 function wallClock(ms: number, f: Intl.DateTimeFormat) {
   const parts: Record<string, string> = {}
   for (const p of f.formatToParts(ms)) parts[p.type] = p.value
-  const [y, mo, d, h, mi, s] = ['year', 'month', 'day', 'hour', 'minute', 'second'].map((k) => Number(parts[k]))
-  return { y, mo, d, h, mi, s, weekday: WEEKDAYS.indexOf(parts.weekday), asUtc: Date.UTC(y, mo - 1, d, h, mi, s) }
+  const n = (type: string) => Number(parts[type])
+  const [y, mo, d, h, mi, s] = [n('year'), n('month'), n('day'), n('hour'), n('minute'), n('second')] as const
+  return { y, mo, d, h, mi, s, weekday: WEEKDAYS.indexOf(parts.weekday ?? ''), asUtc: Date.UTC(y, mo - 1, d, h, mi, s) }
 }
 
 /** Offset of the zone from UTC at instant `ms`, in milliseconds (local = UTC + offset). */
@@ -82,7 +83,7 @@ function parseLocal({ date, time }: LocalDateTime): number {
   const dm = DATE.exec(String(date))
   const tm = TIME.exec(String(time))
   if (!dm || !tm) throw new RangeError(`Invalid local date/time: ${String(date)} ${String(time)}`)
-  const [y, mo, d, h, mi, s] = [dm[1], dm[2], dm[3], tm[1], tm[2], tm[3] ?? '0'].map(Number)
+  const [y, mo, d, h, mi, s] = [Number(dm[1]), Number(dm[2]), Number(dm[3]), Number(tm[1]), Number(tm[2]), Number(tm[3] ?? 0)] as const
   const ms = Date.UTC(y, mo - 1, d, h, mi, s)
   const check = new Date(ms)
   if (h > 23 || mi > 59 || s > 59 || check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) {
