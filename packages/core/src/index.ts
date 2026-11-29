@@ -1,6 +1,7 @@
 export * from './domain/role.ts'
 export * from './domain/principal.ts'
 export * from './domain/platform.ts'
+export * from './domain/time.ts'
 export * from './application/errors.ts'
 export type * from './application/ports/in/authenticate-request.ts'
 export type * from './application/ports/in/authorize-action.ts'
