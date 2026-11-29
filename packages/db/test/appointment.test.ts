@@ -103,7 +103,7 @@ test('two concurrent transitions from the same state: exactly one applies', asyn
     const racing = Promise.all([repo.applyTransition(change(id, { actorId: 'first' })), repo2.applyTransition(change(id, { to: 'cancelled', actorId: 'second' }))])
     for (let i = 0; i < 100; i++) {
       const { rows } = await owner.query(
-        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = 'saas_app' AND wait_event_type = 'Lock'",
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = 'saas_app' AND datname = current_database() AND wait_event_type = 'Lock'",
       )
       if (rows[0].n >= 2) break
       await new Promise((r) => setTimeout(r, 20))
