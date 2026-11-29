@@ -67,7 +67,7 @@ Open decision: **how tools call the API on behalf of the user.** Forwarding the 
 - API keys belong to an organization and carry explicit scopes. Better Auth rejects client-set `permissions`; keys are created server-side (`POST /api/tenants/{tenantId}/api-keys`), and nobody can grant a scope they do not hold. Keys can never hold `apikeys:manage`.
 - MCP access tokens carry `tenant_id`: the consent is tied to the session's active organization (`postLogin.consentReferenceId`) and the claim is only emitted if the user is a member when the token is issued or refreshed. It is not proof of current membership: anything that uses `tenant_id` must still authorize against current membership (`authorizeAction`). There is no tenant picker yet: a user in several tenants authorizes the active one.
 - Tenant-scoped foreign keys include `tenant_id` (e.g. `schedule_rule (tenant_id, location_id) -> location (tenant_id, id)`): FK checks ignore RLS, so a bare id could point at another tenant's row.
-- Requests are logged as JSON with `tenantId` (including denied ones).
+- Requests are logged as JSON with `tenantId` (including denied ones). Log the pathname only, never query strings or config.
 
 ## Time
 
