@@ -69,6 +69,10 @@ Open decision: **how tools call the API on behalf of the user.** Forwarding the 
 - Audit tables are append-only, enforced in Postgres: `appointment_status_change` rejects UPDATE/DELETE/TRUNCATE with a trigger. Change an appointment's status only through the transition use case (`makeTransitionAppointment` in core, `makeAppointmentRepository` in db), which updates the status conditionally and writes the history row in one `withTenant` transaction.
 - Requests are logged as JSON with `tenantId` (including denied ones). Log the pathname only, never query strings or config.
 
+## Notifications
+
+Never send reminders inline: queue them with `createNotifications(db, { senders: { email: [primary, fallback] } }).enqueue(tenantId, { idempotencyKey, channel: 'email', to, subject, text, html, notBefore? })` (`@saas/auth`). The key is unique per tenant (e.g. `appointment:<id>:reminder-24h`); enqueueing it again returns the existing message. `process()` is one worker run: it claims due messages tenant by tenant (`withTenant`, `FOR UPDATE SKIP LOCKED` with a lease), tries the senders in order, logs every try in `notification_delivery` and retries with exponential backoff (`DEFAULT_RETRY_POLICY`) until the message is `sent` or `failed`. Scheduling `process()` (e.g. EventBridge on Lambda) and wiring it in the composition root are pending deployment follow-ups.
+
 ## Platform staff and 2FA
 
 Roles `superadmin`, `soporte`, `finanzas` live in core (`domain/platform.ts`). 2FA is mandatory: `resolvePlatformAccess` only grants a platform role when `twoFactorEnabled` is true; otherwise the principal gets `twoFactorRequired`. Soporte must never see full payment data: payment endpoints decide masking with `paymentVisibility(principal)`.
