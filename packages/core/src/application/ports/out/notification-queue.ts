@@ -1,0 +1,55 @@
+export type NotificationChannel = 'email'
+export type NotificationStatus = 'pending' | 'processing' | 'sent' | 'failed'
+
+export interface NotificationContent {
+  to: string
+  subject: string
+  text: string
+  html: string
+}
+
+export interface NewNotification extends NotificationContent {
+  /** Unique per tenant: enqueueing the same key again returns the existing message (never two equal reminders). */
+  idempotencyKey: string
+  channel: NotificationChannel
+  /** Earliest send time; defaults to now. */
+  notBefore?: Date
+}
+
+export interface Notification extends NotificationContent {
+  id: string
+  tenantId: string
+  idempotencyKey: string
+  channel: NotificationChannel
+  status: NotificationStatus
+  /** Attempts started so far; a claim starts the next one. */
+  attempts: number
+  nextAttemptAt: Date
+}
+
+/** One provider's try within an attempt. Every one is kept in the delivery log. */
+export interface DeliveryAttempt {
+  provider: string
+  outcome: 'sent' | 'failed'
+  error?: string
+  at: Date
+}
+
+export type AttemptResult = { status: 'sent' } | { status: 'pending'; nextAttemptAt: Date } | { status: 'failed' }
+
+/** Driven port: a durable, tenant-isolated message queue. */
+export interface NotificationQueue {
+  enqueue(tenantId: string, notification: NewNotification): Promise<{ notification: Notification; created: boolean }>
+  /**
+   * Claims up to `limit` due messages for this worker and starts their next attempt. A claimed message is
+   * leased for `leaseMs`: no other worker can claim it until then, so two workers never send the same one.
+   * A message whose lease expired (its worker died) is due again.
+   */
+  claimDue(tenantId: string, options: { now: Date; limit: number; leaseMs: number }): Promise<Notification[]>
+  /**
+   * Logs every delivery of attempt `attempt` and moves the message to `result`. The state change is
+   * ignored when the message was reclaimed meanwhile (its lease expired), so a late worker never
+   * overwrites a newer attempt; its deliveries are still logged.
+   */
+  recordAttempt(tenantId: string, id: string, attempt: number, deliveries: DeliveryAttempt[], result: AttemptResult): Promise<void>
+}
