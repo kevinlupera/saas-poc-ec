@@ -81,3 +81,8 @@ Status: the core rules exist and are tested. Wiring (Better Auth `twoFactor` plu
 - Generated artifacts (code, comments, UI copy, docs) are in English. Conventional Commits.
 - Work in small commits that keep tests and docs with the behavior. Do not push or open PRs without being asked.
 - GitHub issues are the task list; comment progress on the issue, close it only when its criteria are met and the work is merged.
+
+## Shipping with Claude Code
+
+Type `/ship` in Claude Code (v2.1.330+, GitHub CLI 2.63+) to commit, push, open the PR, review it in the session, fix real findings and watch CI, conflicts and review comments. `/steward` only does the watching part, on a PR that already exists. Neither one ever merges. Both run in your session and count as regular Claude Code usage. No repo config is needed: `CLAUDE.md` imports this file so `/code-review` checks these rules. The pre-push hook still runs `pnpm check` and `pnpm test`.
+GitHub-side Code Review (`REVIEW.md`), PR Steward and Claude Approvals (`.claude/approvals.yml`) are billed per use and need a Team/Enterprise admin to turn them on. They are not set up here.
