@@ -73,17 +73,17 @@ test('idempotency: the same key in a tenant creates one message and returns it a
 test('queued send: a claim leases due messages, so no second claim gets them until the lease expires', async () => {
   const t = await newTenant()
   const { notification } = await queue.enqueue(t, reminder('k'))
-  assert.deepEqual(await queue.claimDue(t, { now: at(-1), limit: 10, leaseMs: LEASE }), [], 'not due before notBefore')
+  assert.deepEqual(await queue.claimDue(t, { now: at(-1), limit: 10, leaseMs: LEASE, maxAttempts: 5 }), [], 'not due before notBefore')
 
-  const [claimed] = await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE })
+  const [claimed] = await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 })
   assert.equal(claimed?.id, notification.id)
   assert.equal(claimed?.status, 'processing')
   assert.equal(claimed?.attempts, 1)
   assert.equal(claimed?.to, 'ana@example.com')
-  assert.deepEqual(await queue2.claimDue(t, { now: at(LEASE - 1), limit: 10, leaseMs: LEASE }), [])
+  assert.deepEqual(await queue2.claimDue(t, { now: at(LEASE - 1), limit: 10, leaseMs: LEASE, maxAttempts: 5 }), [])
 
   // The first worker died: once its lease expires the message is due again, as a new attempt.
-  const [reclaimed] = await queue2.claimDue(t, { now: at(LEASE), limit: 10, leaseMs: LEASE })
+  const [reclaimed] = await queue2.claimDue(t, { now: at(LEASE), limit: 10, leaseMs: LEASE, maxAttempts: 5 })
   assert.equal(reclaimed?.attempts, 2)
   // A late result from the dead worker must not overwrite the newer attempt.
   await queue.recordAttempt(t, notification.id, 1, [{ provider: 'resend', outcome: 'sent', at: at(LEASE + 1) }], { status: 'sent' })
@@ -92,10 +92,39 @@ test('queued send: a claim leases due messages, so no second claim gets them unt
   assert.equal(row.attempts, 2)
 })
 
+test('renewing a lease right before a send works only while this attempt still holds the message', async () => {
+  const t = await newTenant()
+  const { notification } = await queue.enqueue(t, reminder('k'))
+  await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  // Lease expired but nobody reclaimed it yet: the holder may renew, and then nobody can reclaim it.
+  assert.equal(await queue.renewLease(t, notification.id, 1, { now: at(LEASE + 1), leaseMs: LEASE }), true)
+  assert.deepEqual(await queue2.claimDue(t, { now: at(LEASE + 2), limit: 10, leaseMs: LEASE, maxAttempts: 5 }), [])
+  // Once another run reclaimed it, the old attempt can no longer renew (and must not send).
+  await queue2.claimDue(t, { now: at(3 * LEASE), limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  assert.equal(await queue.renewLease(t, notification.id, 1, { now: at(3 * LEASE), leaseMs: LEASE }), false)
+  assert.equal(await queue2.renewLease(t, notification.id, 2, { now: at(3 * LEASE), leaseMs: LEASE }), true)
+  const other = await newTenant()
+  assert.equal(await queue2.renewLease(other, notification.id, 2, { now: at(3 * LEASE), leaseMs: LEASE }), false, 'other tenant')
+})
+
+test('a message whose worker keeps dying is failed once its last attempt expires, not reclaimed forever', async () => {
+  const t = await newTenant()
+  await queue.enqueue(t, reminder('k'))
+  for (let i = 0; i < 3; i++) {
+    const claimed = await queue.claimDue(t, { now: at(i * LEASE), limit: 10, leaseMs: LEASE, maxAttempts: 3 })
+    assert.equal(claimed.length, 1, `attempt ${i + 1} is claimed`)
+  }
+  assert.deepEqual(await queue.claimDue(t, { now: at(3 * LEASE), limit: 10, leaseMs: LEASE, maxAttempts: 3 }), [])
+  const [row] = await rows(t)
+  assert.equal(row.status, 'failed')
+  assert.equal(row.attempts, 3)
+  assert.equal(row.locked_until, null)
+})
+
 test('two workers claiming at the same time never get the same message', async () => {
   const t = await newTenant()
   for (let i = 0; i < 30; i++) await queue.enqueue(t, reminder(`k${i}`))
-  const runs = await Promise.all([1, 2, 3, 4].map((i) => (i % 2 ? queue : queue2).claimDue(t, { now: T0, limit: 10, leaseMs: LEASE })))
+  const runs = await Promise.all([1, 2, 3, 4].map((i) => (i % 2 ? queue : queue2).claimDue(t, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 })))
   const ids = runs.flat().map((n) => n.id)
   assert.equal(new Set(ids).size, ids.length, 'a message was claimed twice')
   assert.equal(ids.length, 30)
@@ -111,7 +140,7 @@ test('a worker skips messages another worker has locked instead of waiting for t
     await other.query('begin')
     await other.query("select set_config('app.tenant_id', $1, true)", [t])
     await other.query('select id from notification where id = $1 for update', [locked.id])
-    const claimed = await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE })
+    const claimed = await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 })
     assert.deepEqual(claimed.map((n) => n.id), [free.id])
   } finally {
     await other.query('rollback')
@@ -122,7 +151,7 @@ test('a worker skips messages another worker has locked instead of waiting for t
 test('delivery log: every provider try of an attempt is logged and the message is marked sent', async () => {
   const t = await newTenant()
   const { notification } = await queue.enqueue(t, reminder('k'))
-  await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE })
+  await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 })
   await queue.recordAttempt(
     t,
     notification.id,
@@ -150,7 +179,7 @@ test('delivery log: every provider try of an attempt is logged and the message i
 test('retry with backoff: a failed attempt is due again only at its next attempt time, and a final failure is terminal', async () => {
   const t = await newTenant()
   const { notification } = await queue.enqueue(t, reminder('k'))
-  await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE })
+  await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 })
   const failed = [{ provider: 'resend', outcome: 'failed' as const, error: 'down', at: T0 }]
   await queue.recordAttempt(t, notification.id, 1, failed, { status: 'pending', nextAttemptAt: at(120_000) })
   const [pending] = await rows(t)
@@ -158,12 +187,12 @@ test('retry with backoff: a failed attempt is due again only at its next attempt
   assert.equal(pending.locked_until, null)
   assert.deepEqual(pending.next_attempt_at, at(120_000))
 
-  assert.deepEqual(await queue.claimDue(t, { now: at(119_999), limit: 10, leaseMs: LEASE }), [])
-  const [retry] = await queue.claimDue(t, { now: at(120_000), limit: 10, leaseMs: LEASE })
+  assert.deepEqual(await queue.claimDue(t, { now: at(119_999), limit: 10, leaseMs: LEASE, maxAttempts: 5 }), [])
+  const [retry] = await queue.claimDue(t, { now: at(120_000), limit: 10, leaseMs: LEASE, maxAttempts: 5 })
   assert.equal(retry?.attempts, 2)
   await queue.recordAttempt(t, notification.id, 2, failed, { status: 'failed' })
   assert.equal((await rows(t))[0].status, 'failed')
-  assert.deepEqual(await queue.claimDue(t, { now: at(365 * 86_400_000), limit: 10, leaseMs: LEASE }), [])
+  assert.deepEqual(await queue.claimDue(t, { now: at(365 * 86_400_000), limit: 10, leaseMs: LEASE, maxAttempts: 5 }), [])
   const log = await owner.query('select attempt from notification_delivery where notification_id = $1 order by attempt', [notification.id])
   assert.deepEqual(log.rows.map((r) => r.attempt), [1, 2])
 })
@@ -172,7 +201,7 @@ test('tenant isolation: a tenant never claims or logs against another tenant mes
   const a = await newTenant()
   const b = await newTenant()
   const { notification } = await queue.enqueue(a, reminder('k'))
-  assert.deepEqual(await queue.claimDue(b, { now: T0, limit: 10, leaseMs: LEASE }), [])
+  assert.deepEqual(await queue.claimDue(b, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 }), [])
   await assert.rejects(queue.recordAttempt(b, notification.id, 1, [{ provider: 'resend', outcome: 'sent', at: T0 }], { status: 'sent' }))
   assert.equal((await rows(a))[0].status, 'pending')
 })

@@ -42,10 +42,15 @@ export interface NotificationQueue {
   enqueue(tenantId: string, notification: NewNotification): Promise<{ notification: Notification; created: boolean }>
   /**
    * Claims up to `limit` due messages for this worker and starts their next attempt. A claimed message is
-   * leased for `leaseMs`: no other worker can claim it until then, so two workers never send the same one.
-   * A message whose lease expired (its worker died) is due again.
+   * leased for `leaseMs`: no other worker can claim it until then. A message whose lease expired (its
+   * worker died) is due again, unless it already used `maxAttempts`: then it becomes `failed`.
    */
-  claimDue(tenantId: string, options: { now: Date; limit: number; leaseMs: number }): Promise<Notification[]>
+  claimDue(tenantId: string, options: { now: Date; limit: number; leaseMs: number; maxAttempts: number }): Promise<Notification[]>
+  /**
+   * Extends the lease of attempt `attempt` to `now + leaseMs`. Returns false when that attempt no longer
+   * holds the message (another run reclaimed it after the lease expired): the caller must not send it.
+   */
+  renewLease(tenantId: string, id: string, attempt: number, options: { now: Date; leaseMs: number }): Promise<boolean>
   /**
    * Logs every delivery of attempt `attempt` and moves the message to `result`. The state change is
    * ignored when the message was reclaimed meanwhile (its lease expired), so a late worker never

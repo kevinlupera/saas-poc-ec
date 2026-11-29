@@ -1,6 +1,6 @@
 // Postgres implementation of the NotificationQueue and TenantDirectory ports of @saas/core.
 // @saas/db does not depend on core, so the shapes are structural; the composition root checks them.
-import { and, asc, eq, inArray, lte, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, lt, lte, or, sql } from 'drizzle-orm'
 import type { Db } from './index.ts'
 import { organization } from './auth-schema.ts'
 import { notification, notificationDelivery } from './notification-schema.ts'
@@ -73,10 +73,19 @@ export function createNotificationQueue(db: Db) {
     /**
      * Claims due messages (pending and due, or processing with an expired lease) and starts their next
      * attempt. `FOR UPDATE SKIP LOCKED`: concurrent workers skip rows another one is claiming instead
-     * of waiting for them or claiming them twice.
+     * of waiting for them or claiming them twice. An expired message that already used its last
+     * attempt (its worker kept dying) is failed instead of reclaimed.
      */
-    claimDue: (tenantId: string, { now, limit, leaseMs }: { now: Date; limit: number; leaseMs: number }) =>
+    claimDue: (tenantId: string, { now, limit, leaseMs, maxAttempts }: { now: Date; limit: number; leaseMs: number; maxAttempts: number }) =>
       withTenant(db, tenantId, async (tx) => {
+        const expired = and(eq(notification.status, 'processing'), lte(notification.lockedUntil, now))
+        const exhausted = tx
+          .select({ id: notification.id })
+          .from(notification)
+          .where(and(eq(notification.tenantId, tenantId), expired, gte(notification.attempts, maxAttempts)))
+          .for('update', { skipLocked: true })
+        await tx.update(notification).set({ status: 'failed', lockedUntil: null, updatedAt: now }).where(inArray(notification.id, exhausted))
+
         const due = tx
           .select({ id: notification.id })
           .from(notification)
@@ -85,7 +94,7 @@ export function createNotificationQueue(db: Db) {
               eq(notification.tenantId, tenantId),
               or(
                 and(eq(notification.status, 'pending'), lte(notification.nextAttemptAt, now)),
-                and(eq(notification.status, 'processing'), lte(notification.lockedUntil, now)),
+                and(expired, lt(notification.attempts, maxAttempts)),
               ),
             ),
           )
@@ -103,6 +112,20 @@ export function createNotificationQueue(db: Db) {
           .where(inArray(notification.id, due))
           .returning()
         return rows.map(toNotification).sort((a, b) => a.nextAttemptAt.getTime() - b.nextAttemptAt.getTime())
+      }),
+
+    /**
+     * Extends the lease of attempt `attempt`; false when another run reclaimed the message. The row lock
+     * of this update serializes it with a concurrent reclaim, so exactly one of them wins.
+     */
+    renewLease: (tenantId: string, id: string, attempt: number, { now, leaseMs }: { now: Date; leaseMs: number }) =>
+      withTenant(db, tenantId, async (tx) => {
+        const renewed = await tx
+          .update(notification)
+          .set({ lockedUntil: new Date(now.getTime() + leaseMs), updatedAt: now })
+          .where(and(eq(notification.id, id), eq(notification.status, 'processing'), eq(notification.attempts, attempt)))
+          .returning({ id: notification.id })
+        return renewed.length > 0
       }),
 
     /** Logs the attempt's deliveries; moves the message only if this attempt still holds it. */

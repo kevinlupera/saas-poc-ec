@@ -21,7 +21,10 @@ export interface ProcessNotificationsDeps {
   now?: () => Date
   /** Messages claimed per tenant and run. */
   batchSize?: number
-  /** How long a claimed message stays reserved for this worker; must exceed the slowest send. */
+  /**
+   * How long a message stays reserved for this worker. The lease is renewed right before each message
+   * is sent, so it must cover one message's sends, every fallback provider included.
+   */
   leaseMs?: number
 }
 
@@ -61,8 +64,11 @@ export const makeProcessNotifications = ({
     const summary: ProcessNotificationsSummary = { sent: 0, retrying: 0, failed: 0 }
     // Tenant by tenant: the queue is under RLS, so each claim only ever sees one tenant's rows.
     for (const tenantId of await tenants.listTenantIds()) {
-      const due = await queue.claimDue(tenantId, { now: now(), limit: batchSize, leaseMs })
+      const due = await queue.claimDue(tenantId, { now: now(), limit: batchSize, leaseMs, maxAttempts: retry.maxAttempts })
       for (const message of due) {
+        // The batch may have outlived its lease while earlier messages were sent: if another run
+        // reclaimed this one meanwhile, it sends it, not us.
+        if (!(await queue.renewLease(tenantId, message.id, message.attempts, { now: now(), leaseMs }))) continue
         const { deliveries, result } = await deliver(message)
         await queue.recordAttempt(tenantId, message.id, message.attempts, deliveries, result)
         if (result.status === 'sent') summary.sent++

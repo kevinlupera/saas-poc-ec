@@ -23,9 +23,9 @@ const reminder = (key: string): NewNotification => ({
   html: '<p>Tu cita es mañana</p>',
 })
 
-/** In-memory queue: the real one (Postgres) is tested in packages/db. */
+/** In-memory queue with the port's lease semantics: the real one (Postgres) is tested in packages/db. */
 function memoryQueue() {
-  const messages: Notification[] = []
+  const messages: (Notification & { lockedUntil?: Date })[] = []
   const recorded: { tenantId: string; id: string; attempt: number; deliveries: DeliveryAttempt[]; result: AttemptResult }[] = []
   const claims: string[] = []
   const queue: NotificationQueue = {
@@ -37,15 +37,26 @@ function memoryQueue() {
       messages.push(notification)
       return { notification, created: true }
     },
-    async claimDue(tenantId, { now, limit }) {
+    async claimDue(tenantId, { now, limit, leaseMs, maxAttempts }) {
       claims.push(tenantId)
-      const due = messages.filter((m) => m.tenantId === tenantId && m.status === 'pending' && m.nextAttemptAt <= now).slice(0, limit)
-      for (const m of due) Object.assign(m, { status: 'processing', attempts: m.attempts + 1 })
-      return due.map((m) => ({ ...m }))
+      const expired = (m: (typeof messages)[number]) => m.status === 'processing' && m.lockedUntil! <= now
+      for (const m of messages) if (m.tenantId === tenantId && expired(m) && m.attempts >= maxAttempts) m.status = 'failed'
+      const due = messages
+        .filter((m) => m.tenantId === tenantId && ((m.status === 'pending' && m.nextAttemptAt <= now) || expired(m)))
+        .slice(0, limit)
+      for (const m of due) Object.assign(m, { status: 'processing', attempts: m.attempts + 1, lockedUntil: new Date(now.getTime() + leaseMs) })
+      return due.map(({ lockedUntil: _, ...m }) => ({ ...m }))
+    },
+    async renewLease(tenantId, id, attempt, { now, leaseMs }) {
+      const m = messages.find((x) => x.tenantId === tenantId && x.id === id && x.status === 'processing' && x.attempts === attempt)
+      if (!m) return false
+      m.lockedUntil = new Date(now.getTime() + leaseMs)
+      return true
     },
     async recordAttempt(tenantId, id, attempt, deliveries, result) {
       recorded.push({ tenantId, id, attempt, deliveries, result })
       const m = messages.find((x) => x.id === id)!
+      if (m.status !== 'processing' || m.attempts !== attempt) return
       m.status = result.status
       if (result.status === 'pending') m.nextAttemptAt = result.nextAttemptAt
     },
@@ -151,6 +162,30 @@ test('the worker processes each tenant in its own claim and never mixes their me
   assert.deepEqual(summary, { sent: 2, retrying: 0, failed: 0 })
   assert.deepEqual(claims, ['t1', 't2', 't3'])
   assert.deepEqual(recorded.map((r) => r.tenantId), ['t1', 't2'])
+})
+
+test('a batch that outlives its lease is never sent twice by an overlapping run', async () => {
+  const { queue, messages } = memoryQueue()
+  const enqueue = makeEnqueueNotification(queue)
+  for (let i = 1; i <= 5; i++) await enqueue('t1', reminder(`k${i}`))
+  const sends: string[] = []
+  const slow: NotificationSender = {
+    provider: 'resend',
+    async send(content) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      sends.push(content.subject)
+    },
+  }
+  for (const m of messages) m.subject = m.idempotencyKey
+  const run = () =>
+    makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [slow] }, retry: policy, batchSize: 5, leaseMs: 250, now: () => new Date(NOW.getTime() + performance.now() - started) })()
+  const started = performance.now()
+  const a = run()
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const b = run()
+  await Promise.all([a, b])
+  assert.deepEqual(sends.toSorted(), ['k1', 'k2', 'k3', 'k4', 'k5'])
+  assert.ok(messages.every((m) => m.status === 'sent'))
 })
 
 test('a worker without a sender for a channel is a configuration error', () => {
