@@ -37,7 +37,8 @@ const rules = (env: Env) => (cfg: z.infer<typeof ConfigSchema>, ctx: z.Refinemen
   if (cfg.googleClientId && !cfg.googleClientSecret) missing('googleClientSecret')
   if (cfg.googleClientSecret && !cfg.googleClientId) missing('googleClientId')
   // MCP is served by this API at `/mcp`, so the resource URL (token audience) must be exactly that.
-  if (cfg.mcpResource !== new URL('/mcp', cfg.authBaseUrl).href) {
+  // Zod 4 still runs refinements after a format issue: skip when authBaseUrl already failed as a URL.
+  if (URL.canParse(cfg.authBaseUrl) && cfg.mcpResource !== new URL('/mcp', cfg.authBaseUrl).href) {
     ctx.addIssue({ code: 'custom', path: ['mcpResource'], message: 'must be <API origin>/mcp' })
   }
 }

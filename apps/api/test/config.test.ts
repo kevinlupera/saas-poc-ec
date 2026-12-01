@@ -86,3 +86,7 @@ test('client IP header (NITRO_CLIENT_IP_HEADER): x-forwarded-for outside product
   failsWith(withProd, prod, ['clientIpHeader'])
   assert.equal(parseConfig({ ...withProd, clientIpHeader: 'X-Client-IP' }, prod).clientIpHeader, 'x-client-ip')
 })
+
+test('an invalid API URL fails as config, naming the key', () => {
+  failsWith({ ...base, authBaseUrl: 'not a url' }, dev, ['authBaseUrl'])
+})
