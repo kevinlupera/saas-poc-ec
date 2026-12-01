@@ -11,11 +11,11 @@ const client = new pg.Client({ connectionString: APP_URL })
 const run = `t${Date.now()}`
 const old = new Date(Date.now() - 31 * 86_400_000)
 
-async function insertClient(name: string, createdAt: Date, extra: { reference_id?: string; client_discovery_id?: string } = {}) {
+async function insertClient(name: string, createdAt: Date, extra: { reference_id?: string; client_discovery_id?: string; skip_consent?: boolean } = {}) {
   const id = `${run}-${name}`
   await client.query(
-    'INSERT INTO oauth_client (id, client_id, redirect_uris, created_at, reference_id, client_discovery_id) VALUES ($1, $1, $2, $3, $4, $5)',
-    [id, ['http://localhost/cb'], createdAt, extra.reference_id ?? null, extra.client_discovery_id ?? null],
+    'INSERT INTO oauth_client (id, client_id, redirect_uris, created_at, reference_id, client_discovery_id, skip_consent) VALUES ($1, $1, $2, $3, $4, $5, $6)',
+    [id, ['http://localhost/cb'], createdAt, extra.reference_id ?? null, extra.client_discovery_id ?? null, extra.skip_consent ?? null],
   )
   return id
 }
@@ -32,6 +32,8 @@ test('deletes only old dynamically registered clients that never got a token', a
   const recent = await insertClient('recent', new Date())
   const owned = await insertClient('owned', old, { reference_id: 'tenant' })
   const cimd = await insertClient('cimd', old, { client_discovery_id: 'cimd' })
+  // Created server-side (no session): no owner either, and skipping consent leaves no consent row.
+  const trusted = await insertClient('trusted', old, { skip_consent: true })
   const used = await insertClient('used', old)
   await client.query("INSERT INTO oauth_access_token (id, token, client_id, expires_at, created_at, scopes) VALUES ($1, $1, $2, now(), now(), '{openid}')", [`${run}-tok`, used])
 
@@ -39,5 +41,5 @@ test('deletes only old dynamically registered clients that never got a token', a
 
   assert.deepEqual(deleted.filter((id) => id.startsWith(run)), [unused])
   const { rows } = await client.query('SELECT client_id FROM oauth_client WHERE client_id LIKE $1 ORDER BY client_id', [`${run}-%`])
-  assert.deepEqual(rows.map((r) => r.client_id), [cimd, owned, recent, used].sort())
+  assert.deepEqual(rows.map((r) => r.client_id), [cimd, owned, recent, trusted, used].sort())
 })
