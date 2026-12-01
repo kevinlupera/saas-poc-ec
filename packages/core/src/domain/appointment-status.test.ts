@@ -9,10 +9,10 @@ const VALID: ReadonlyArray<readonly [AppointmentStatus, AppointmentStatus]> = [
   ['confirmed', 'arrived'],
   ['arrived', 'in_progress'],
   ['in_progress', 'completed'],
-  ...(['held', 'pending', 'confirmed', 'arrived', 'in_progress'] as const).flatMap((from) => [
-    [from, 'cancelled'] as const,
-    [from, 'no_show'] as const,
-  ]),
+  ...(['held', 'pending', 'confirmed', 'arrived', 'in_progress'] as const).map((from) => [from, 'cancelled'] as const),
+  // A no-show counts against the client (NA-23, NA-31): only before they arrive, never for an expired hold.
+  ['pending', 'no_show'],
+  ['confirmed', 'no_show'],
 ]
 
 test('the statuses follow the issue order: held -> pending -> confirmed -> arrived -> in_progress -> completed, plus cancelled and no_show', () => {
@@ -35,11 +35,15 @@ test('forward moves go one step at a time (no skipping, no going back)', () => {
   assert.equal(canTransition('pending', 'pending'), false)
 })
 
-test('cancelled and no_show are reachable from every earlier state', () => {
+test('cancelled is reachable from every earlier state', () => {
   for (const from of ['held', 'pending', 'confirmed', 'arrived', 'in_progress'] as const) {
     assert.equal(canTransition(from, 'cancelled'), true, `${from} -> cancelled`)
-    assert.equal(canTransition(from, 'no_show'), true, `${from} -> no_show`)
   }
+})
+
+test('no_show only before the client arrives, never for a hold', () => {
+  for (const from of ['pending', 'confirmed'] as const) assert.equal(canTransition(from, 'no_show'), true, `${from} -> no_show`)
+  for (const from of ['held', 'arrived', 'in_progress'] as const) assert.equal(canTransition(from, 'no_show'), false, `${from} -> no_show`)
 })
 
 test('completed, cancelled and no_show are terminal: nothing leaves them', () => {
