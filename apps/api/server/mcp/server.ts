@@ -25,7 +25,8 @@ export function ok(value: object): CallToolResult {
 
 /**
  * Runs a tool body and turns core auth errors into one generic tool error each, like the HTTP 401/403:
- * wrong tenant, lost membership and missing permission all read `Forbidden`.
+ * wrong tenant, lost membership and missing permission all read `Forbidden`. Any other error is logged
+ * and reads `Internal error`, like a 500: the SDK would send its message (hosts, table names) to the agent.
  */
 export async function guarded(run: () => Promise<CallToolResult>): Promise<CallToolResult> {
   try {
@@ -33,7 +34,8 @@ export async function guarded(run: () => Promise<CallToolResult>): Promise<CallT
   } catch (e) {
     if (e instanceof UnauthenticatedError) return { isError: true, content: [{ type: 'text', text: 'Unauthorized' }] }
     if (e instanceof ForbiddenError) return { isError: true, content: [{ type: 'text', text: 'Forbidden' }] }
-    throw e
+    console.error(JSON.stringify({ level: 'error', msg: 'mcp tool error', error: e instanceof Error ? (e.stack ?? e.message) : String(e) }))
+    return { isError: true, content: [{ type: 'text', text: 'Internal error' }] }
   }
 }
 
