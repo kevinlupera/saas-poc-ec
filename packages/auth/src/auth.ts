@@ -205,8 +205,9 @@ export function createAuth(config: AuthConfig) {
         resource: config.mcpResource,
         allowDynamicClientRegistration: config.dynamicClientRegistration ?? false,
         allowUnauthenticatedClientRegistration: config.dynamicClientRegistration ?? false,
-        // A registration with only loopback http (or custom-scheme) callbacks is a native client,
-        // which RFC 8252 lets use http://localhost; anything else is a web client (https only).
+        // A registration with only loopback http callbacks is a native client, which RFC 8252 lets use
+        // http://localhost; anything else is a web client (https only). `registrationProblem` rejects
+        // custom-scheme callbacks.
         clientRegistrationDefaultApplicationType: 'infer',
         // Per IP. Counters live in Postgres (see `rateLimit` below), so the limit holds across Lambdas.
         rateLimit: { register: { window: 3600, max: 10 } },
