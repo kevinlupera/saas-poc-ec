@@ -67,3 +67,12 @@ test('api_status needs no tenant', async () => {
   const { client } = await connect({ tokenTenantId: undefined, principal: async () => ({ kind: 'agent', id: 'u1' }) })
   assert.deepEqual((await client.callTool({ name: 'api_status', arguments: {} })).structuredContent, { status: 'ok', service: 'saas-api' })
 })
+
+test('unexpected tool errors reach the agent as a generic error and are logged', async (t) => {
+  const log = t.mock.method(console, 'error', () => {})
+  const { client } = await connect({ principal: async () => { throw new Error('connect ECONNREFUSED 10.0.0.5:5432') } })
+  const r = await client.callTool({ name: 'tenant_me', arguments: {} })
+  assert.equal(r.isError, true)
+  assert.equal(text(r), 'Internal error')
+  assert.match(String(log.mock.calls[0]?.arguments[0]), /ECONNREFUSED/)
+})
