@@ -58,7 +58,10 @@ expect "session cookie only" 401 "$(mcp_code -H "cookie: $C")"
 expect "api key only" 401 "$(mcp_code -H "x-api-key: org_not-a-bearer-token")"
 # Same issuer and signing key, other audience (the client): must not be accepted as an MCP token.
 [ -n "$IDT" ] && expect "id_token (other audience)" 401 "$(mcp_code -H "authorization: Bearer $IDT")"
-expect "tampered token" 401 "$(mcp_code -H "authorization: Bearer ${AT%?}x")"
+# Flip one signature char in the middle: the last char may already be the replacement or only carry
+# base64 padding bits, which would leave the token valid.
+SIG=${AT##*.}; M=$(( ${#SIG} / 2 )); [ "${SIG:$M:1}" = A ] && R=B || R=A
+expect "tampered token" 401 "$(mcp_code -H "authorization: Bearer ${AT%.*}.${SIG:0:$M}$R${SIG:$((M + 1))}")"
 
 echo "--- tools act for the user inside the token tenant"
 call(){ mcp -H "authorization: Bearer $AT" -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; }
