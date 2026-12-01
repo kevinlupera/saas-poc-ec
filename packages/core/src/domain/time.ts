@@ -23,7 +23,8 @@ const DAY_MS = 86_400_000
 // IANA names only: fixed offsets such as "+05:00" are accepted by Intl but carry no DST rules.
 const ZONE_NAME = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
-const TIME = /^(\d{2}):(\d{2})(?::(\d{2}))?$/
+// Accepts what a Postgres `time` column returns: fractions of a second (dropped) and 24:00.
+const TIME = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
@@ -84,19 +85,21 @@ function parseLocal({ date, time }: LocalDateTime): number {
   const tm = TIME.exec(String(time))
   if (!dm || !tm) throw new RangeError(`Invalid local date/time: ${String(date)} ${String(time)}`)
   const [y, mo, d, h, mi, s] = [Number(dm[1]), Number(dm[2]), Number(dm[3]), Number(tm[1]), Number(tm[2]), Number(tm[3] ?? 0)] as const
-  const ms = Date.UTC(y, mo - 1, d, h, mi, s)
-  const check = new Date(ms)
-  if (h > 23 || mi > 59 || s > 59 || check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) {
+  const day = new Date(Date.UTC(y, mo - 1, d))
+  // 24:00 (exactly) is the midnight that ends the day, as in Postgres: 00:00 of the next day.
+  const endOfDay = h === 24 && mi === 0 && s === 0
+  if ((h > 23 && !endOfDay) || mi > 59 || s > 59 || day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) {
     throw new RangeError(`Invalid local date/time: ${date} ${time}`)
   }
-  return ms
+  return day.getTime() + ((h * 60 + mi) * 60 + s) * 1000
 }
 
 /**
  * The UTC instant of a wall-clock time in `timeZone` (e.g. a schedule rule of a location).
  * - DST gap (the local time does not exist): it moves forward by the length of the gap, so
  *   02:30 on a spring-forward night of a one-hour jump at 02:00 becomes 03:30 of the new offset.
- * - DST overlap (the local time happens twice): the earlier instant wins (the pre-transition offset).
+ * - DST overlap (the local time happens twice): the later instant wins (the post-transition offset),
+ *   the same rule as Postgres `at time zone`, so SQL and core never disagree on a slot.
  * Assumes zone transitions are more than ~38 hours apart, which holds for the IANA database.
  */
 export function localToUtc(local: LocalDateTime, timeZone: string): Date {
@@ -107,7 +110,7 @@ export function localToUtc(local: LocalDateTime, timeZone: string): Date {
   const after = offsetAt(naive + DAY_MS, f)
   const valid = [naive - before, naive - after].filter((t) => t + offsetAt(t, f) === naive)
   // No valid candidate: a gap. Using the pre-transition offset is the same as shifting forward by the gap.
-  return new Date(valid.length ? Math.min(...valid) : naive - before)
+  return new Date(valid.length ? Math.max(...valid) : naive - before)
 }
 
 /** How a UTC instant reads on the wall clock of `timeZone` (seconds precision). */

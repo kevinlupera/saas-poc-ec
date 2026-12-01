@@ -72,7 +72,7 @@ Open decision: **how tools call the API on behalf of the user.** Forwarding the 
 ## Time
 
 - Instants are `timestamptz` (UTC in storage). Schedule rules are local wall time of the location (`time`, no zone) plus `location.time_zone` (IANA, default `America/Guayaquil`).
-- Convert only with `localToUtc` / `utcToLocal` / `isValidTimeZone` from core (native `Intl`). A DST gap moves forward by the gap; an ambiguous (overlap) time resolves to the earlier instant. Render in the location zone (panel) or the client zone (public page). Log the pathname only, never query strings or config.
+- Convert only with `localToUtc` / `utcToLocal` / `isValidTimeZone` from core (native `Intl`). A DST gap moves forward by the gap; an ambiguous (overlap) time resolves to the later instant, like Postgres `at time zone`. `24:00` (allowed by Postgres `time`) is 00:00 of the next day; fractions of a second are dropped. Render in the location zone (panel) or the client zone (public page). Log the pathname only, never query strings or config.
 
 ## Platform staff and 2FA
 
