@@ -43,6 +43,11 @@ export interface AuthConfig {
    * local e2e runs from one IP exceed. Every other limit, `/oauth2/register` included, stays.
    */
   relaxedAuthRateLimits?: boolean
+  /**
+   * Header holding the client IP, for rate limits. Only trusted with a single value, so it must be one
+   * the edge sets and overwrites (clients can send any header). `container.ts` requires it in production.
+   */
+  clientIpHeader: string
 }
 
 const RELAXED = { window: 10, max: 100 }
@@ -143,6 +148,7 @@ export function createAuth(config: AuthConfig) {
     // Better Auth's limiter, on in every environment, with counters in Postgres (`rate_limit`):
     // in-memory counters would be per Lambda instance.
     rateLimit: { enabled: true, storage: 'database', customRules: config.relaxedAuthRateLimits ? RELAXED_RATE_LIMITS : undefined },
+    advanced: { ipAddress: { ipAddressHeaders: [config.clientIpHeader] } },
     hooks: {
       // A hook's return value replaces the endpoint's response: these must resolve to undefined.
       before: createAuthMiddleware((ctx) => {
