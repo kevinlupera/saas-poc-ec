@@ -497,6 +497,14 @@ test('OAuth consent: a CIMD client (https client_id) is not marked unverified', 
   await expect(page.getByText('No verificado', { exact: true })).toHaveCount(0)
 })
 
+test('OAuth consent: a CIMD client shows the domain that publishes it, not only the name it chose', async ({ page }) => {
+  await api(page)
+  await page.route('**/api/auth/oauth2/public-client**', route => json(route, { client_name: 'Claude' }))
+  await page.goto(`/consent?client_id=${encodeURIComponent('https://evil.example/meta.json')}&redirect_uri=${encodeURIComponent('https://evil.example/cb')}&scope=openid&sig=signature`)
+  await expect(page.getByText('Claude', { exact: true })).toBeVisible()
+  await expect(page.getByText('(evil.example)', { exact: true })).toBeVisible()
+})
+
 test('OAuth consent: a rejected request shows a safe error and stays usable', async ({ page }) => {
   await api(page)
   await page.route('**/api/auth/oauth2/consent', route => json(route, { error: 'invalid_signature', message: '<b>internal-secret</b>' }, 400))

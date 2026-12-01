@@ -185,6 +185,10 @@ El frontend SHALL mostrar una pantalla de consentimiento en español, con el mis
 - **WHEN** la aplicación solicitante no se identifica con un documento de metadatos https (CIMD), por ejemplo un cliente registrado dinámicamente
 - **THEN** la pantalla la marca como "No verificado", advierte que no se pudo comprobar quién la publica y muestra el dominio al que volverá el navegador
 
+#### Scenario: CIMD client
+- **WHEN** la aplicación solicitante se identifica con un documento de metadatos https (CIMD)
+- **THEN** la pantalla muestra junto a su nombre el dominio que publica ese documento, porque el nombre lo elige la propia aplicación y solo el dominio está comprobado
+
 #### Scenario: Deny access
 - **WHEN** la persona rechaza el acceso
 - **THEN** no se emite ningún código y el navegador vuelve a la aplicación del agente con un error de acceso denegado.
