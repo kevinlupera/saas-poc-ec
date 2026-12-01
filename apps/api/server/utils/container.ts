@@ -19,6 +19,8 @@ const ConfigSchema = z.object({
   googleClientId: z.string().default(''),
   googleClientSecret: z.string().default(''),
   // NITRO_OAUTH_DCR_ENABLED: 'true' / 'false'; unset = on outside production only.
+  // NITRO_CLIENT_IP_HEADER: header with the client IP for rate limits. Empty = x-forwarded-for outside production.
+  clientIpHeader: z.string().trim().toLowerCase().default(''),
   oauthDcrEnabled: z.union([z.boolean(), z.enum(['true', 'false', '']).transform((v) => (v === '' ? undefined : v === 'true'))]).optional(),
 })
 
@@ -30,6 +32,8 @@ const rules = (env: Env) => (cfg: z.infer<typeof ConfigSchema>, ctx: z.Refinemen
   // Production never falls back to local SMTP.
   if (env.production && !cfg.resendApiKey) missing('resendApiKey')
   if ((env.production || cfg.resendApiKey) && !cfg.emailFrom) missing('emailFrom')
+  // Clients can send x-forwarded-for themselves: production must name a header its edge sets.
+  if (env.production && !cfg.clientIpHeader) missing('clientIpHeader')
   if (cfg.googleClientId && !cfg.googleClientSecret) missing('googleClientSecret')
   if (cfg.googleClientSecret && !cfg.googleClientId) missing('googleClientId')
   // MCP is served by this API at `/mcp`, so the resource URL (token audience) must be exactly that.
@@ -38,8 +42,9 @@ const rules = (env: Env) => (cfg: z.infer<typeof ConfigSchema>, ctx: z.Refinemen
   }
 }
 
-const resolve = (env: Env) => ({ resendApiKey, emailFrom, smtpHost, smtpPort, googleClientId, googleClientSecret, oauthDcrEnabled, ...cfg }: z.infer<typeof ConfigSchema>) => ({
+const resolve = (env: Env) => ({ clientIpHeader, resendApiKey, emailFrom, smtpHost, smtpPort, googleClientId, googleClientSecret, oauthDcrEnabled, ...cfg }: z.infer<typeof ConfigSchema>) => ({
   ...cfg,
+  clientIpHeader: clientIpHeader || 'x-forwarded-for',
   // Open client registration: anyone can create an OAuth client, so production needs an explicit opt-in.
   oauthDcrEnabled: oauthDcrEnabled ?? !env.production,
   production: env.production,
@@ -72,6 +77,7 @@ function build(rawConfig: unknown) {
     google: cfg.google,
     dynamicClientRegistration: cfg.oauthDcrEnabled,
     relaxedAuthRateLimits: !cfg.production,
+    clientIpHeader: cfg.clientIpHeader,
     sendEmail: cfg.mail.kind === 'resend' ? resendSender(cfg.mail) : smtpSender(cfg.mail),
   })
   return {

@@ -36,15 +36,16 @@ test('SMTP host and port come from config (env strings included)', () => {
 
 test('a Resend key selects Resend in any environment', () => {
   const mail = { kind: 'resend', apiKey: 're_secret', from: 'CitasSaaS <no-reply@example.com>' }
-  const raw = { ...base, resendApiKey: 're_secret', emailFrom: mail.from }
+  const raw = { ...base, resendApiKey: 're_secret', emailFrom: mail.from, clientIpHeader: 'x-client-ip' }
   assert.deepEqual(parseConfig(raw, dev).mail, mail)
   assert.deepEqual(parseConfig(raw, prod).mail, mail)
 })
 
 test('production without Resend key or sender fails fast, naming keys only', () => {
-  failsWith(base, prod, ['resendApiKey', 'emailFrom'])
-  failsWith({ ...base, emailFrom: 'a@b.co' }, prod, ['resendApiKey'])
-  failsWith({ ...base, resendApiKey: 're_secret' }, prod, ['emailFrom'], 're_secret')
+  const p = { ...base, clientIpHeader: 'x-client-ip' }
+  failsWith(p, prod, ['resendApiKey', 'emailFrom'])
+  failsWith({ ...p, emailFrom: 'a@b.co' }, prod, ['resendApiKey'])
+  failsWith({ ...p, resendApiKey: 're_secret' }, prod, ['emailFrom'], 're_secret')
 })
 
 test('a Resend key without sender fails outside production too', () => {
@@ -69,11 +70,19 @@ test('the MCP resource is served by the API itself (same origin)', () => {
 })
 
 test('open client registration (NITRO_OAUTH_DCR_ENABLED): on outside production, off in production unless set', () => {
-  const withProd = { ...base, resendApiKey: 're_x', emailFrom: 'a@b.co' }
+  const withProd = { ...base, resendApiKey: 're_x', emailFrom: 'a@b.co', clientIpHeader: 'x-client-ip' }
   assert.equal(parseConfig({ ...base, oauthDcrEnabled: '' }, dev).oauthDcrEnabled, true)
   assert.equal(parseConfig(base, dev).oauthDcrEnabled, true)
   assert.equal(parseConfig(withProd, prod).oauthDcrEnabled, false)
   assert.equal(parseConfig({ ...withProd, oauthDcrEnabled: true }, prod).oauthDcrEnabled, true)
   assert.equal(parseConfig({ ...base, oauthDcrEnabled: 'false' }, dev).oauthDcrEnabled, false)
   failsWith({ ...base, oauthDcrEnabled: 'yes' }, dev, ['oauthDcrEnabled'])
+})
+
+test('client IP header (NITRO_CLIENT_IP_HEADER): x-forwarded-for outside production, required in production', () => {
+  const withProd = { ...base, resendApiKey: 're_x', emailFrom: 'a@b.co' }
+  assert.equal(parseConfig(base, dev).clientIpHeader, 'x-forwarded-for')
+  assert.equal(parseConfig({ ...base, clientIpHeader: '' }, dev).clientIpHeader, 'x-forwarded-for')
+  failsWith(withProd, prod, ['clientIpHeader'])
+  assert.equal(parseConfig({ ...withProd, clientIpHeader: 'X-Client-IP' }, prod).clientIpHeader, 'x-client-ip')
 })

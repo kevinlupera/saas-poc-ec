@@ -31,5 +31,8 @@ export default defineNitroConfig({
     // Open OAuth dynamic client registration (MCP clients register themselves): NITRO_OAUTH_DCR_ENABLED.
     // Unset = on outside production, off in production.
     oauthDcrEnabled: '',
+    // Client IP for rate limits: NITRO_CLIENT_IP_HEADER, a header the edge sets (clients cannot).
+    // Required in production; unset = x-forwarded-for outside production.
+    clientIpHeader: '',
   },
 })
