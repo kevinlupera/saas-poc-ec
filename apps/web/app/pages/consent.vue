@@ -16,6 +16,8 @@ const redirectHost = URL.canParse(String(route.query.redirect_uri ?? '')) ? new 
 // Only a CIMD client (its id is the https URL of its metadata) proves who runs it; any other
 // client (self-registered or created by hand) names itself.
 const verified = URL.canParse(clientId) && new URL(clientId).protocol === 'https:'
+// What CIMD proves is the domain, not the name (the client picks it): show both.
+const clientHost = verified ? new URL(clientId).host : ''
 const SCOPE_LABELS: Record<string, string> = {
   openid: 'Confirmar tu identidad',
   profile: 'Ver tu nombre',
@@ -47,6 +49,7 @@ async function decide(accept: boolean) {
       <h1 class="text-2xl font-bold tracking-tight">Autorizar acceso</h1>
       <p class="text-sm text-muted-foreground">
         <strong class="text-foreground break-words">{{ clientName || clientId || 'Una aplicación' }}</strong>
+        <span v-if="clientHost && clientName" class="break-all">({{ clientHost }})</span>
         <Badge v-if="!verified" variant="outline" class="ml-1 align-middle">No verificado</Badge>
         quiere acceder a tu negocio en CitasSaaS en tu nombre.
       </p>
