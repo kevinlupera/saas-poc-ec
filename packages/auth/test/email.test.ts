@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DeliveryUncertainError } from '@saas/core'
-import { resendSender } from '../src/adapters/email.ts'
+import { resendSender, smtpSender } from '../src/adapters/email.ts'
 
 const message = { to: 'ana@example.com', subject: 'Verifica tu email', text: 'link', html: '<p>link</p>' }
 
@@ -55,6 +55,20 @@ test('a network error before any answer stays a plain failure', async (t) => {
     assert.equal(error instanceof DeliveryUncertainError, false)
     return true
   })
+})
+
+test('D8: an SMTP server that never answers is given up on, so a send cannot outlive the worker lease', { timeout: 5_000 }, async () => {
+  const { createServer } = await import('node:net')
+  const sockets: import('node:net').Socket[] = []
+  const silent = createServer((socket) => void sockets.push(socket)) // accepts, never greets
+  await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve))
+  const { port } = silent.address() as import('node:net').AddressInfo
+  try {
+    await assert.rejects(smtpSender({ host: '127.0.0.1', port, from: 'a@b.co', timeoutMs: 200 })(message), /greeting never received/i)
+  } finally {
+    for (const socket of sockets) socket.destroy()
+    silent.close()
+  }
 })
 
 test('verification link without a web callback returns to the web verification page', async () => {

@@ -42,9 +42,21 @@ export function resendSender({ apiKey, from }: { apiKey: string; from: string })
   }
 }
 
-/** Local development and tests: plain SMTP to Mailpit, no TLS or auth. */
-export function smtpSender({ host, port, from }: { host: string; port: number; from: string }): SendEmail {
-  const transport = createTransport({ host, port, secure: false, ignoreTLS: true })
+/**
+ * Local development and tests: plain SMTP to Mailpit, no TLS or auth.
+ * nodemailer waits up to 2 min to connect and 10 min on an idle socket by default, longer than the
+ * notification worker's lease: `timeoutMs` bounds the connection, the greeting and each idle wait.
+ */
+export function smtpSender({ host, port, from, timeoutMs = 30_000 }: { host: string; port: number; from: string; timeoutMs?: number }): SendEmail {
+  const transport = createTransport({
+    host,
+    port,
+    secure: false,
+    ignoreTLS: true,
+    connectionTimeout: timeoutMs,
+    greetingTimeout: timeoutMs,
+    socketTimeout: timeoutMs,
+  })
   return async (message) => {
     await transport.sendMail({ from, ...message })
   }
