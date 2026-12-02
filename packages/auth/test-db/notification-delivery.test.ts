@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { makeProcessNotifications, type NotificationQueue, type NotificationSender } from '@saas/core'
 import { createDb, createNotificationQueue } from '@saas/db'
-import { resendNotificationSender, smtpNotificationSender } from '../src/adapters/notification-sender.ts'
+import { createNotifications, resendNotificationSender, smtpNotificationSender } from '../src/adapters/notification-sender.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
 const APP_URL = process.env.APP_DATABASE_URL ?? 'postgres://saas_app:saas_app@localhost:5433/saas'
@@ -246,6 +246,35 @@ test('D9: an uncertain last attempt ends failed, and the delivery log says why',
   assert.equal(log.length, policy.maxAttempts)
   for (const d of log) assert.deepEqual([d.provider, d.outcome], ['resend', 'failed'])
   assert.match(log.at(-1).error, /did not answer/)
+})
+
+test('wiring: with Resend configured there is no SMTP fallback, so a Resend failure is retried on Resend (D6 and D7 cannot happen)', async (t) => {
+  const s = await setup(t)
+  const { process } = createNotifications(app, {
+    mail: { kind: 'resend', apiKey: 're_test', from: 'Citas <no-reply@example.com>' },
+    retry: policy,
+    leaseMs: LEASE,
+    now: () => T0,
+  })
+  s.resend.next = 'down'
+  await process()
+  assert.deepEqual(await s.row(), { status: 'pending', attempts: 1 })
+  assert.equal(await mailpitCount(s.subject), 0)
+  assert.deepEqual((await s.log()).map((d) => [d.provider, d.outcome]), [['resend', 'failed']])
+})
+
+test('wiring: without Resend (local development) the only sender is SMTP', async (t) => {
+  const s = await setup(t)
+  const { process } = createNotifications(app, {
+    mail: { kind: 'smtp', host: SMTP_HOST, port: SMTP_PORT, from: 'no-reply@localhost' },
+    retry: policy,
+    leaseMs: LEASE,
+    now: () => T0,
+  })
+  await process()
+  assert.deepEqual(await s.row(), { status: 'sent', attempts: 1 })
+  assert.equal(s.resend.sent.length, 0)
+  assert.equal(await mailpitCount(s.subject), 1)
 })
 
 test('D10: overlapping runs and batches that outlive their lease send every message once', async (t) => {
