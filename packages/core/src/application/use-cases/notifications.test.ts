@@ -8,7 +8,7 @@ import type {
   NotificationContent,
   NotificationQueue,
 } from '../ports/out/notification-queue.ts'
-import type { NotificationSender } from '../ports/out/notification-sender.ts'
+import { DeliveryUncertainError, type NotificationSender } from '../ports/out/notification-sender.ts'
 import { InvalidNotificationError, makeEnqueueNotification } from './enqueue-notification.ts'
 import { makeProcessNotifications } from './process-notifications.ts'
 
@@ -140,6 +140,43 @@ test('retry with backoff: when every provider fails, the message is retried afte
     ['resend', 'failed', 'down'],
     ['smtp', 'failed', 'refused'],
   ])
+})
+
+test('every attempt of a message sends the same idempotency key, so the provider can drop a repeat', async () => {
+  const { queue } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('k1'))
+  const keys: string[] = []
+  const flaky: NotificationSender = {
+    provider: 'resend',
+    async send(_content, { idempotencyKey }) {
+      keys.push(idempotencyKey)
+      if (keys.length === 1) throw new Error('down')
+    },
+  }
+  let now = NOW
+  const run = makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [flaky] }, retry: policy, now: () => now })
+  await run()
+  now = new Date(NOW.getTime() + 60_000)
+  assert.deepEqual(await run(), { sent: 1, retrying: 0, failed: 0 })
+  assert.deepEqual(keys, ['notification/t1/n1', 'notification/t1/n1'])
+})
+
+test('an uncertain delivery is retried later on the same provider, never handed to the fallback', async () => {
+  const { queue, messages, recorded } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('k1'))
+  const uncertain: NotificationSender = {
+    provider: 'resend',
+    async send() {
+      throw new DeliveryUncertainError('Resend did not answer in time')
+    },
+  }
+  const fallback = sender('smtp')
+  const summary = await worker(queue, [uncertain, fallback])()
+  assert.deepEqual(summary, { sent: 0, retrying: 1, failed: 0 })
+  assert.equal(fallback.sent.length, 0)
+  assert.equal(messages[0]!.status, 'pending')
+  assert.equal(messages[0]!.nextAttemptAt.toISOString(), '2026-11-28T10:01:00.000Z')
+  assert.deepEqual(recorded[0]!.deliveries.map((d) => [d.provider, d.outcome, d.error]), [['resend', 'failed', 'Resend did not answer in time']])
 })
 
 test('retry with backoff: after the last allowed attempt fails, the message is failed for good', async () => {

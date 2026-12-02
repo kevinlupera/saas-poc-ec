@@ -1,3 +1,4 @@
+import { DeliveryUncertainError } from '@saas/core'
 import { createTransport } from 'nodemailer'
 
 export interface EmailMessage {
@@ -7,17 +8,36 @@ export interface EmailMessage {
   html: string
 }
 
-export type SendEmail = (message: EmailMessage) => Promise<void>
+export type SendEmail = (message: EmailMessage, options?: { idempotencyKey?: string }) => Promise<void>
 
-/** Production: Resend HTTP API. One request does not justify the SDK. */
+/** Well under the notification worker's lease (5 min), so a slow request never overlaps a reclaim. */
+const RESEND_TIMEOUT_MS = 30_000
+
+/**
+ * Production: Resend HTTP API. One request does not justify the SDK.
+ * With an idempotency key, Resend drops a repeat of the same message for 24 hours.
+ * A timeout or a 409 (same key still in flight, or reused) means it may still be delivered: DeliveryUncertainError.
+ */
 export function resendSender({ apiKey, from }: { apiKey: string; from: string }): SendEmail {
-  return async (message) => {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from, ...message }),
-    })
+  return async (message, { idempotencyKey } = {}) => {
+    let response: Response
+    try {
+      response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+          ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
+        },
+        body: JSON.stringify({ from, ...message }),
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
+      })
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') throw new DeliveryUncertainError(`Resend did not answer in ${RESEND_TIMEOUT_MS / 1000}s`)
+      throw error
+    }
     // Status only: the body may echo the recipient.
+    if (response.status === 409) throw new DeliveryUncertainError('Resend rejected the email: HTTP 409')
     if (!response.ok) throw new Error(`Resend rejected the email: HTTP ${response.status}`)
   }
 }

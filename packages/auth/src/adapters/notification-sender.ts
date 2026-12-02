@@ -9,7 +9,7 @@ import { resendSender, smtpSender, type SendEmail } from './email.ts'
 
 /** Adapts an email transport to the NotificationSender port; `provider` is the name in the delivery log. */
 export function emailNotificationSender(provider: string, send: SendEmail): NotificationSender {
-  return { provider, send: ({ to, subject, text, html }) => send({ to, subject, text, html }) }
+  return { provider, send: ({ to, subject, text, html }, options) => send({ to, subject, text, html }, options) }
 }
 
 export const resendNotificationSender = (config: Parameters<typeof resendSender>[0]) => emailNotificationSender('resend', resendSender(config))

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { DeliveryUncertainError } from '@saas/core'
 import { resendSender } from '../src/adapters/email.ts'
 
 const message = { to: 'ana@example.com', subject: 'Verifica tu email', text: 'link', html: '<p>link</p>' }
 
-test('posts the message to the Resend API with the sender and bearer key', async (t) => {
+test('posts the message to the Resend API with the sender and bearer key, under a timeout', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('{"id":"1"}', { status: 200 }))
   await resendSender({ apiKey: 're_secret', from: 'CitasSaaS <no-reply@example.com>' })(message)
   assert.equal(fetch.mock.callCount(), 1)
@@ -12,14 +13,46 @@ test('posts the message to the Resend API with the sender and bearer key', async
   assert.equal(url, 'https://api.resend.com/emails')
   assert.equal(init.method, 'POST')
   assert.equal(new Headers(init.headers).get('authorization'), 'Bearer re_secret')
+  assert.equal(new Headers(init.headers).has('idempotency-key'), false)
+  assert.ok(init.signal instanceof AbortSignal)
   assert.deepEqual(JSON.parse(String(init.body)), { from: 'CitasSaaS <no-reply@example.com>', ...message })
 })
 
-test('a non-2xx answer rejects without echoing the key', async (t) => {
+test('an idempotency key goes in the Idempotency-Key header', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('{"id":"1"}', { status: 200 }))
+  await resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message, { idempotencyKey: 'notification/t1/n1' })
+  const [, init] = fetch.mock.calls[0]!.arguments as [string, RequestInit]
+  assert.equal(new Headers(init.headers).get('idempotency-key'), 'notification/t1/n1')
+})
+
+test('a non-2xx answer rejects without echoing the key, and is not an uncertain delivery', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('{"message":"invalid key"}', { status: 401 }))
   await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), (error: Error) => {
     assert.match(error.message, /401/)
     assert.equal(error.message.includes('re_secret'), false)
+    assert.equal(error instanceof DeliveryUncertainError, false)
+    return true
+  })
+})
+
+test('a 409 (same key still in flight, or reused) is an uncertain delivery', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"name":"concurrent_idempotent_requests"}', { status: 409 }))
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message, { idempotencyKey: 'k' }), DeliveryUncertainError)
+})
+
+test('a request that times out is an uncertain delivery: Resend may still send it', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+  })
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), DeliveryUncertainError)
+})
+
+test('a network error before any answer stays a plain failure', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new TypeError('fetch failed')
+  })
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), (error: Error) => {
+    assert.equal(error instanceof DeliveryUncertainError, false)
     return true
   })
 })

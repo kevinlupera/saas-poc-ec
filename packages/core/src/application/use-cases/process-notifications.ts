@@ -1,6 +1,6 @@
 import { DEFAULT_RETRY_POLICY, nextAttemptAfterFailure, type RetryPolicy } from '../../domain/retry-policy.ts'
 import type { AttemptResult, DeliveryAttempt, Notification, NotificationChannel, NotificationQueue } from '../ports/out/notification-queue.ts'
-import type { NotificationSender } from '../ports/out/notification-sender.ts'
+import { DeliveryUncertainError, type NotificationSender } from '../ports/out/notification-sender.ts'
 import type { TenantDirectory } from '../ports/out/tenant-directory.ts'
 
 export interface ProcessNotificationsSummary {
@@ -43,17 +43,24 @@ export const makeProcessNotifications = ({
     if (list.length === 0) throw new Error(`No notification sender configured for channel ${channel}`)
   }
 
-  /** Tries each provider in order until one accepts; every try is logged. */
+  /**
+   * Tries each provider in order until one accepts; every try is logged. An uncertain delivery stops the
+   * fallback: the message is retried later with the same idempotency key, which the provider deduplicates.
+   * ponytail: a provider without idempotency (SMTP) can still send twice if the worker dies after it accepted.
+   */
   async function deliver(message: Notification): Promise<{ deliveries: DeliveryAttempt[]; result: AttemptResult }> {
     const deliveries: DeliveryAttempt[] = []
+    // Per message, not per attempt; message ids are unique, so the key fits Resend's 256 characters.
+    const idempotencyKey = `notification/${message.tenantId}/${message.id}`
     for (const sender of senders[message.channel]) {
       try {
-        await sender.send({ to: message.to, subject: message.subject, text: message.text, html: message.html })
+        await sender.send({ to: message.to, subject: message.subject, text: message.text, html: message.html }, { idempotencyKey })
         deliveries.push({ provider: sender.provider, outcome: 'sent', at: now() })
         return { deliveries, result: { status: 'sent' } }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         deliveries.push({ provider: sender.provider, outcome: 'failed', error: reason.slice(0, MAX_ERROR_LENGTH), at: now() })
+        if (error instanceof DeliveryUncertainError) break
       }
     }
     const nextAttemptAt = nextAttemptAfterFailure(retry, message.attempts, now())
