@@ -24,7 +24,7 @@ pnpm check            # boundaries + API contract + typecheck + lint (run before
 pnpm lint             # backend: no detached promises (Lambda freezes after the response)
 pnpm test             # unit tests: core, auth, db (pure), api, mcp, scripts (check:api)
 docker compose up -d  # Postgres (:5433) + Mailpit (SMTP :1025, inbox/API http://localhost:8025)
-pnpm test:db          # RLS / tenant isolation against Postgres (docker compose up -d first)
+pnpm test:db          # RLS / tenant isolation + notification delivery fault injection (Postgres + Mailpit: docker compose up -d first)
 pnpm e2e:auth         # sign-up -> Mailpit verification link -> session, sign-in/out, Google start (api + Postgres + Mailpit)
 pnpm e2e:tenant       # tenant isolation over HTTP (api + Postgres + Mailpit running)
 pnpm e2e:oauth        # OAuth authorize -> consent -> token -> /mcp (api + mcp + Postgres + Mailpit running)
@@ -71,7 +71,7 @@ Open decision: **how tools call the API on behalf of the user.** Forwarding the 
 
 ## Notifications
 
-Never send reminders inline: queue them with `createNotifications(db, { senders: { email: [primary, fallback] } }).enqueue(tenantId, { idempotencyKey, channel: 'email', to, subject, text, html, notBefore? })` (`@saas/auth`). The key is unique per tenant (e.g. `appointment:<id>:reminder-24h`); enqueueing it again returns the existing message. `process()` is one worker run: it claims due messages tenant by tenant (`withTenant`, `FOR UPDATE SKIP LOCKED` with a lease), tries the senders in order, logs every try in `notification_delivery` and retries with exponential backoff (`DEFAULT_RETRY_POLICY`) until the message is `sent` or `failed`. Every attempt passes the same provider idempotency key (`notification/<tenantId>/<id>`), which Resend deduplicates for 24 h. A sender that may have delivered anyway (Resend timeout after 30 s, or HTTP 409) throws `DeliveryUncertainError`: the worker retries it later instead of falling back, because SMTP has no idempotency and would send it twice. Scheduling `process()` (e.g. EventBridge on Lambda) and wiring it in the composition root are pending deployment follow-ups.
+Never send reminders inline: queue them with `createNotifications(db, { senders: { email: [primary, fallback] } }).enqueue(tenantId, { idempotencyKey, channel: 'email', to, subject, text, html, notBefore? })` (`@saas/auth`). The key is unique per tenant (e.g. `appointment:<id>:reminder-24h`); enqueueing it again returns the existing message. `process()` is one worker run: it claims due messages tenant by tenant (`withTenant`, `FOR UPDATE SKIP LOCKED` with a lease), tries the senders in order, logs every try in `notification_delivery` and retries with exponential backoff (`DEFAULT_RETRY_POLICY`) until the message is `sent` or `failed`. Every attempt passes the same provider idempotency key (`notification/<tenantId>/<id>`), which Resend deduplicates for 24 h. A sender that may have delivered anyway (Resend timeout after 30 s, or HTTP 409) throws `DeliveryUncertainError`: the worker retries it later instead of falling back, because SMTP has no idempotency and would send it twice. The guarantee, every crash point and its test (D1-D10) are in `docs/notification-delivery.md`; keep it in sync when the send path changes. Scheduling `process()` (e.g. EventBridge on Lambda) and wiring it in the composition root are pending deployment follow-ups.
 
 ## Platform staff and 2FA
 
