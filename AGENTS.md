@@ -66,12 +66,18 @@ Open decision: **how tools call the API on behalf of the user.** Forwarding the 
 - Authorization: `authorizeAction(principal, action, tenantId)` from core on every tenant route (`requireAccess` in `apps/api/server/utils/principal.ts`). Wrong tenant and missing permission return the same 403, so tenants are never revealed.
 - API keys belong to an organization and carry explicit scopes. Better Auth rejects client-set `permissions`; keys are created server-side (`POST /api/tenants/{tenantId}/api-keys`), and nobody can grant a scope they do not hold. Keys can never hold `apikeys:manage`.
 - MCP access tokens carry `tenant_id`: the consent is tied to the session's active organization (`postLogin.consentReferenceId`) and the claim is only emitted if the user is a member when the token is issued or refreshed. It is not proof of current membership: anything that uses `tenant_id` must still authorize against current membership (`authorizeAction`). There is no tenant picker yet: a user in several tenants authorizes the active one.
+- Tenant-scoped foreign keys include `tenant_id` (e.g. `schedule_rule (tenant_id, location_id) -> location (tenant_id, id)`): FK checks ignore RLS, so a bare id could point at another tenant's row.
 - Audit tables are append-only, enforced in Postgres: `appointment_status_change` rejects UPDATE/DELETE/TRUNCATE with a trigger. Change an appointment's status only through the transition use case (`makeTransitionAppointment` in core, `makeAppointmentRepository` in db), which updates the status conditionally and writes the history row in one `withTenant` transaction.
 - Requests are logged as JSON with `tenantId` (including denied ones). Log the pathname only, never query strings or config.
 
 ## Notifications
 
 Never send reminders inline: queue them with `createNotifications(db, { mail: cfg.mail }).enqueue(tenantId, { idempotencyKey, channel: 'email', to, subject, text, html, notBefore? })` (`@saas/auth`). The key is unique per tenant (e.g. `appointment:<id>:reminder-24h`); enqueueing it again returns the existing message. `process()` is one worker run: it claims due messages tenant by tenant (`withTenant`, `FOR UPDATE SKIP LOCKED` with a lease), sends through the one configured provider (Resend in production, SMTP/Mailpit locally; no fallback chain, see the doc below), logs every try in `notification_delivery` and retries with exponential backoff (`DEFAULT_RETRY_POLICY`) until the message is `sent` or `failed`. Every attempt passes the same provider idempotency key (`notification/<tenantId>/<id>`), which Resend deduplicates for 24 h. A sender that may have delivered anyway (Resend timeout after 30 s, or HTTP 409) throws `DeliveryUncertainError`: it is retried later, never handed to another provider. The guarantee, every crash point and its test (D1-D10) are in `docs/notification-delivery.md`; keep it in sync when the send path changes. Scheduling `process()` (e.g. EventBridge on Lambda) and wiring it in the composition root are pending deployment follow-ups.
+
+## Time
+
+- Instants are `timestamptz` (UTC in storage). Schedule rules are local wall time of the location (`time`, no zone) plus `location.time_zone` (IANA, default `America/Guayaquil`).
+- Convert only with `localToUtc` / `utcToLocal` / `isValidTimeZone` from core (native `Intl`). A DST gap moves forward by the gap; an ambiguous (overlap) time resolves to the later instant, like Postgres `at time zone`. `24:00` (allowed by Postgres `time`) is 00:00 of the next day; fractions of a second are dropped. Render in the location zone (panel) or the client zone (public page). Log the pathname only, never query strings or config.
 
 ## Platform staff and 2FA
 

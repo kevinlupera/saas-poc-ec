@@ -1,6 +1,7 @@
 export * from './domain/role.ts'
 export * from './domain/principal.ts'
 export * from './domain/platform.ts'
+export * from './domain/time.ts'
 export * from './domain/appointment-status.ts'
 export * from './domain/retry-policy.ts'
 export * from './application/errors.ts'

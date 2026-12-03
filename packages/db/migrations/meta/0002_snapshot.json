@@ -1,5 +1,5 @@
 {
-  "id": "6c57083b-66d7-4210-80ce-b9714af7c65a",
+  "id": "859f8a0c-64ae-42ae-8b6b-54c45d5da9c8",
   "prevId": "da051390-4128-40f2-86f7-51adfd0c9c01",
   "version": "7",
   "dialect": "postgresql",
@@ -3024,8 +3024,8 @@
       },
       "isRLSEnabled": false
     },
-    "public.notification": {
-      "name": "notification",
+    "public.location": {
+      "name": "location",
       "schema": "",
       "columns": {
         "id": {
@@ -3041,74 +3041,18 @@
           "primaryKey": false,
           "notNull": true
         },
-        "idempotency_key": {
-          "name": "idempotency_key",
+        "name": {
+          "name": "name",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "channel": {
-          "name": "channel",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "recipient": {
-          "name": "recipient",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "body_text": {
-          "name": "body_text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "body_html": {
-          "name": "body_html",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
+        "time_zone": {
+          "name": "time_zone",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'pending'"
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "next_attempt_at": {
-          "name": "next_attempt_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "locked_until": {
-          "name": "locked_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "sent_at": {
-          "name": "sent_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
+          "default": "'America/Guayaquil'"
         },
         "created_at": {
           "name": "created_at",
@@ -3116,57 +3060,14 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
         }
       },
-      "indexes": {
-        "notification_due_idx": {
-          "name": "notification_due_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "next_attempt_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "notification_tenant_idempotency_key": {
-          "name": "notification_tenant_idempotency_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "idempotency_key"
-          ]
-        },
-        "notification_tenant_id_key": {
-          "name": "notification_tenant_id_key",
+        "location_tenant_id_id_unique": {
+          "name": "location_tenant_id_id_unique",
           "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
@@ -3175,16 +3076,11 @@
         }
       },
       "policies": {},
-      "checkConstraints": {
-        "notification_status_check": {
-          "name": "notification_status_check",
-          "value": "\"notification\".\"status\" in ('pending', 'processing', 'sent', 'failed')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.notification_delivery": {
-      "name": "notification_delivery",
+    "public.schedule_rule": {
+      "name": "schedule_rule",
       "schema": "",
       "columns": {
         "id": {
@@ -3200,68 +3096,47 @@
           "primaryKey": false,
           "notNull": true
         },
-        "notification_id": {
-          "name": "notification_id",
+        "location_id": {
+          "name": "location_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "attempt": {
-          "name": "attempt",
-          "type": "integer",
+        "weekday": {
+          "name": "weekday",
+          "type": "smallint",
           "primaryKey": false,
           "notNull": true
         },
-        "provider": {
-          "name": "provider",
-          "type": "text",
+        "start_time": {
+          "name": "start_time",
+          "type": "time",
           "primaryKey": false,
           "notNull": true
         },
-        "outcome": {
-          "name": "outcome",
-          "type": "text",
+        "end_time": {
+          "name": "end_time",
+          "type": "time",
           "primaryKey": false,
           "notNull": true
         },
-        "error": {
-          "name": "error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "attempted_at": {
-          "name": "attempted_at",
+        "created_at": {
+          "name": "created_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": "now()"
         }
       },
-      "indexes": {
-        "notification_delivery_notification_idx": {
-          "name": "notification_delivery_notification_idx",
-          "columns": [
-            {
-              "expression": "notification_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
-        "notification_delivery_notification_fk": {
-          "name": "notification_delivery_notification_fk",
-          "tableFrom": "notification_delivery",
-          "tableTo": "notification",
+        "schedule_rule_location_fk": {
+          "name": "schedule_rule_location_fk",
+          "tableFrom": "schedule_rule",
+          "tableTo": "location",
           "columnsFrom": [
             "tenant_id",
-            "notification_id"
+            "location_id"
           ],
           "columnsTo": [
             "tenant_id",
@@ -3275,9 +3150,13 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "notification_delivery_outcome_check": {
-          "name": "notification_delivery_outcome_check",
-          "value": "\"notification_delivery\".\"outcome\" in ('sent', 'failed')"
+        "schedule_rule_weekday_range": {
+          "name": "schedule_rule_weekday_range",
+          "value": "\"schedule_rule\".\"weekday\" between 0 and 6"
+        },
+        "schedule_rule_start_before_end": {
+          "name": "schedule_rule_start_before_end",
+          "value": "\"schedule_rule\".\"start_time\" < \"schedule_rule\".\"end_time\""
         }
       },
       "isRLSEnabled": false
