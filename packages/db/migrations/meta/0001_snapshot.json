@@ -1,5 +1,5 @@
 {
-  "id": "33dccef0-5746-4b67-9288-d1fff539c17e",
+  "id": "da051390-4128-40f2-86f7-51adfd0c9c01",
   "prevId": "31e3288f-c4c5-44fa-bfec-f9f5f49c47dc",
   "version": "7",
   "dialect": "postgresql",
@@ -2830,8 +2830,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.location": {
-      "name": "location",
+    "public.appointment": {
+      "name": "appointment",
       "schema": "",
       "columns": {
         "id": {
@@ -2847,18 +2847,24 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "time_zone": {
-          "name": "time_zone",
+        "status": {
+          "name": "status",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'America/Guayaquil'"
+          "default": "'held'"
+        },
+        "starts_at": {
+          "name": "starts_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
         },
         "created_at": {
           "name": "created_at",
@@ -2872,8 +2878,8 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "location_tenant_id_id_unique": {
-          "name": "location_tenant_id_id_unique",
+        "appointment_tenant_id_id_unique": {
+          "name": "appointment_tenant_id_id_unique",
           "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
@@ -2882,11 +2888,20 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "appointment_status_check": {
+          "name": "appointment_status_check",
+          "value": "\"appointment\".\"status\" in ('held', 'pending', 'confirmed', 'arrived', 'in_progress', 'completed', 'cancelled', 'no_show')"
+        },
+        "appointment_time_range_check": {
+          "name": "appointment_time_range_check",
+          "value": "\"appointment\".\"ends_at\" > \"appointment\".\"starts_at\""
+        }
+      },
       "isRLSEnabled": false
     },
-    "public.schedule_rule": {
-      "name": "schedule_rule",
+    "public.appointment_status_change": {
+      "name": "appointment_status_change",
       "schema": "",
       "columns": {
         "id": {
@@ -2902,53 +2917,87 @@
           "primaryKey": false,
           "notNull": true
         },
-        "location_id": {
-          "name": "location_id",
+        "appointment_id": {
+          "name": "appointment_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "weekday": {
-          "name": "weekday",
-          "type": "smallint",
+        "from_status": {
+          "name": "from_status",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "start_time": {
-          "name": "start_time",
-          "type": "time",
+        "to_status": {
+          "name": "to_status",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "end_time": {
-          "name": "end_time",
-          "type": "time",
+        "actor_id": {
+          "name": "actor_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "created_at": {
-          "name": "created_at",
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changed_at": {
+          "name": "changed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "appointment_status_change_appointment_idx": {
+          "name": "appointment_status_change_appointment_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "appointment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "changed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
-        "schedule_rule_location_fk": {
-          "name": "schedule_rule_location_fk",
-          "tableFrom": "schedule_rule",
-          "tableTo": "location",
+        "appointment_status_change_appointment_fk": {
+          "name": "appointment_status_change_appointment_fk",
+          "tableFrom": "appointment_status_change",
+          "tableTo": "appointment",
           "columnsFrom": [
             "tenant_id",
-            "location_id"
+            "appointment_id"
           ],
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onDelete": "cascade",
+          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
@@ -2956,13 +3005,21 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "schedule_rule_weekday_range": {
-          "name": "schedule_rule_weekday_range",
-          "value": "\"schedule_rule\".\"weekday\" between 0 and 6"
+        "appointment_status_change_from_check": {
+          "name": "appointment_status_change_from_check",
+          "value": "\"appointment_status_change\".\"from_status\" in ('held', 'pending', 'confirmed', 'arrived', 'in_progress', 'completed', 'cancelled', 'no_show')"
         },
-        "schedule_rule_start_before_end": {
-          "name": "schedule_rule_start_before_end",
-          "value": "\"schedule_rule\".\"start_time\" < \"schedule_rule\".\"end_time\""
+        "appointment_status_change_to_check": {
+          "name": "appointment_status_change_to_check",
+          "value": "\"appointment_status_change\".\"to_status\" in ('held', 'pending', 'confirmed', 'arrived', 'in_progress', 'completed', 'cancelled', 'no_show')"
+        },
+        "appointment_status_change_actor_check": {
+          "name": "appointment_status_change_actor_check",
+          "value": "length(\"appointment_status_change\".\"actor_id\") > 0"
+        },
+        "appointment_status_change_reason_check": {
+          "name": "appointment_status_change_reason_check",
+          "value": "length(btrim(\"appointment_status_change\".\"reason\")) > 0"
         }
       },
       "isRLSEnabled": false
