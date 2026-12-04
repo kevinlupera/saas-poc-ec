@@ -28,7 +28,8 @@ export function register(server: McpServer, ctx: ToolContext) {
     ({ tenantId }) =>
       guarded(async () => {
         const target = tenantId ?? ctx.tokenTenantId ?? ''
-        ctx.setTenant(target)
+        // No target means no tenant to log; `tenantMe` still denies it.
+        if (target) ctx.setTenant(target)
         return ok(tenantMe(await ctx.principal(), target))
       }),
   )
