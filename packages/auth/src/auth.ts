@@ -104,11 +104,14 @@ function rejectInvalidRegistration(body: unknown) {
   if (problem) throw new APIError('BAD_REQUEST', { error: problem.error, error_description: problem.description })
 }
 
-/** One structured line per registered client: metadata only, never a client secret. */
-function logRegistration(returned: unknown, headers: Headers | undefined) {
+/**
+ * One structured line per registered client: metadata only, never a client secret. The IP comes from
+ * the same header the rate limiter trusts (`clientIpHeader`), so the line matches what it keyed on.
+ */
+function logRegistration(returned: unknown, headers: Headers | undefined, ipHeader: string) {
   const client = returned as { client_id?: string; client_name?: string; redirect_uris?: string[] } | undefined
   if (!client?.client_id) return
-  const ip = headers?.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const ip = headers?.get(ipHeader)?.trim() || 'unknown'
   console.log(JSON.stringify({ level: 'info', msg: 'oauth client registered', clientId: client.client_id, clientName: client.client_name, redirectUris: client.redirect_uris, ip }))
 }
 
@@ -156,7 +159,7 @@ export function createAuth(config: AuthConfig) {
         return Promise.resolve()
       }),
       after: createAuthMiddleware((ctx) => {
-        if (ctx.path === '/oauth2/register') logRegistration(ctx.context.returned, ctx.headers)
+        if (ctx.path === '/oauth2/register') logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
         return Promise.resolve()
       }),
     },
