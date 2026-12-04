@@ -68,7 +68,14 @@ OAuth client registration: CIMD and pre-registered clients always; open dynamic 
 - API keys belong to an organization and carry explicit scopes. Better Auth rejects client-set `permissions`; keys are created server-side (`POST /api/tenants/{tenantId}/api-keys`), and nobody can grant a scope they do not hold. Keys can never hold `apikeys:manage`.
 - MCP access tokens carry `tenant_id`: the consent is tied to the session's active organization (`postLogin.consentReferenceId`) and the claim is only emitted if the user is a member when the token is issued or refreshed. It is not proof of current membership: anything that uses `tenant_id` must still authorize against current membership (`mcpPrincipal` re-reads the role on every call, then `authorizeAction`). There is no tenant picker yet: a user in several tenants authorizes the active one.
 - Known gap: there is no onboarding yet. Sign-up (email or Google) creates no organization and the web cannot create one, so a new user has no active tenant, their MCP token has no `tenant_id` and `tenant_me` returns `Forbidden`. Until onboarding exists, create the organization with `POST /api/auth/organization/create` (as the e2e scripts do) and sign in again.
+- Tenant-scoped foreign keys include `tenant_id` (e.g. `schedule_rule (tenant_id, location_id) -> location (tenant_id, id)`): FK checks ignore RLS, so a bare id could point at another tenant's row.
+- Audit tables are append-only, enforced in Postgres: `appointment_status_change` rejects UPDATE/DELETE/TRUNCATE with a trigger. Change an appointment's status only through the transition use case (`makeTransitionAppointment` in core, `makeAppointmentRepository` in db), which updates the status conditionally and writes the history row in one `withTenant` transaction.
 - Requests are logged as JSON with `tenantId` (including denied ones). Log the pathname only, never query strings or config.
+
+## Time
+
+- Instants are `timestamptz` (UTC in storage). Schedule rules are local wall time of the location (`time`, no zone) plus `location.time_zone` (IANA, default `America/Guayaquil`).
+- Convert only with `localToUtc` / `utcToLocal` / `isValidTimeZone` from core (native `Intl`). A DST gap moves forward by the gap; an ambiguous (overlap) time resolves to the later instant, like Postgres `at time zone`. `24:00` (allowed by Postgres `time`) is 00:00 of the next day; fractions of a second are dropped. Render in the location zone (panel) or the client zone (public page). Log the pathname only, never query strings or config.
 
 ## Platform staff and 2FA
 
@@ -83,3 +90,8 @@ Status: the core rules exist and are tested. Wiring (Better Auth `twoFactor` plu
 - Generated artifacts (code, comments, UI copy, docs) are in English. Conventional Commits.
 - Work in small commits that keep tests and docs with the behavior. Do not push or open PRs without being asked.
 - GitHub issues are the task list; comment progress on the issue, close it only when its criteria are met and the work is merged.
+
+## Shipping with Claude Code
+
+Type `/ship` in Claude Code (v2.1.330+, GitHub CLI 2.63+) to commit, push, open the PR, review it in the session, fix real findings and watch CI, conflicts and review comments. `/steward` only does the watching part, on a PR that already exists. Neither one ever merges. Both run in your session and count as regular Claude Code usage. No repo config is needed: `CLAUDE.md` imports this file so `/code-review` checks these rules. The pre-push hook still runs `pnpm check` and `pnpm test`.
+GitHub-side Code Review (`REVIEW.md`), PR Steward and Claude Approvals (`.claude/approvals.yml`) are billed per use and need a Team/Enterprise admin to turn them on. They are not set up here.
