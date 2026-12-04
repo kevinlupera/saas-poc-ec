@@ -436,6 +436,15 @@ test('OAuth: email sign-in sends the signed query and follows the consent URL th
   await expect(page.getByRole('heading', { name: 'Autorizar acceso' })).toBeVisible()
 })
 
+test('OAuth: sign-up is not offered mid-authorization, since it would lose the signed request', async ({ page }) => {
+  await api(page)
+  await page.goto(`/login?${SIGNED}`)
+  await expect(page.getByRole('link', { name: 'Regístrate gratis' })).toHaveCount(0)
+  await expect(page.getByText('Crea tu cuenta y vuelve a conectar desde tu agente', { exact: false })).toBeVisible()
+  await page.goto('/login')
+  await expect(page.getByRole('link', { name: 'Regístrate gratis' })).toBeVisible()
+})
+
 test('OAuth: when consent was already given, sign-in goes straight back to the agent', async ({ page }) => {
   await api(page)
   await agentApp(page)

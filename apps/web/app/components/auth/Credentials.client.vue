@@ -14,6 +14,9 @@ const confirmation = ref('')
 const errors = ref<Record<string, string>>({})
 // Better Auth appends the provider's own `error` to ours (`?error=oauth&error=access_denied`), so it can be an array.
 const providerError = computed(() => route.query.error != null)
+// Mid-authorization (an agent's signed OAuth query): sign-up plus email verification would drop it,
+// so a new user creates the account separately and starts the connection again.
+const oauthFlow = computed(() => route.query.sig != null)
 const callback = (destination: Parameters<typeof authCallback>[1]) => authCallback(window.location.origin, destination)
 
 async function submit() {
@@ -87,7 +90,10 @@ async function google() {
         {{ pending ? 'Conectando…' : register ? 'Crear cuenta' : 'Iniciar sesión' }}
       </Button>
     </form>
-    <p class="text-center text-sm text-muted-foreground">
+    <p v-if="oauthFlow && !register" class="text-center text-sm text-muted-foreground">
+      ¿Aún no tienes cuenta? Crea tu cuenta y vuelve a conectar desde tu agente.
+    </p>
+    <p v-else class="text-center text-sm text-muted-foreground">
       {{ register ? '¿Ya tienes cuenta?' : '¿Aún no tienes cuenta?' }}
       <NuxtLink :to="register ? '/login' : '/registro'" class="font-medium text-primary underline-offset-4 hover:underline">{{ register ? 'Inicia sesión' : 'Regístrate gratis' }}</NuxtLink>
     </p>

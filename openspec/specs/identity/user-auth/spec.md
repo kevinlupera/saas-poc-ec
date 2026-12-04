@@ -189,6 +189,10 @@ El frontend SHALL mostrar una pantalla de consentimiento en español, con el mis
 - **WHEN** la aplicación solicitante se identifica con un documento de metadatos https (CIMD)
 - **THEN** la pantalla muestra junto a su nombre el dominio que publica ese documento, porque el nombre lo elige la propia aplicación y solo el dominio está comprobado
 
+#### Scenario: New user during an authorization
+- **WHEN** una persona sin cuenta llega al inicio de sesión durante la autorización de un agente
+- **THEN** la pantalla no ofrece el registro, porque registrarse y verificar el email perdería la solicitud firmada, y le indica que cree su cuenta y vuelva a conectar desde su agente
+
 #### Scenario: Deny access
 - **WHEN** la persona rechaza el acceso
 - **THEN** no se emite ningún código y el navegador vuelve a la aplicación del agente con un error de acceso denegado.
