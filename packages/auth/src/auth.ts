@@ -6,10 +6,12 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { i18n, locales } from '@better-auth/i18n'
 import { mcp } from '@better-auth/mcp'
 import { authorizeAction } from '@saas/core'
-import { findFirstTenantId, findMemberRole, type Db } from '@saas/db'
+import { findFirstTenantId, findMemberRole, markDynamicClient, type Db } from '@saas/db'
 import { betterAuth } from 'better-auth'
+import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { admin, jwt, openAPI, organization } from 'better-auth/plugins'
 import { agentPrincipal } from './adapters/agent-principal.ts'
+import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
 import type { EmailMessage, SendEmail } from './adapters/email.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
 import { createAccessControl } from 'better-auth/plugins/access'
@@ -22,15 +24,36 @@ export interface AuthConfig {
   baseURL: string
   /** Browser origin(s) allowed to call the auth endpoints. */
   trustedOrigins: string[]
-  /** Origin of the web app that hosts the /sign-in and /consent pages. */
+  /** Origin of the web app that hosts the /login and /consent pages. */
   webOrigin: string
-  /** Canonical HTTPS URL of the MCP resource, must match what apps/mcp serves. */
+  /** Canonical URL of the MCP resource (`<API origin>/mcp`, served by apps/api); the token audience. */
   mcpResource: string
   /** Delivers verification emails (Resend in production, Mailpit SMTP locally). */
   sendEmail: SendEmail
   /** Google sign-in; omitted = disabled. Server-only credentials. */
   google?: { clientId: string; clientSecret: string }
+  /**
+   * Open dynamic client registration (RFC 7591, no session) at `/oauth2/register`, so MCP clients
+   * (MCP Inspector, Claude Code) register themselves. Off by default; `container.ts` turns it on
+   * outside production (`NITRO_OAUTH_DCR_ENABLED`). Extra checks: `registrationProblem`.
+   */
+  dynamicClientRegistration?: boolean
+  /**
+   * Development: lift Better Auth's sign-in / sign-up / email limits (3 per 10-60 s per IP), which
+   * local e2e runs from one IP exceed. Every other limit, `/oauth2/register` included, stays.
+   */
+  relaxedAuthRateLimits?: boolean
+  /**
+   * Header holding the client IP, for rate limits. Only trusted with a single value, so it must be one
+   * the edge sets and overwrites (clients can send any header). `container.ts` requires it in production.
+   */
+  clientIpHeader: string
 }
+
+const RELAXED = { window: 10, max: 100 }
+const RELAXED_RATE_LIMITS = Object.fromEntries(
+  ['/sign-in/*', '/sign-up/*', '/change-password', '/change-email', '/request-password-reset', '/send-verification-email'].map((path) => [path, RELAXED]),
+)
 
 const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -75,6 +98,28 @@ const roles = {
 
 export const API_KEY_CONFIG = 'org-keys'
 
+/**
+ * Dynamic registration: unknown metadata is dropped, then our extra checks run before Better Auth's
+ * own (RFC 7591 error codes). The body is cleaned in place: Better Auth merges a hook's returned
+ * context into the original, so returning a smaller body would not remove keys.
+ */
+function rejectInvalidRegistration(body: unknown) {
+  stripUnknownMetadata(body)
+  const problem = registrationProblem(body)
+  if (problem) throw new APIError('BAD_REQUEST', { error: problem.error, error_description: problem.description })
+}
+
+/**
+ * One structured line per registered client: metadata only, never a client secret. The IP comes from
+ * the same header the rate limiter trusts (`clientIpHeader`), so the line matches what it keyed on.
+ */
+function logRegistration(returned: unknown, headers: Headers | undefined, ipHeader: string) {
+  const client = returned as { client_id?: string; client_name?: string; redirect_uris?: string[] } | undefined
+  if (!client?.client_id) return
+  const ip = headers?.get(ipHeader)?.trim() || 'unknown'
+  console.log(JSON.stringify({ level: 'info', msg: 'oauth client registered', clientId: client.client_id, clientName: client.client_name, redirectUris: client.redirect_uris, ip }))
+}
+
 export function createAuth(config: AuthConfig) {
   // Awaited: Lambda freezes once the response is sent, so a detached send can be lost.
   // A failed send is logged, not thrown, so the response never reveals whether mail went out.
@@ -107,6 +152,24 @@ export function createAuth(config: AuthConfig) {
       // Security rule (Better Auth default, pinned): Google never links to an account whose email is unverified,
       // so whoever pre-registered an address cannot share the real owner's account. Verified accounts link.
       accountLinking: { requireLocalEmailVerified: true },
+    },
+    // Better Auth's limiter, on in every environment, with counters in Postgres (`rate_limit`):
+    // in-memory counters would be per Lambda instance.
+    rateLimit: { enabled: true, storage: 'database', customRules: config.relaxedAuthRateLimits ? RELAXED_RATE_LIMITS : undefined },
+    advanced: { ipAddress: { ipAddressHeaders: [config.clientIpHeader] } },
+    hooks: {
+      // A hook's return value replaces the endpoint's response: these must resolve to undefined.
+      before: createAuthMiddleware((ctx) => {
+        if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
+        return Promise.resolve()
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/oauth2/register') return
+        logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
+        const clientId = (ctx.context.returned as { client_id?: unknown } | undefined)?.client_id
+        // Tagged so `db:cleanup` only ever deletes self-registered clients, never server-created ones.
+        if (typeof clientId === 'string') await markDynamicClient(config.db, clientId)
+      }),
     },
     databaseHooks: {
       session: {
@@ -147,9 +210,18 @@ export function createAuth(config: AuthConfig) {
         },
       }),
       mcp({
-        loginPage: `${config.webOrigin}/sign-in`,
+        // The same /login as the web (email or Google); it forwards the signed query so the authorization resumes.
+        loginPage: `${config.webOrigin}/login`,
         consentPage: `${config.webOrigin}/consent`,
         resource: config.mcpResource,
+        allowDynamicClientRegistration: config.dynamicClientRegistration ?? false,
+        allowUnauthenticatedClientRegistration: config.dynamicClientRegistration ?? false,
+        // A registration with only loopback http callbacks is a native client, which RFC 8252 lets use
+        // http://localhost; anything else is a web client (https only). `registrationProblem` rejects
+        // custom-scheme callbacks.
+        clientRegistrationDefaultApplicationType: 'infer',
+        // Per IP. Counters live in Postgres (see `rateLimit` below), so the limit holds across Lambdas.
+        rateLimit: { register: { window: 3600, max: 10 } },
         // The consent is tied to the session's active tenant, so tokens say which tenant they act in.
         // No picker yet (shouldRedirect: false): a user in several tenants authorizes the active one.
         postLogin: {

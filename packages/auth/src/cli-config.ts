@@ -8,5 +8,6 @@ export const auth = createAuth({
   trustedOrigins: [],
   webOrigin: 'http://localhost:3000',
   mcpResource: 'https://localhost/mcp',
+  clientIpHeader: 'x-forwarded-for',
   sendEmail: async () => {},
 })
