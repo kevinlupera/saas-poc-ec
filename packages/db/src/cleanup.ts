@@ -1,5 +1,6 @@
 // Periodic cleanup: dynamically registered OAuth clients that never got a token (30 days after
-// registration) and rate limit counters idle for a day (the longest limiter window is one hour).
+// registration) and rate limit counters idle for a day (the longest limiter window is one hour;
+// Better Auth only prunes them when a window resets, so they linger once traffic stops).
 // Run periodically: `pnpm --filter @saas/db db:cleanup` (NITRO_DATABASE_URL, the runtime role, is enough).
 import { createDb } from './index.ts'
 import { deleteUnusedDynamicClients } from './oauth-clients.ts'
