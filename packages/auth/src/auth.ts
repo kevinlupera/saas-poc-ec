@@ -11,7 +11,7 @@ import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { admin, jwt, openAPI, organization } from 'better-auth/plugins'
 import { agentPrincipal } from './adapters/agent-principal.ts'
-import { registrationProblem } from './adapters/client-registration.ts'
+import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
 import type { EmailMessage, SendEmail } from './adapters/email.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
 import { createAccessControl } from 'better-auth/plugins/access'
@@ -98,8 +98,13 @@ const roles = {
 
 export const API_KEY_CONFIG = 'org-keys'
 
-/** Dynamic registration: our extra checks run before Better Auth's own (RFC 7591 error codes). */
+/**
+ * Dynamic registration: unknown metadata is dropped, then our extra checks run before Better Auth's
+ * own (RFC 7591 error codes). The body is cleaned in place: Better Auth merges a hook's returned
+ * context into the original, so returning a smaller body would not remove keys.
+ */
 function rejectInvalidRegistration(body: unknown) {
+  stripUnknownMetadata(body)
   const problem = registrationProblem(body)
   if (problem) throw new APIError('BAD_REQUEST', { error: problem.error, error_description: problem.description })
 }

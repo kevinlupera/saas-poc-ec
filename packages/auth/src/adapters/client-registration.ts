@@ -4,7 +4,10 @@
  * unsupported grants, scopes outside the allowed list).
  */
 
-/** RFC 7591 metadata Better Auth accepts. Anything else is rejected, not silently dropped. */
+/**
+ * RFC 7591 metadata we let through to Better Auth. Anything else is dropped (RFC 7591 §2: the server
+ * MUST ignore metadata it does not understand), privileged Better Auth fields such as `skip_consent` included.
+ */
 const KNOWN_FIELDS = new Set([
   'redirect_uris',
   'scope',
@@ -54,12 +57,19 @@ export interface RegistrationProblem {
 
 const metadata = (description: string): RegistrationProblem => ({ error: 'invalid_client_metadata', description })
 
-/** First problem with a registration body, or undefined when it may go on to Better Auth. */
+/** Removes, in place, every field outside `KNOWN_FIELDS`. Returns the removed keys. */
+export function stripUnknownMetadata(body: unknown): string[] {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return []
+  const fields = body as Record<string, unknown>
+  const unknown = Object.keys(fields).filter((key) => !KNOWN_FIELDS.has(key))
+  for (const key of unknown) delete fields[key]
+  return unknown
+}
+
+/** First problem with a registration body (after `stripUnknownMetadata`), or undefined when it may go on to Better Auth. */
 export function registrationProblem(body: unknown): RegistrationProblem | undefined {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return metadata('body must be a JSON object')
   const fields = body as Record<string, unknown>
-  const unknown = Object.keys(fields).filter((key) => !KNOWN_FIELDS.has(key))
-  if (unknown.length) return metadata(`unsupported client metadata: ${unknown.join(', ')}`)
   if (fields.require_pkce !== undefined && fields.require_pkce !== true) return metadata('pkce is required')
   const name = fields.client_name
   if (name !== undefined && (typeof name !== 'string' || name.length > MAX_CLIENT_NAME)) return metadata(`client_name must be at most ${MAX_CLIENT_NAME} chars`)

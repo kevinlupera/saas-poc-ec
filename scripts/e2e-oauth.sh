@@ -93,7 +93,9 @@ rejected(){ reg "$1" | json "d.get('error')"; }
 expect "remote http redirect_uri rejected" invalid_redirect_uri "$(rejected '{"client_name":"x","redirect_uris":["http://evil.example/cb"],"token_endpoint_auth_method":"none"}')"
 expect "registration opting out of PKCE rejected" invalid_client_metadata "$(rejected '{"client_name":"x","redirect_uris":["http://127.0.0.1:8123/cb"],"token_endpoint_auth_method":"none","require_pkce":false}')"
 expect "scope outside the allowed list rejected" invalid_scope "$(rejected '{"client_name":"x","redirect_uris":["http://127.0.0.1:8123/cb"],"token_endpoint_auth_method":"none","scope":"openid admin"}')"
-expect "unknown metadata rejected" invalid_client_metadata "$(rejected '{"client_name":"x","redirect_uris":["http://127.0.0.1:8123/cb"],"token_endpoint_auth_method":"none","skip_consent":true}')"
+# RFC 7591 §2: unknown metadata is ignored, not rejected; privileged fields (skip_consent) are dropped too.
+UNK=$(reg '{"client_name":"x","redirect_uris":["http://127.0.0.1:8123/cb"],"token_endpoint_auth_method":"none","dpop_bound_access_tokens":true,"skip_consent":true}')
+expect "unknown metadata ignored, skip_consent dropped" "True False" "$(echo "$UNK" | json "str(bool(d.get('client_id')))+' '+str(bool(d.get('skip_consent')))")"
 expect "http logo_uri rejected" invalid_client_metadata "$(rejected '{"client_name":"x","redirect_uris":["http://127.0.0.1:8123/cb"],"token_endpoint_auth_method":"none","logo_uri":"http://evil.example/l.png"}')"
 authz_error(){ curl -s -m 30 -i "$B/api/auth/oauth2/authorize?response_type=code&client_id=$CID&redirect_uri=$(q $RED)&scope=openid&state=s&resource=$(q $RES)$1" -H "cookie: $C" | grep -i '^location:' | tr -d '\r' | python3 -c "import sys,urllib.parse as u;print(u.parse_qs(u.urlparse(sys.stdin.read().split(' ',1)[1].strip()).query).get('error',[''])[0])"; }
 expect "authorize without PKCE rejected" invalid_request "$(authz_error '')"
