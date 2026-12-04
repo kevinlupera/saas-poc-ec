@@ -52,6 +52,8 @@ test('tenant_me denials all look the same: foreign tenant, lost membership, no t
   }
   // Denied attempts are still logged with the tenant they targeted.
   assert.deepEqual(foreign.tenants, ['t2'])
+  // No target at all: nothing to log, rather than an empty tenant id.
+  assert.deepEqual(noClaim.tenants, [])
 })
 
 test('me returns the agent principal; unauthenticated callers get a generic error', async () => {
