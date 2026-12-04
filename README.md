@@ -110,6 +110,11 @@ Test with `pnpm mcp:inspect` (it runs the OAuth flow) or `pnpm e2e:oauth`. MCP c
 | api | `NITRO_DATABASE_URL` | `postgres://saas_app:saas_app@localhost:5433/saas` | Postgres, as the `saas_app` runtime role (never the owner) |
 | api | `NITRO_AUTH_BASE_URL` | `http://localhost:3001` | Public API URL |
 | api | `NITRO_MCP_RESOURCE` | `http://localhost:3001/mcp` | MCP resource URL (token audience). Must be exactly `<NITRO_AUTH_BASE_URL origin>/mcp` |
+| api | `NITRO_CLIENT_IP_HEADER` | `x-forwarded-for` *(required in production)* | Header with the client IP for rate limits. Must be one the edge sets and overwrites with a single address: clients can forge `x-forwarded-for` |
+| api | `NITRO_RESEND_API_KEY`, `NITRO_EMAIL_FROM` | *(required in production)* | Verification emails through Resend. Without a key, non-production sends to SMTP |
+| api | `NITRO_SMTP_HOST`, `NITRO_SMTP_PORT` | `localhost`, `1025` | Local SMTP (Mailpit) when there is no Resend key |
+| api | `NITRO_GOOGLE_CLIENT_ID`, `NITRO_GOOGLE_CLIENT_SECRET` | *(empty: Google off)* | Google sign-in; both or neither |
+| api | `NITRO_OAUTH_DCR_ENABLED` | on outside production, off in production | Open dynamic client registration for MCP clients (`true` / `false`) |
 | db | `DATABASE_URL` | `postgres://saas:saas@localhost:5433/saas` | Used by drizzle-kit migrations. On Neon use the **direct** (non-pooled) string |
 
 `apps/api` refuses to boot with an invalid config (the error names the offending keys, never the values). Copy `apps/api/.env.example` to `apps/api/.env` and set `NITRO_AUTH_SECRET`. The local Postgres moved from port 5432 to 5433: update any `DATABASE_URL` you had pointing at 5432.
@@ -149,7 +154,7 @@ pnpm --filter @saas/api build
 
 Zip the **contents** of `apps/api/.output/` (so `server/` is at the archive root), then upload to a Lambda with the **Node.js 22.x** runtime and handler **`server/index.handler`**. Expose it through an API Gateway HTTP API with a proxy integration (payload format 2.0) or a Lambda Function URL. MCP uses stateless JSON responses; Lambda response streaming is not required.
 
-Set `NITRO_WEB_ORIGIN` on the API to the frontend origin, and `NUXT_PUBLIC_API_BASE` **when building the static frontend** to the API URL. Set `NITRO_AUTH_SECRET`, `NITRO_DATABASE_URL` (Neon: use the pooled `-pooler` connection string with `sslmode=require`; each instance opens one connection), `NITRO_AUTH_BASE_URL` and `NITRO_MCP_RESOURCE` (`<API URL>/mcp`).
+Set `NITRO_WEB_ORIGIN` on the API to the frontend origin, and `NUXT_PUBLIC_API_BASE` **when building the static frontend** to the API URL. Set `NITRO_AUTH_SECRET`, `NITRO_DATABASE_URL` (Neon: use the pooled `-pooler` connection string with `sslmode=require`; each instance opens one connection), `NITRO_AUTH_BASE_URL`, `NITRO_MCP_RESOURCE` (`<API URL>/mcp`), `NITRO_RESEND_API_KEY` and `NITRO_EMAIL_FROM`, and `NITRO_CLIENT_IP_HEADER` (a header your edge sets and overwrites with the single client IP; the API refuses to start in production without these). Leave `NITRO_OAUTH_DCR_ENABLED` unset (off) unless MCP clients must register themselves; see AGENTS.md before turning it on.
 
 Use `pnpm dev:api` for local development. The Lambda build exports a handler rather than a local HTTP server. The old Wrangler `preview` and `deploy` scripts have been removed; AWS infrastructure and deployment automation are not configured in this repository.
 
