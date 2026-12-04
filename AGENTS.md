@@ -24,7 +24,7 @@ pnpm check            # boundaries + API contract + typecheck + lint (run before
 pnpm lint             # backend: no detached promises (Lambda freezes after the response)
 pnpm test             # unit tests: core, auth, db (pure), api, mcp, scripts (check:api)
 docker compose up -d  # Postgres (:5433) + Mailpit (SMTP :1025, inbox/API http://localhost:8025)
-pnpm test:db          # RLS / tenant isolation against Postgres (docker compose up -d first)
+pnpm test:db          # RLS / tenant isolation + notification delivery fault injection (Postgres + Mailpit: docker compose up -d first)
 pnpm e2e:auth         # sign-up -> Mailpit verification link -> session, sign-in/out, Google start (api + Postgres + Mailpit)
 pnpm e2e:tenant       # tenant isolation over HTTP (api + Postgres + Mailpit running)
 pnpm e2e:oauth        # OAuth authorize -> consent -> token -> /mcp (api + mcp + Postgres + Mailpit running)
@@ -69,6 +69,10 @@ Open decision: **how tools call the API on behalf of the user.** Forwarding the 
 - Tenant-scoped foreign keys include `tenant_id` (e.g. `schedule_rule (tenant_id, location_id) -> location (tenant_id, id)`): FK checks ignore RLS, so a bare id could point at another tenant's row.
 - Audit tables are append-only, enforced in Postgres: `appointment_status_change` rejects UPDATE/DELETE/TRUNCATE with a trigger. Change an appointment's status only through the transition use case (`makeTransitionAppointment` in core, `makeAppointmentRepository` in db), which updates the status conditionally and writes the history row in one `withTenant` transaction.
 - Requests are logged as JSON with `tenantId` (including denied ones). Log the pathname only, never query strings or config.
+
+## Notifications
+
+Never send reminders inline: queue them with `createNotifications(db, { mail: cfg.mail }).enqueue(tenantId, { idempotencyKey, channel: 'email', to, subject, text, html, notBefore? })` (`@saas/auth`). The key is unique per tenant (e.g. `appointment:<id>:reminder-24h`); enqueueing it again returns the existing message. `process()` is one worker run: it claims due messages tenant by tenant (`withTenant`, `FOR UPDATE SKIP LOCKED` with a lease), sends through the one configured provider (Resend in production, SMTP/Mailpit locally; no fallback chain, see the doc below), logs every try in `notification_delivery` and retries with exponential backoff (`DEFAULT_RETRY_POLICY`) until the message is `sent` or `failed`. Every attempt passes the same provider idempotency key (`notification/<tenantId>/<id>`), which Resend deduplicates for 24 h. A sender that may have delivered anyway (Resend timeout after 30 s, or HTTP 409) throws `DeliveryUncertainError`: it is retried later, never handed to another provider. The guarantee, every crash point and its test (D1-D10) are in `docs/notification-delivery.md`; keep it in sync when the send path changes. Scheduling `process()` (e.g. EventBridge on Lambda) and wiring it in the composition root are pending deployment follow-ups.
 
 ## Time
 

@@ -36,3 +36,4 @@ export async function findFirstTenantId(db: Db, userId: string): Promise<string 
 export { withTenant, type Tx } from './tenant.ts'
 export { tenantRlsSql } from './rls.ts'
 export { makeAppointmentRepository, type AppointmentRepositoryAdapter, type AppointmentStatusChangeRow } from './appointment-repository.ts'
+export { createNotificationQueue, createTenantDirectory } from './notification-queue.ts'
