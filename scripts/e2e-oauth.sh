@@ -86,6 +86,9 @@ acao(){ curl -s -i -X OPTIONS -H 'Origin: http://localhost:6274' -H 'access-cont
 expect "CORS: AS metadata open to any origin" "*" "$(acao /.well-known/oauth-authorization-server/api/auth)"
 expect "CORS: registration open to any origin" "*" "$(acao /api/auth/oauth2/register)"
 expect "CORS: session routes stay web-only" "" "$(acao /api/me)"
+# Browser MCP clients call /mcp from their own origin (Bearer only, never cookies) and read the 401 challenge.
+expect "CORS: MCP endpoint open to any origin" "*" "$(acao /mcp)"
+expect "CORS: MCP 401 challenge readable cross-origin" "*" "$(curl -s -i -X POST -H 'Origin: http://localhost:6274' -H "$J" -d '{}' $B/mcp | tr -d '\r' | sed -n 's/^access-control-allow-origin: //Ip')"
 rejected(){ reg "$1" | json "d.get('error')"; }
 expect "remote http redirect_uri rejected" invalid_redirect_uri "$(rejected '{"client_name":"x","redirect_uris":["http://evil.example/cb"],"token_endpoint_auth_method":"none"}')"
 expect "registration opting out of PKCE rejected" invalid_client_metadata "$(rejected '{"client_name":"x","redirect_uris":["http://127.0.0.1:8123/cb"],"token_endpoint_auth_method":"none","require_pkce":false}')"
