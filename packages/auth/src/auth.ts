@@ -6,7 +6,7 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { i18n, locales } from '@better-auth/i18n'
 import { mcp } from '@better-auth/mcp'
 import { authorizeAction } from '@saas/core'
-import { findFirstTenantId, findMemberRole, type Db } from '@saas/db'
+import { findFirstTenantId, findMemberRole, markDynamicClient, type Db } from '@saas/db'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { admin, jwt, openAPI, organization } from 'better-auth/plugins'
@@ -163,9 +163,12 @@ export function createAuth(config: AuthConfig) {
         if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
         return Promise.resolve()
       }),
-      after: createAuthMiddleware((ctx) => {
-        if (ctx.path === '/oauth2/register') logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
-        return Promise.resolve()
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/oauth2/register') return
+        logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
+        const clientId = (ctx.context.returned as { client_id?: unknown } | undefined)?.client_id
+        // Tagged so `db:cleanup` only ever deletes self-registered clients, never server-created ones.
+        if (typeof clientId === 'string') await markDynamicClient(config.db, clientId)
       }),
     },
     databaseHooks: {
