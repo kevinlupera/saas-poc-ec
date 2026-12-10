@@ -30,7 +30,7 @@ See proposal.md (Why). What exists today and shapes the approach:
 
 ### 2. Input shape
 ```ts
-type LocalBlock = { start: string; end: string }            // 'HH:MM' local wall time, start < end
+type LocalBlock = { start: string; end: string }            // 'HH:MM' (or 'HH:MM:SS', as Postgres `time` reads) local wall time, start < end
 type WeeklyHours = readonly (readonly LocalBlock[])[]        // index 0 = Sunday ... 6 = Saturday
 type DateException = { date: string; blocks: LocalBlock[] }  // 'YYYY-MM-DD'; [] = closed / absent all day
 type Interval = { start: Date; end: Date }                   // UTC, half-open [start, end)
@@ -69,7 +69,7 @@ type Slot = { professionalId: string; start: Date; end: Date }
 - Defaults (e.g. a 15-minute interval) belong to NA-16's stored configuration, not to the engine: every rule is a required input except the optional caps.
 
 ### 3. Algorithm (per professional, per local date)
-1. Validate the request before any conversion: zone, positive whole-minute duration and interval, non-negative buffers/notice/caps, `range.start < range.end`, every `hours` array with exactly 7 entries, every block `HH:MM` with `00:00 <= start < end <= 24:00` (compared as minutes, not strings), every exception date a real `YYYY-MM-DD` and unique per location/professional. Throw `InvalidAvailabilityRequestError` naming the field. Without this, a missing weekday would crash with a `TypeError` and a malformed time would surface as `localToUtc`'s generic `RangeError`. An empty `resources` list for a required kind is valid (it just yields no slots).
+1. Validate the request before any conversion: zone, positive whole-minute duration and interval, non-negative buffers/notice/caps, `range.start < range.end`, every `hours` array with exactly 7 entries, every block `HH:MM` (or `HH:MM:SS`) with `00:00 <= start < end <= 24:00` (compared as minutes, not strings), every exception date a real `YYYY-MM-DD` and unique per location/professional. Throw `InvalidAvailabilityRequestError` naming the field. Without this, a missing weekday would crash with a `TypeError` and a malformed time would surface as `localToUtc`'s generic `RangeError`. An empty `resources` list for a required kind is valid (it just yields no slots).
 2. Effective window: `max(range.start, now + minNotice)` to `min(range.end, L)`, where `L` is the end of the local date `utcToLocal(now).date + maxDaysAhead` (i.e. `localToUtc` of the next local date at 00:00), so the limit is a whole local day, not a 24-hour multiple from `now`. Empty → `[]`. If a `client` is given and `client.upcomingAppointments >= maxPerClient` → `[]`; without `client` the per-client cap is skipped.
 3. Sort and merge once, before the date loop: the professional's occupied intervals (`busy` plus each occupying appointment widened by its buffers) and each resource unit's `busy`.
 4. For each local date from `utcToLocal(window.start).date` to `utcToLocal(new Date(window.end - 1 ms)).date` (the window is half-open, so an end at local midnight does not add a date):
@@ -81,7 +81,7 @@ type Slot = { professionalId: string; start: Date; end: Date }
 
 - Grid anchored at each working window's start (intersection of location and professional blocks): slots line up with when the professional starts, and a buffer-before pushes the first slot to the next grid step (spec scenario "Buffer before at opening time").
 - Stepping in UTC minutes means a spring-forward day naturally skips the missing hour and a fall-back day offers the repeated hour once per real instant; no instant is ever produced twice.
-- Overlap check: the occupied list is sorted and merged, so candidates of a window are checked with a moving pointer (two-pointer sweep), O(candidates + occupied) per window. A month (≈30 dates × 2 blocks × ~40 candidates, ~200 appointments) is a few thousand comparisons, far below the 300 ms budget, so no indexing structure is needed.
+- Overlap check: the occupied list (and each resource unit's) is sorted and merged once, so each candidate is checked with a binary search, O(log occupied). A month (≈30 dates × 2 blocks × ~40 candidates, ~200 appointments) is a few thousand comparisons, far below the 300 ms budget, so no indexing structure is needed.
 
 ### 4. Interval semantics
 Half-open `[start, end)`: touching intervals do not overlap, so back-to-back appointments are allowed (spec scenario). Instants are compared as epoch milliseconds; minutes are converted once.

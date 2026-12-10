@@ -180,7 +180,7 @@ Local working hours SHALL be converted to UTC per local date with the location's
 - **THEN** every local time maps to UTC with a fixed -05:00 offset
 
 ### Requirement: Invalid input is rejected
-The system SHALL reject, with a validation error naming the field and never with partial results, a request with: an unknown IANA zone; a duration or slot interval that is not a positive whole number of minutes; negative buffers, notice or caps; a range that ends before it starts; weekly hours without exactly 7 days; a malformed local date or time; a block that does not start before it ends; or two exceptions for the same date.
+The system SHALL reject, with a validation error naming the field and never with partial results, a request with: an unknown IANA zone; a duration or slot interval that is not a positive whole number of minutes; negative buffers, notice or caps; a range that ends at or before it starts; weekly hours without exactly 7 days; a malformed local date or time; a block that does not start before it ends; or two exceptions for the same date.
 
 #### Scenario: Unknown time zone
 - **WHEN** slots are requested with time zone `Mars/Olympus`
