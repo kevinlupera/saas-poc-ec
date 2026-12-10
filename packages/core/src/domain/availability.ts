@@ -102,7 +102,9 @@ export class InvalidAvailabilityRequestError extends Error {
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
-const TIME = /^(\d{2}):(\d{2})(?::(\d{2}))?$/
+// Accepts what a Postgres `time` column returns: fractions of a second (dropped), as `time.ts` does.
+const TIME = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/
+const END_OF_DAY = 24 * 60 * 60
 
 /** Seconds since local midnight, or undefined when malformed. `24:00` (end of day) is allowed. */
 function secondsOf(time: unknown): number | undefined {
@@ -164,16 +166,30 @@ function validate(req: AvailabilityRequest): void {
   wholeMinutes('rules.maxDaysAhead', req.rules.maxDaysAhead, 0)
   if (req.rules.maxPerDay !== undefined) wholeMinutes('rules.maxPerDay', req.rules.maxPerDay, 0)
   if (req.rules.maxPerClient !== undefined) wholeMinutes('rules.maxPerClient', req.rules.maxPerClient, 0)
-  if (req.client !== undefined) wholeMinutes('client.upcomingAppointments', req.client.upcomingAppointments, 0)
+  // null and undefined both mean "no client context".
+  if (req.client != null) wholeMinutes('client.upcomingAppointments', req.client.upcomingAppointments, 0)
   schedule('location', req.location?.hours, req.location?.exceptions)
+  const list = (field: string, value: unknown) => {
+    if (!Array.isArray(value)) fail(field, 'must be a list')
+  }
+  if (req.service.requiredResources !== undefined) list('service.requiredResources', req.service.requiredResources)
   req.service.requiredResources?.forEach((kind, k) => {
-    if (!Array.isArray(kind?.resources)) fail(`service.requiredResources[${k}].resources`, 'must be a list')
-    kind.resources.forEach((unit, u) => unit.busy.forEach((b, i) => interval(`service.requiredResources[${k}].resources[${u}].busy[${i}]`, b)))
+    list(`service.requiredResources[${k}].resources`, kind?.resources)
+    kind.resources.forEach((unit, u) => {
+      list(`service.requiredResources[${k}].resources[${u}].busy`, unit?.busy)
+      unit.busy.forEach((b, i) => interval(`service.requiredResources[${k}].resources[${u}].busy[${i}]`, b))
+    })
   })
-  if (!Array.isArray(req.professionals)) fail('professionals', 'must be a list')
+  list('professionals', req.professionals)
+  const ids = new Set<string>()
   req.professionals.forEach((p, i) => {
     const field = `professionals[${i}]`
-    schedule(field, p?.hours, p?.exceptions)
+    // A professional listed twice would get every slot twice.
+    if (typeof p?.id !== 'string' || ids.has(p.id)) fail(`${field}.id`, 'must be a unique string')
+    ids.add(p.id)
+    schedule(field, p.hours, p.exceptions)
+    list(`${field}.busy`, p.busy)
+    list(`${field}.appointments`, p.appointments)
     p.busy.forEach((b, j) => interval(`${field}.busy[${j}]`, b))
     p.appointments.forEach((a, j) => {
       interval(`${field}.appointments[${j}]`, a)
@@ -197,7 +213,7 @@ export function availableSlots(req: AvailabilityRequest): Slot[] {
   // Booking window: from now + notice to the end of the local date `maxDaysAhead` days after today.
   const lastBookableDate = addDays(utcToLocal(req.now, zone).date, rules.maxDaysAhead)
   const from = Math.max(req.range.start.getTime(), now + rules.minNoticeMin * MINUTE)
-  const to = Math.min(req.range.end.getTime(), localToUtc({ date: addDays(lastBookableDate, 1), time: '00:00' }, zone).getTime())
+  const to = Math.min(req.range.end.getTime(), endOfDate(lastBookableDate, zone))
   if (from >= to) return []
   const duration = req.service.durationMin * MINUTE
   const before = req.service.bufferBeforeMin * MINUTE
@@ -299,7 +315,15 @@ function addDays(date: string, days: number): string {
 /** The blocks that apply on a local date (its exception, else its weekday), as UTC spans. */
 function utcBlocks(date: string, hours: WeeklyHours, exceptions: Map<string, readonly LocalBlock[]>, zone: string): Span[] {
   const blocks = exceptions.get(date) ?? hours[new Date(`${date}T00:00:00Z`).getUTCDay()] ?? []
-  return blocks
-    .map((b) => ({ start: localToUtc({ date, time: b.start }, zone).getTime(), end: localToUtc({ date, time: b.end }, zone).getTime() }))
-    .filter((b) => b.start < b.end)
+  const instant = (time: string) => (secondsOf(time) === END_OF_DAY ? endOfDate(date, zone) : localToUtc({ date, time }, zone).getTime())
+  return blocks.map((b) => ({ start: instant(b.start), end: instant(b.end) })).filter((b) => b.start < b.end)
+}
+
+/**
+ * The instant a local date ends. Not `localToUtc(next date 00:00)`: where a zone falls back at midnight
+ * (Havana), that midnight happens twice and `localToUtc` takes the later one, so the date would run an
+ * hour into the next one. The last second of the date plus one second is the earlier midnight.
+ */
+function endOfDate(date: string, zone: string): number {
+  return localToUtc({ date, time: '23:59:59' }, zone).getTime() + 1000
 }

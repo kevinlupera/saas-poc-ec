@@ -394,3 +394,41 @@ test('a month for one professional takes under 300 ms at p95', (t) => {
   t.diagnostic(`p95 = ${p95.toFixed(2)} ms over ${times.length} runs`)
   assert.ok(p95 < 300, `p95 was ${p95.toFixed(1)} ms`)
 })
+
+// --- Review fixes ----------------------------------------------------------------------------------
+
+const HAV = 'America/Havana' // 2026-11-01: 01:00 CDT -> 00:00 CST, so 00:00-01:00 happens twice
+
+test('24:00 ends the date at the earlier midnight when a zone repeats it (Havana falls back at 00:00)', () => {
+  const hours = week(block('23:00', '24:00'))
+  const slots = availableSlots(request({
+    timeZone: HAV, now: at('2026-10-25', '08:00', HAV),
+    range: { start: at('2026-10-31', '00:00', HAV), end: at('2026-11-01', '12:00', HAV) },
+    location: { hours, exceptions: [] }, professionals: [professional({ hours })],
+  }))
+  const local = slots.map((s) => `${utcToLocal(s.start, HAV).date} ${utcToLocal(s.start, HAV).time.slice(0, 5)}`)
+  assert.deepEqual(local, ['2026-10-31 23:00', '2026-10-31 23:30'])
+})
+test('maximum days ahead also ends at the earlier midnight', () => {
+  const hours = week(block('00:00', '24:00'))
+  const slots = availableSlots(request({
+    timeZone: HAV, now: at('2026-10-31', '22:00', HAV), range: { start: at('2026-10-31', '00:00', HAV), end: at('2026-11-02', '00:00', HAV) },
+    location: { hours, exceptions: [] }, professionals: [professional({ hours })], rules: { ...request().rules, maxDaysAhead: 0 },
+  }))
+  const firstMidnight = new Date('2026-11-01T04:00:00Z').getTime()
+  assert.ok(slots.length > 0 && slots.every((s) => s.start.getTime() < firstMidnight))
+})
+test('missing lists, a null client and repeated professionals are validation errors, not crashes', () => {
+  const p = professional()
+  const service = request().service
+  rejects(request({ professionals: [{ ...p, busy: undefined as never }] }), /professionals\[0\]\.busy/)
+  rejects(request({ professionals: [{ ...p, appointments: undefined as never }] }), /professionals\[0\]\.appointments/)
+  rejects(request({ service: { ...service, requiredResources: 'room' as never } }), /requiredResources/)
+  rejects(request({ service: { ...service, requiredResources: [{ kind: 'room', resources: [{ id: 'r1', busy: undefined as never }] }] } }), /resources\[0\]\.busy/)
+  rejects(request({ professionals: [professional(), professional()] }), /professionals\[1\]\.id/)
+  assert.equal(availableSlots(request({ client: null as never, rules: { ...request().rules, maxPerClient: 0 } })).length, 6)
+})
+test('block times may carry fractions of a second, as a Postgres time column returns them', () => {
+  const hours = week(block('09:00:00.000000', '12:00:00.5'))
+  assert.equal(availableSlots(request({ location: { hours, exceptions: [] }, professionals: [professional({ hours })] })).length, 6)
+})
