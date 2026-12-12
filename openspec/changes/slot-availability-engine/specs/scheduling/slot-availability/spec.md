@@ -168,12 +168,27 @@ Caps SHALL count only occupying appointments (any status except cancelled, no-sh
 - **THEN** the per-client cap does not apply and slots are offered normally
 
 ### Requirement: Local schedules across daylight saving changes
-Local working hours SHALL be converted to UTC per local date with the location's IANA zone, using the project's time-conversion rules (a nonexistent local time moves forward by the gap; an ambiguous one resolves to the later instant), so a slot is never offered twice nor outside the local working hours on a day the offset changes.
+Local working hours SHALL be converted to UTC per local date with the location's IANA zone, so that a block covers exactly the wall-clock time it names: a block edge inside a spring-forward gap SHALL be clamped to the transition (a block wholly inside it is empty), and a block start inside a repeated hour SHALL take its earlier pass. No slot SHALL be offered twice nor outside local working hours on a day the offset changes.
 
 #### Scenario: Spring-forward day
 - **GIVEN** a location in a zone that skips 02:00-03:00 on a date and working hours 01:00-05:00
 - **WHEN** slots are requested on a 30-minute interval for a 30-minute service
 - **THEN** the slots are 01:00, 01:30, 03:00, 03:30, 04:00 and 04:30 local, with no duplicate instants
+
+#### Scenario: Block ending inside the gap
+- **GIVEN** the same zone and date, and working hours 01:00-02:30
+- **WHEN** slots are requested on a 30-minute interval for a 30-minute service
+- **THEN** the slots are 01:00 and 01:30 local only
+
+#### Scenario: Fall-back day
+- **GIVEN** a location in a zone that repeats 01:00-02:00 on a date and working hours 01:00-03:00
+- **WHEN** slots are requested on a 30-minute interval for a 30-minute service
+- **THEN** both passes of 01:00 and 01:30 are offered, each at its own instant, then 02:00 and 02:30
+
+#### Scenario: Repeated midnight
+- **GIVEN** a zone that falls back from 01:00 to 00:00 at the start of a date
+- **WHEN** a block ends at 24:00 the day before, or starts at 00:00 that date
+- **THEN** both resolve to the first midnight: no slot is offered after closing the day before, and the date's first slot starts at that first midnight
 
 #### Scenario: Zone without daylight saving
 - **WHEN** the location is in `America/Guayaquil`
@@ -201,6 +216,17 @@ The system SHALL reject, with a validation error naming the field and never with
 #### Scenario: Duplicate exception date
 - **WHEN** a location or a professional has two exceptions for the same date
 - **THEN** the request is rejected instead of silently using one of them
+
+### Requirement: Bounded and known input
+The system SHALL reject, with a validation error naming the field, a maximum of days ahead over 365 and an existing appointment whose status is not a known appointment status.
+
+#### Scenario: Huge maximum of days ahead
+- **WHEN** slots are requested with a maximum of 1,000,000,000 days ahead
+- **THEN** the request is rejected with a validation error, not a runtime crash
+
+#### Scenario: Misspelled status
+- **WHEN** an existing appointment has status `canceled`
+- **THEN** the request is rejected instead of the appointment occupying its time forever
 
 ### Requirement: Response time
 Calculating one month of slots for one professional SHALL take under 300 ms at the 95th percentile on the CI runner, for a realistic month (two blocks a day, holidays, blocks and around 200 existing appointments).

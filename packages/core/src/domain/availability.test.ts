@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { availableSlots, InvalidAvailabilityRequestError, type AvailabilityRequest, type LocalBlock, type Slot } from './availability.ts'
+import { availableSlots, InvalidAvailabilityRequestError, MAX_DAYS_AHEAD_LIMIT, type AvailabilityRequest, type LocalBlock, type Slot } from './availability.ts'
 import { localToUtc, utcToLocal } from './time.ts'
 
 const GYE = 'America/Guayaquil'
@@ -431,4 +431,42 @@ test('missing lists, a null client and repeated professionals are validation err
 test('block times may carry fractions of a second, as a Postgres time column returns them', () => {
   const hours = week(block('09:00:00.000000', '12:00:00.5'))
   assert.equal(availableSlots(request({ location: { hours, exceptions: [] }, professionals: [professional({ hours })] })).length, 6)
+})
+
+// --- Daylight-saving block edges and input bounds (PR review) ------------------------------------
+
+const dstDay = (date: string, zone: string, from: string, to: string, now: string) => {
+  const hours = week(block(from, to))
+  return availableSlots(request({
+    timeZone: zone, range: day(date, zone), now: at(now, '08:00', zone),
+    location: { hours, exceptions: [] }, professionals: [professional({ hours })],
+  }))
+}
+
+test('a block ending inside a spring-forward gap ends at the jump, not an hour later', () => {
+  assert.deepEqual(starts(dstDay('2026-03-08', NY, '01:00', '02:30', '2026-03-01'), undefined, NY), ['01:00', '01:30'])
+})
+test('a block lying wholly inside a spring-forward gap yields no slots', () => {
+  assert.deepEqual(dstDay('2026-03-08', NY, '02:00', '02:30', '2026-03-01'), [])
+})
+test('a block starting inside a fall-back hour keeps both passes of it', () => {
+  const slots = dstDay('2026-11-01', NY, '01:00', '03:00', '2026-10-25')
+  assert.deepEqual(starts(slots, undefined, NY), ['01:00', '01:30', '01:00', '01:30', '02:00', '02:30'])
+  assert.equal(slots[0]!.start.toISOString(), '2026-11-01T05:00:00.000Z')
+})
+test('a date starting at a repeated midnight starts where the previous date ended (Havana)', () => {
+  const hours = week(block('00:00', '01:00'))
+  const slots = availableSlots(request({
+    timeZone: HAV, now: at('2026-10-25', '08:00', HAV), range: { start: at('2026-10-31', '12:00', HAV), end: at('2026-11-01', '12:00', HAV) },
+    location: { hours, exceptions: [] }, professionals: [professional({ hours })],
+  }))
+  assert.equal(slots[0]!.start.toISOString(), '2026-11-01T04:00:00.000Z')
+  assert.equal(new Set(slots.map((s) => s.start.getTime())).size, slots.length)
+})
+test('maximum days ahead is bounded, so a huge value is a validation error, not a RangeError', () => {
+  rejects(request({ rules: { ...request().rules, maxDaysAhead: 1e9 } }), /rules\.maxDaysAhead/)
+  assert.doesNotThrow(() => availableSlots(request({ rules: { ...request().rules, maxDaysAhead: MAX_DAYS_AHEAD_LIMIT } })))
+})
+test('an unknown appointment status is rejected instead of occupying time forever', () => {
+  rejects(request({ professionals: [professional({ appointments: [appointment('10:00', '10:30', { status: 'canceled' as never })] })] }), /appointments\[0\]\.status/)
 })

@@ -9,7 +9,7 @@
  * `[start, end)`: touching intervals do not overlap.
  */
 import { isValidTimeZone, localToUtc, utcToLocal } from './time.ts'
-import type { AppointmentStatus } from './appointment-status.ts'
+import { type AppointmentStatus, isAppointmentStatus } from './appointment-status.ts'
 
 /** A block of local wall time, `HH:MM` (or `HH:MM:SS`, as a Postgres `time` reads); `end` may be `24:00`. */
 export interface LocalBlock {
@@ -105,6 +105,8 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 // Accepts what a Postgres `time` column returns: fractions of a second (dropped), as `time.ts` does.
 const TIME = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/
 const END_OF_DAY = 24 * 60 * 60
+/** Upper bound for `rules.maxDaysAhead`: keeps every date the engine walks a valid `Date` and the work bounded. */
+export const MAX_DAYS_AHEAD_LIMIT = 365
 
 /** Seconds since local midnight, or undefined when malformed. `24:00` (end of day) is allowed. */
 function secondsOf(time: unknown): number | undefined {
@@ -164,6 +166,7 @@ function validate(req: AvailabilityRequest): void {
   wholeMinutes('rules.slotIntervalMin', req.rules?.slotIntervalMin, 1)
   wholeMinutes('rules.minNoticeMin', req.rules.minNoticeMin, 0)
   wholeMinutes('rules.maxDaysAhead', req.rules.maxDaysAhead, 0)
+  if (req.rules.maxDaysAhead > MAX_DAYS_AHEAD_LIMIT) fail('rules.maxDaysAhead', `must be at most ${MAX_DAYS_AHEAD_LIMIT}`)
   if (req.rules.maxPerDay !== undefined) wholeMinutes('rules.maxPerDay', req.rules.maxPerDay, 0)
   if (req.rules.maxPerClient !== undefined) wholeMinutes('rules.maxPerClient', req.rules.maxPerClient, 0)
   // null and undefined both mean "no client context".
@@ -193,6 +196,8 @@ function validate(req: AvailabilityRequest): void {
     p.busy.forEach((b, j) => interval(`${field}.busy[${j}]`, b))
     p.appointments.forEach((a, j) => {
       interval(`${field}.appointments[${j}]`, a)
+      // A typo such as 'canceled' would otherwise occupy the time forever.
+      if (!isAppointmentStatus(a.status)) fail(`${field}.appointments[${j}].status`, 'must be a known appointment status')
       wholeMinutes(`${field}.appointments[${j}].bufferBeforeMin`, a.bufferBeforeMin, 0)
       wholeMinutes(`${field}.appointments[${j}].bufferAfterMin`, a.bufferAfterMin, 0)
       if (a.holdExpiresAt !== undefined && !isInstant(a.holdExpiresAt)) fail(`${field}.appointments[${j}].holdExpiresAt`, 'must be a valid instant')
@@ -315,8 +320,47 @@ function addDays(date: string, days: number): string {
 /** The blocks that apply on a local date (its exception, else its weekday), as UTC spans. */
 function utcBlocks(date: string, hours: WeeklyHours, exceptions: Map<string, readonly LocalBlock[]>, zone: string): Span[] {
   const blocks = exceptions.get(date) ?? hours[new Date(`${date}T00:00:00Z`).getUTCDay()] ?? []
-  const instant = (time: string) => (secondsOf(time) === END_OF_DAY ? endOfDate(date, zone) : localToUtc({ date, time }, zone).getTime())
-  return blocks.map((b) => ({ start: instant(b.start), end: instant(b.end) })).filter((b) => b.start < b.end)
+  return blocks.map((b) => ({ start: blockEdge(date, b.start, zone, 'start'), end: blockEdge(date, b.end, zone, 'end') })).filter((b) => b.start < b.end)
+}
+
+/** A UTC instant's wall clock in the zone, read as if it were UTC (milliseconds). */
+function wallMs(ms: number, zone: string): number {
+  const l = utcToLocal(new Date(ms), zone)
+  return Date.parse(`${l.date}T${l.time}Z`)
+}
+
+/**
+ * The instant of a block's start or end. A block covers exactly the wall-clock time it names, so on a
+ * daylight-saving day it differs from `localToUtc` in two cases:
+ * - A time inside a spring-forward gap does not exist: it is clamped to the transition instant, so the
+ *   block never stretches past it (01:00-02:30 on a 02:00 -> 03:00 night ends at the jump), and a
+ *   block lying wholly inside the gap is empty.
+ * - An ambiguous (fall-back) start takes its earlier pass, so the block keeps both passes of the
+ *   repeated hour, and a date that starts at a repeated midnight starts where the previous one ended.
+ *   An ambiguous end keeps `localToUtc`'s later pass.
+ */
+function blockEdge(date: string, time: string, zone: string, edge: 'start' | 'end'): number {
+  const seconds = secondsOf(time)!
+  if (seconds === END_OF_DAY) return endOfDate(date, zone)
+  const naive = Date.parse(`${date}T00:00:00Z`) + seconds * 1000
+  const r = localToUtc({ date, time }, zone).getTime()
+  const shown = wallMs(r, zone)
+  if (shown !== naive) {
+    // In a gap `r` moved forward by the gap: the transition is the first second whose wall clock is past `naive`.
+    let [lo, hi] = [r - (shown - naive), r]
+    while (hi - lo > 1000) {
+      const mid = lo + Math.floor((hi - lo) / 2000) * 1000
+      if (wallMs(mid, zone) > naive) hi = mid
+      else lo = mid
+    }
+    return hi
+  }
+  if (edge === 'start') {
+    // Earlier pass: the same wall time under the offset in force a day before.
+    const earlier = naive - (wallMs(r - 86_400_000, zone) - (r - 86_400_000))
+    if (earlier < r && wallMs(earlier, zone) === naive) return earlier
+  }
+  return r
 }
 
 /**
