@@ -80,6 +80,7 @@ Never send reminders inline: queue them with `createNotifications(db, { mail: cf
 
 - Instants are `timestamptz` (UTC in storage). Schedule rules are local wall time of the location (`time`, no zone) plus `location.time_zone` (IANA, default `America/Guayaquil`).
 - Convert only with `localToUtc` / `utcToLocal` / `isValidTimeZone` from core (native `Intl`). A DST gap moves forward by the gap; an ambiguous (overlap) time resolves to the later instant, like Postgres `at time zone`. `24:00` (allowed by Postgres `time`) is 00:00 of the next day; fractions of a second are dropped. Render in the location zone (panel) or the client zone (public page). Log the pathname only, never query strings or config.
+- Slots (rule 1) come only from `availableSlots` in core (`domain/availability.ts`): every surface (public page, panel, MCP tools, the booking re-check) loads the data and calls it, never recomputes slots. It is pure (`now` is an input) and throws `InvalidAvailabilityRequestError` on malformed input. Intervals are half-open; cancelled, no-show and expired holds free their time; buffers occupy agenda time but are not part of the slot; `maxPerDay` is per professional per local date. A month for one professional must stay under 300 ms p95 (its test fails otherwise).
 
 ## Platform staff and 2FA
 
