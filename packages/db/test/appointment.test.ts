@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
 import pg from 'pg'
 import { createDb, makeAppointmentRepository, schema, withTenant } from '../src/index.ts'
+import { cleanupTenants, seedAgenda } from './fixtures.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
 const APP_URL = process.env.APP_DATABASE_URL ?? 'postgres://saas_app:saas_app@localhost:5433/saas'
@@ -25,22 +26,20 @@ before(async () => {
 })
 
 after(async () => {
-  // Test cleanup only: replica mode skips the append-only trigger (superuser maintenance path).
-  await owner.query('BEGIN')
-  await owner.query('SET LOCAL session_replication_role = replica')
-  await owner.query('DELETE FROM appointment_status_change WHERE tenant_id = ANY($1)', [[A, B]])
-  await owner.query('DELETE FROM appointment WHERE tenant_id = ANY($1)', [[A, B]])
-  await owner.query('COMMIT')
+  await cleanupTenants(owner, [A, B])
   await owner.end()
   await app.$client.end()
   await app2.$client.end()
 })
 
 async function newAppointment(tenantId: string, status = 'pending') {
+  // A professional per appointment: they all share one time, and one professional cannot be booked twice.
+  const agenda = await seedAgenda(app, tenantId)
+  const [startsAt, endsAt] = [new Date('2026-12-01T14:00:00Z'), new Date('2026-12-01T14:30:00Z')]
   const [row] = await withTenant(app, tenantId, (tx) =>
     tx
       .insert(schema.appointment)
-      .values({ tenantId, status: status as 'pending', startsAt: new Date('2026-12-01T14:00:00Z'), endsAt: new Date('2026-12-01T14:30:00Z') })
+      .values({ tenantId, ...agenda, status: status as 'pending', startsAt, endsAt, occupiedFrom: startsAt, occupiedTo: endsAt, createdBy: 'test' })
       .returning({ id: schema.appointment.id }),
   )
   return row!.id

@@ -27,6 +27,7 @@ pnpm test:db          # RLS / tenant isolation + notification delivery fault inj
 pnpm e2e:auth         # sign-up -> Mailpit verification link -> session, sign-in/out, Google start (api + Postgres + Mailpit)
 pnpm e2e:tenant       # tenant isolation over HTTP (api + Postgres + Mailpit running)
 pnpm e2e:oauth        # OAuth authorize -> consent -> token -> /mcp on the API (api + Postgres + Mailpit running)
+pnpm e2e:booking      # two simultaneous bookings of one slot over HTTP: one 201, one 409 slot_taken (api + Postgres + Mailpit running)
 # Dev ports: PORT in apps/api/.env (default 3001) and apps/web/.env (default 3000). NITRO_AUTH_BASE_URL / NITRO_MCP_RESOURCE must use the API port, NITRO_WEB_ORIGIN the web port
 # e2e overrides when ports clash: API_BASE (must match NITRO_AUTH_BASE_URL), WEB_ORIGIN, MAILPIT, MCP_RESOURCE
 APP_DB_PASSWORD=saas_app pnpm --filter @saas/db db:app-role   # runtime DB role (after db:migrate)
@@ -71,6 +72,7 @@ OAuth client registration: CIMD and pre-registered clients always; open dynamic 
 - Known gap: there is no onboarding yet. Sign-up (email or Google) creates no organization and the web cannot create one, so a new user has no active tenant, their MCP token has no `tenant_id` and `tenant_me` returns `Forbidden`. Until onboarding exists, create the organization with `POST /api/auth/organization/create` (as the e2e scripts do) and sign in again.
 - Tenant-scoped foreign keys include `tenant_id` (e.g. `schedule_rule (tenant_id, location_id) -> location (tenant_id, id)`): FK checks ignore RLS, so a bare id could point at another tenant's row.
 - Audit tables are append-only, enforced in Postgres: `appointment_status_change` rejects UPDATE/DELETE/TRUNCATE with a trigger. Change an appointment's status only through the transition use case (`makeTransitionAppointment` in core, `makeAppointmentRepository` in db), which updates the status conditionally and writes the history row in one `withTenant` transaction.
+- No double booking (rule 2), enforced in Postgres: the `appointment_no_overlap` exclusion constraint (`btree_gist`, migration 0005) rejects two occupying appointments of one professional whose `[occupied_from, occupied_to)` overlap (the appointment plus the service buffers at booking time; stored because `timestamptz ± interval` is not immutable). Create appointments only through the booking use case (`makeBookAppointment` in core, `makeBookingRepository` in db): it re-checks with `availableSlots`, cancels overlapping expired holds with a history row in the same transaction (the constraint cannot read the clock), and turns SQLSTATE `23P01` into `SlotTakenError` with alternatives. Never drop or weaken the constraint to make a write pass; `pnpm test:db` races 20 bookings against it.
 - Requests are logged as JSON with `tenantId` (including denied ones). Log the pathname only, never query strings or config.
 
 ## Notifications

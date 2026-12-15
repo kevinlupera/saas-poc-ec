@@ -1,0 +1,188 @@
+import { and, asc, eq, gt, lt, lte, notInArray, sql } from 'drizzle-orm'
+import type { Db } from './index.ts'
+import { appointment, appointmentStatusChange, type AppointmentStatusValue } from './appointment-schema.ts'
+import { location, professional, professionalHours, scheduleRule, service } from './scheduling-schema.ts'
+import { withTenant } from './tenant.ts'
+
+const MINUTE = 60_000
+
+/** Local wall-time block, as a Postgres `time` reads (`HH:MM:SS`). */
+export interface HoursBlock {
+  start: string
+  end: string
+}
+
+export interface BookingContextRow {
+  location: { id: string; timeZone: string; hours: HoursBlock[][] }
+  professional: {
+    id: string
+    userId: string | null
+    hours: HoursBlock[][]
+    /** Occupying candidates overlapping the window (cancelled and no-show left out), buffers recovered from the occupied interval. */
+    appointments: { start: Date; end: Date; status: AppointmentStatusValue; bufferBeforeMin: number; bufferAfterMin: number; holdExpiresAt?: Date }[]
+  }
+  service: { id: string; durationMin: number; bufferBeforeMin: number; bufferAfterMin: number }
+}
+
+export type BookingContextResult = ({ found: true } & BookingContextRow) | { found: false; missing: 'professional' | 'service' }
+
+export interface NewAppointmentRow {
+  tenantId: string
+  locationId: string
+  professionalId: string
+  serviceId: string
+  startsAt: Date
+  endsAt: Date
+  occupiedFrom: Date
+  occupiedTo: Date
+  createdBy: string
+  /** The booking's clock: holds that expired at or before it give way. */
+  now: Date
+}
+
+export interface BookedAppointmentRow {
+  id: string
+  status: AppointmentStatusValue
+  startsAt: Date
+  endsAt: Date
+}
+
+/** Actor and reason of the history row written when a booking cancels an expired hold (rule 5). */
+export const HOLD_EXPIRY_ACTOR = 'system:booking'
+export const HOLD_EXPIRY_REASON = 'Hold expired'
+
+const weekly = (rows: { weekday: number; startTime: string; endTime: string }[]): HoursBlock[][] => {
+  const week: HoursBlock[][] = [[], [], [], [], [], [], []]
+  for (const r of rows) week[r.weekday]!.push({ start: r.startTime, end: r.endTime })
+  return week
+}
+
+/** SQLSTATE of a pg error, also when Drizzle wraps it in `cause`. */
+const sqlState = (e: unknown): string | undefined => {
+  const err = e as { code?: unknown; cause?: { code?: unknown } }
+  const code = err?.cause?.code ?? err?.code
+  return typeof code === 'string' ? code : undefined
+}
+
+/** Driven adapter for the core `BookingRepository` port (structurally typed: db does not import core). */
+export function makeBookingRepository(db: Db) {
+  return {
+    /** Everything the slot engine needs for one professional and service, read in one tenant transaction. */
+    async loadContext(tenantId: string, professionalId: string, serviceId: string, window: { from: Date; to: Date }): Promise<BookingContextResult> {
+      return withTenant(db, tenantId, async (tx) => {
+        const [pro] = await tx
+          .select({ id: professional.id, userId: professional.userId, locationId: location.id, timeZone: location.timeZone })
+          .from(professional)
+          .innerJoin(location, and(eq(location.tenantId, professional.tenantId), eq(location.id, professional.locationId)))
+          .where(eq(professional.id, professionalId))
+          .limit(1)
+        if (!pro) return { found: false, missing: 'professional' } as const
+        const [svc] = await tx
+          .select({ id: service.id, durationMin: service.durationMin, bufferBeforeMin: service.bufferBeforeMin, bufferAfterMin: service.bufferAfterMin })
+          .from(service)
+          .where(eq(service.id, serviceId))
+          .limit(1)
+        if (!svc) return { found: false, missing: 'service' } as const
+
+        const order = (t: typeof scheduleRule | typeof professionalHours) => [asc(t.weekday), asc(t.startTime)]
+        const locationHours = await tx
+          .select({ weekday: scheduleRule.weekday, startTime: scheduleRule.startTime, endTime: scheduleRule.endTime })
+          .from(scheduleRule)
+          .where(eq(scheduleRule.locationId, pro.locationId))
+          .orderBy(...order(scheduleRule))
+        const proHours = await tx
+          .select({ weekday: professionalHours.weekday, startTime: professionalHours.startTime, endTime: professionalHours.endTime })
+          .from(professionalHours)
+          .where(eq(professionalHours.professionalId, pro.id))
+          .orderBy(...order(professionalHours))
+        const rows = await tx
+          .select({
+            startsAt: appointment.startsAt,
+            endsAt: appointment.endsAt,
+            occupiedFrom: appointment.occupiedFrom,
+            occupiedTo: appointment.occupiedTo,
+            status: appointment.status,
+            holdExpiresAt: appointment.holdExpiresAt,
+          })
+          .from(appointment)
+          .where(
+            and(
+              eq(appointment.professionalId, pro.id),
+              notInArray(appointment.status, ['cancelled', 'no_show']),
+              lt(appointment.occupiedFrom, window.to),
+              gt(appointment.occupiedTo, window.from),
+            ),
+          )
+
+        return {
+          found: true,
+          location: { id: pro.locationId, timeZone: pro.timeZone, hours: weekly(locationHours) },
+          professional: {
+            id: pro.id,
+            userId: pro.userId,
+            hours: weekly(proHours),
+            appointments: rows.map((r) => ({
+              start: r.startsAt,
+              end: r.endsAt,
+              status: r.status,
+              // Whole minutes for the engine; rounding up never frees time that is occupied.
+              bufferBeforeMin: Math.ceil((r.startsAt.getTime() - r.occupiedFrom.getTime()) / MINUTE),
+              bufferAfterMin: Math.ceil((r.occupiedTo.getTime() - r.endsAt.getTime()) / MINUTE),
+              ...(r.holdExpiresAt ? { holdExpiresAt: r.holdExpiresAt } : {}),
+            })),
+          },
+          service: svc,
+        }
+      })
+    },
+
+    /**
+     * Creates a confirmed appointment, or answers `'taken'` when the `appointment_no_overlap` constraint rejects it
+     * (SQLSTATE 23P01: a concurrent booking won). In the same transaction, holds of the professional that overlap
+     * and expired at or before `now` are cancelled first, each with a history row: the constraint cannot read the
+     * clock, so an expired hold would block otherwise. If the insert fails, those cancellations roll back too.
+     */
+    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken'> {
+      try {
+        return await withTenant(db, row.tenantId, async (tx) => {
+          const expired = await tx
+            .update(appointment)
+            .set({ status: 'cancelled' })
+            .where(
+              and(
+                eq(appointment.professionalId, row.professionalId),
+                eq(appointment.status, 'held'),
+                lte(appointment.holdExpiresAt, row.now),
+                sql`tstzrange(${appointment.occupiedFrom}, ${appointment.occupiedTo}, '[)') && tstzrange(${row.occupiedFrom}, ${row.occupiedTo}, '[)')`,
+              ),
+            )
+            .returning({ id: appointment.id })
+          if (expired.length) {
+            await tx.insert(appointmentStatusChange).values(
+              expired.map((a) => ({
+                tenantId: row.tenantId,
+                appointmentId: a.id,
+                fromStatus: 'held' as const,
+                toStatus: 'cancelled' as const,
+                actorId: HOLD_EXPIRY_ACTOR,
+                reason: HOLD_EXPIRY_REASON,
+                changedAt: row.now,
+              })),
+            )
+          }
+          const { tenantId, locationId, professionalId, serviceId, startsAt, endsAt, occupiedFrom, occupiedTo, createdBy } = row
+          const [created] = await tx
+            .insert(appointment)
+            .values({ tenantId, locationId, professionalId, serviceId, startsAt, endsAt, occupiedFrom, occupiedTo, createdBy, status: 'confirmed' })
+            .returning({ id: appointment.id, status: appointment.status, startsAt: appointment.startsAt, endsAt: appointment.endsAt })
+          return created!
+        })
+      } catch (e) {
+        if (sqlState(e) === '23P01') return 'taken'
+        throw e
+      }
+    },
+  }
+}
+
+export type BookingRepositoryAdapter = ReturnType<typeof makeBookingRepository>

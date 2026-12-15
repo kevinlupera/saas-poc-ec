@@ -64,3 +64,7 @@ jobs:
       - run: pnpm e2e:auth
       - run: pnpm e2e:tenant
       - run: pnpm e2e:oauth
+      # Seeds its catalog as the owner: Postgres is a service container here, not docker compose.
+      - run: pnpm e2e:booking
+        env:
+          PSQL: psql postgres://saas:saas@localhost:5433/saas -v ON_ERROR_STOP=1 -qtA

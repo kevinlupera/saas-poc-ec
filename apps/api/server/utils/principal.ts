@@ -1,4 +1,4 @@
-import { ForbiddenError, UnauthenticatedError, type Action, type Principal } from '@saas/core'
+import { BookingTargetNotFoundError, ForbiddenError, InvalidBookingRequestError, UnauthenticatedError, type Action, type Principal } from '@saas/core'
 import { createError, type H3Event } from 'h3'
 import { getContainer } from './container'
 
@@ -6,6 +6,9 @@ import { getContainer } from './container'
 function toHttp(e: unknown): never {
   if (e instanceof UnauthenticatedError) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
   if (e instanceof ForbiddenError) throw createError({ statusCode: 403, statusMessage: 'Forbidden' })
+  // One message for a missing professional or service: the tenant is the caller's own, so nothing leaks.
+  if (e instanceof BookingTargetNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+  if (e instanceof InvalidBookingRequestError) throw createError({ statusCode: 400, statusMessage: 'Bad request' })
   throw e
 }
 
@@ -25,6 +28,15 @@ export async function requirePrincipal(event: H3Event, rawConfig: unknown) {
 export function asHttp<T>(run: () => T): T {
   try {
     return run()
+  } catch (e) {
+    return toHttp(e)
+  }
+}
+
+/** Async `asHttp`: awaits the endpoint logic and maps core errors to HTTP (400/401/403/404). */
+export async function asHttpAsync<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
   } catch (e) {
     return toHttp(e)
   }
