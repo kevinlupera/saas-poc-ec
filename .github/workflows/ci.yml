@@ -34,6 +34,8 @@ jobs:
       APP_DATABASE_URL: postgres://saas_app:ci_throwaway@localhost:5433/saas
       NITRO_DATABASE_URL: postgres://saas_app:ci_throwaway@localhost:5433/saas
       NITRO_AUTH_SECRET: ci-throwaway-auth-secret-32chars
+      # Dev server port of the API (`nitropack dev` reads PORT); the URLs below must use it.
+      PORT: 3001
       NITRO_AUTH_BASE_URL: http://localhost:3001
       NITRO_WEB_ORIGIN: http://localhost:3000
       NITRO_MCP_RESOURCE: http://localhost:3001/mcp
