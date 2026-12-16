@@ -76,6 +76,16 @@ export function verificationEmail(to: string, link: string) {
   }
 }
 
+/** Password reset (also how a Google-only account, staff included, creates its first password). */
+export function resetPasswordEmail(to: string, link: string) {
+  return {
+    to,
+    subject: 'Restablece tu contraseña de CitasSaaS',
+    text: `Para crear una nueva contraseña de CitasSaaS, abre este enlace (vence en 1 hora):\n\n${link}\n\nSi no lo pediste, ignora este mensaje: tu contraseña no cambia.`,
+    html: `<p>Para crear una nueva contraseña de CitasSaaS, abre este enlace (vence en 1 hora).</p><p><a href="${escapeHtml(link)}">Restablecer mi contraseña</a></p><p>Si no lo pediste, ignora este mensaje: tu contraseña no cambia.</p>`,
+  }
+}
+
 /** Sent instead of a verification email when someone signs up with an address that already has an account. */
 export function existingAccountEmail(to: string, webOrigin: string) {
   const link = `${webOrigin}/login`
@@ -157,6 +167,12 @@ export function createAuth(config: AuthConfig) {
       // Account enumeration: a new sign-up waits for its verification email, so a sign-up with an
       // existing address waits for one email too and both take the same time.
       onExistingUserSignUp: ({ user }) => send(existingAccountEmail(user.email, config.webOrigin)),
+      // Unknown emails get the same answer and no mail (Better Auth). The link goes through the API, which
+      // checks the token and redirects to the web page (`redirectTo`, a trusted origin) with it.
+      // A reset also creates the password of an account that has none (Google only).
+      sendResetPassword: ({ user, url }) => send(resetPasswordEmail(user.email, url)),
+      // Someone who needed a reset may have lost control of the account: end every session.
+      revokeSessionsOnPasswordReset: true,
     },
     emailVerification: {
       sendOnSignUp: true,
