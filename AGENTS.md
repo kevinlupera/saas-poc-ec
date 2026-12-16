@@ -97,6 +97,7 @@ Roles `superadmin`, `soporte`, `finanzas` live in core (`domain/platform.ts`) an
 - Lambda (`aws_lambda` preset) freezes the process once the response is sent: await every side effect (email, HTTP calls) before returning. `pnpm lint` rejects floating promises, `void promise` and async functions without `await`; do not disable those rules to make code pass.
 - Write the failing test first and watch it fail for the right reason. Isolation bugs are easy to write and hard to see: add a regression test with every fix.
 - Unit tests use `node --test` with `.ts` files (relative imports keep the `.ts` extension).
+- e2e scripts run on macOS `/bin/bash` 3.2, which brace-expands a JSON body with commas inside `"$(post ... "{...,...}")"`: build the body or the response outside the quoted substitution (`R=$(post ...)`), and assert error codes, not only the status.
 - Generated artifacts (code, comments, UI copy, docs) are in English. Conventional Commits.
 - Work in small commits that keep tests and docs with the behavior. Do not push or open PRs without being asked.
 - GitHub issues are the task list; comment progress on the issue, close it only when its criteria are met and the work is merged.
