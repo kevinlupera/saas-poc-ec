@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Auth } from '../src/auth.ts'
 import { betterAuthIdentity } from '../src/adapters/identity-provider.ts'
 import { APIError } from 'better-auth/api'
-import { adminEndpointAllowed, enrolledUser, setRoleTarget, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
+import { adminEndpointAllowed, enrolledUser, roleChangeTarget, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
 
 const staff = { role: 'superadmin', twoFactorEnabled: true }
 const staffWithout2fa = { role: 'superadmin', twoFactorEnabled: false }
@@ -54,12 +54,17 @@ test('session principal carries the platform role only with 2FA', async () => {
 })
 
 test('a role change signs out only the user it actually changed', () => {
-  assert.equal(setRoleTarget('/admin/set-role', { user: { id: 'victim' } }), 'victim')
-  // Failed set-role (403 for soporte, 400 unknown role, 404): Better Auth still runs after-hooks,
+  assert.equal(roleChangeTarget('/admin/set-role', {}, { user: { id: 'victim' } }), 'victim')
+  // update-user can write the role too (superadmin holds set-role): same rule.
+  assert.equal(roleChangeTarget('/admin/update-user', { userId: 'victim', data: { role: 'soporte' } }, { id: 'victim', role: 'soporte' }), 'victim')
+  // Other profile edits sign nobody out.
+  assert.equal(roleChangeTarget('/admin/update-user', { userId: 'victim', data: { name: 'New' } }, { id: 'victim' }), undefined)
+  // Failed calls (403 for soporte, 400 unknown role, 404): Better Auth still runs after-hooks,
   // with the error as the returned value. Nobody is signed out.
-  assert.equal(setRoleTarget('/admin/set-role', new APIError('FORBIDDEN')), undefined)
-  assert.equal(setRoleTarget('/admin/set-role', undefined), undefined)
-  assert.equal(setRoleTarget('/admin/ban-user', { user: { id: 'victim' } }), undefined)
+  assert.equal(roleChangeTarget('/admin/set-role', {}, new APIError('FORBIDDEN')), undefined)
+  assert.equal(roleChangeTarget('/admin/update-user', { data: { role: 'soporte' } }, new APIError('FORBIDDEN')), undefined)
+  assert.equal(roleChangeTarget('/admin/set-role', {}, undefined), undefined)
+  assert.equal(roleChangeTarget('/admin/ban-user', {}, { user: { id: 'victim' } }), undefined)
 })
 
 test('completing 2FA enrollment signs out every earlier session of that user', () => {

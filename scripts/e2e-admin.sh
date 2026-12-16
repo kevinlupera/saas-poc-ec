@@ -41,6 +41,7 @@ OTHER=$(signin "$ADMIN" | cookies)  # e.g. another device, opened before enrollm
 R=$(post two-factor/enable "{\"password\":\"$PW\"}" "$C")
 expect "enable 2FA" 200 "$(echo "$R" | status)"
 SECRET=$(echo "$R" | field "__import__('urllib.parse').parse.parse_qs(__import__('urllib.parse').parse.urlparse(d['totpURI']).query)['secret'][0]")
+BACKUP=$(echo "$R" | field "d['backupCodes'][0]")
 expect "wrong code rejected" 401 "$(post two-factor/verify-totp '{"code":"000000"}' "$C" | status)"
 R=$(post two-factor/verify-totp "{\"code\":\"$(totp "$SECRET")\"}" "$C")
 expect "first code verifies 2FA" 200 "$(echo "$R" | status)"
@@ -58,6 +59,13 @@ R=$(post two-factor/verify-totp "{\"code\":\"$(totp "$SECRET" 1)\"}" "$P")
 expect "code completes sign-in" 200 "$(echo "$R" | status)"
 C=$(echo "$R" | cookies)
 expect "2FA session is superadmin" superadmin "$(me "$C" platformRole)"
+# Lost authenticator: a backup code completes the sign-in once.
+P=$(signin "$ADMIN" | cookies)
+R=$(post two-factor/verify-backup-code "{\"code\":\"$BACKUP\"}" "$P")
+expect "backup code completes sign-in" 200 "$(echo "$R" | status)"
+expect "backup-code session is superadmin" superadmin "$(me "$(echo "$R" | cookies)" platformRole)"
+P=$(signin "$ADMIN" | cookies)
+expect "a backup code works only once" 401 "$(post two-factor/verify-backup-code "{\"code\":\"$BACKUP\"}" "$P" | status)"
 
 # Staff management with Better Auth's admin endpoints.
 SC=$(verified_signup "$STAFF")
@@ -68,6 +76,8 @@ R=$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"soporte\"}" "$C"); expe
 expect "role change revokes the user's sessions" 401 "$(get /api/me "$SC" | status)"
 SC=$(signin "$STAFF" | cookies)
 expect "new soporte must enroll 2FA" True "$(me "$SC" twoFactorRequired)"
+R=$(post admin/update-user "{\"userId\":\"$SID\",\"data\":{\"role\":\"finanzas\"}}" "$C"); [ "$(echo "$R" | status)" = 200 ] || echo "$R" | body; expect "role change through update-user" 200 "$(echo "$R" | status)"
+expect "update-user role change signs the user out" 401 "$(get /api/me "$SC" | status)"
 expect "non-staff cannot use /admin/*" 403 "$(get /api/auth/admin/list-users "$(verified_signup "user$S@t.co")" | status)"
 expect "no session cannot use /admin/*" 403 "$(get /api/auth/admin/list-users | status)"
 

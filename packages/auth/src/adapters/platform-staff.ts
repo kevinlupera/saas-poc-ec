@@ -18,13 +18,18 @@ export function staffSessionAllowed(user: StaffUser, path: string | undefined): 
 export const adminEndpointAllowed = (user: StaffUser) => access(user).platformRole !== undefined
 
 /**
- * User whose sessions die after `/admin/set-role`, so a new role never rides on a session that skipped 2FA.
- * Only the user a successful call changed: Better Auth runs after-hooks on failures too (the error is the
- * returned value), and revoking then would let any staff member sign anyone out with a refused request.
+ * User whose sessions die after a role change (`/admin/set-role`, or `/admin/update-user` with a `role`),
+ * so a new role never rides on a session that skipped 2FA. `/admin/create-user` needs nothing: a new user
+ * has no sessions. Only the user a successful call changed: Better Auth runs after-hooks on failures too
+ * (the error is the returned value), and revoking then would let any staff member sign anyone out with a
+ * refused request.
  */
-export function setRoleTarget(path: string, returned: unknown): string | undefined {
-  if (path !== '/admin/set-role' || returned instanceof Error) return undefined
-  const id = (returned as { user?: { id?: unknown } } | null | undefined)?.user?.id
+export function roleChangeTarget(path: string, body: unknown, returned: unknown): string | undefined {
+  if (returned instanceof Error) return undefined
+  const result = returned as { id?: unknown; user?: { id?: unknown } } | null | undefined
+  let id: unknown
+  if (path === '/admin/set-role') id = result?.user?.id
+  else if (path === '/admin/update-user' && Object.hasOwn((body as { data?: object } | null)?.data ?? {}, 'role')) id = result?.id
   return typeof id === 'string' ? id : undefined
 }
 
