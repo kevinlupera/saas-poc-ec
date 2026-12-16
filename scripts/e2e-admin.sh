@@ -35,6 +35,7 @@ C=$(signin "$ADMIN" | cookies)
 expect "staff without 2FA: 2FA required" True "$(me "$C" twoFactorRequired)"
 expect "staff without 2FA: no platform role" None "$(me "$C" platformRole)"
 expect "staff without 2FA: /admin/list-users forbidden" 403 "$(get /api/auth/admin/list-users "$C" | status)"
+OTHER=$(signin "$ADMIN" | cookies)  # e.g. another device, opened before enrollment
 
 # Enroll TOTP: enable (password), then the first code verifies it.
 R=$(post two-factor/enable "{\"password\":\"$PW\"}" "$C")
@@ -45,6 +46,7 @@ R=$(post two-factor/verify-totp "{\"code\":\"$(totp "$SECRET")\"}" "$C")
 expect "first code verifies 2FA" 200 "$(echo "$R" | status)"
 N=$(echo "$R" | cookies); [ -n "$N" ] && C="$N"
 expect "after 2FA: superadmin" superadmin "$(me "$C" platformRole)"
+expect "enrollment signs out sessions that never passed 2FA" 401 "$(get /api/me "$OTHER" | status)"
 expect "after 2FA: /admin/list-users allowed" 200 "$(get /api/auth/admin/list-users "$C" | status)"
 
 # Sign-in now stops at the second factor.

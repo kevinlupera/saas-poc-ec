@@ -27,3 +27,14 @@ export function setRoleTarget(path: string, returned: unknown): string | undefin
   const id = (returned as { user?: { id?: unknown } } | null | undefined)?.user?.id
   return typeof id === 'string' ? id : undefined
 }
+
+/**
+ * User whose sessions die when 2FA enrollment completes. Sessions opened before enrollment (another device,
+ * Google) never passed a second factor, yet the user flag alone would make them staff. Better Auth sets
+ * `twoFactorEnabled: true` on a `/two-factor/*` path only when enrollment is verified, then creates the
+ * caller's new session, which survives.
+ */
+export function enrolledUser(path: string | undefined, updated: { id?: unknown; twoFactorEnabled?: unknown } | null | undefined) {
+  if (!path?.startsWith('/two-factor/') || updated?.twoFactorEnabled !== true) return undefined
+  return typeof updated.id === 'string' ? updated.id : undefined
+}

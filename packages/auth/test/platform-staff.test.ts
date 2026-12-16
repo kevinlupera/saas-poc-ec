@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Auth } from '../src/auth.ts'
 import { betterAuthIdentity } from '../src/adapters/identity-provider.ts'
 import { APIError } from 'better-auth/api'
-import { adminEndpointAllowed, setRoleTarget, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
+import { adminEndpointAllowed, enrolledUser, setRoleTarget, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
 
 const staff = { role: 'superadmin', twoFactorEnabled: true }
 const staffWithout2fa = { role: 'superadmin', twoFactorEnabled: false }
@@ -60,4 +60,15 @@ test('a role change signs out only the user it actually changed', () => {
   assert.equal(setRoleTarget('/admin/set-role', new APIError('FORBIDDEN')), undefined)
   assert.equal(setRoleTarget('/admin/set-role', undefined), undefined)
   assert.equal(setRoleTarget('/admin/ban-user', { user: { id: 'victim' } }), undefined)
+})
+
+test('completing 2FA enrollment signs out every earlier session of that user', () => {
+  // Sessions opened before enrollment never passed a second factor; the flag alone would make them staff.
+  assert.equal(enrolledUser('/two-factor/verify-totp', { id: 'u1', twoFactorEnabled: true }), 'u1')
+  assert.equal(enrolledUser('/two-factor/verify-otp', { id: 'u1', twoFactorEnabled: true }), 'u1')
+  // Disabling 2FA, or a user update anywhere else (profile, admin), signs nobody out.
+  assert.equal(enrolledUser('/two-factor/disable', { id: 'u1', twoFactorEnabled: false }), undefined)
+  assert.equal(enrolledUser('/update-user', { id: 'u1', twoFactorEnabled: true }), undefined)
+  assert.equal(enrolledUser(undefined, { id: 'u1', twoFactorEnabled: true }), undefined)
+  assert.equal(enrolledUser('/two-factor/verify-totp', null), undefined)
 })

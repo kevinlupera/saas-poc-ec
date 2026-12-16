@@ -13,7 +13,7 @@ import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugin
 import { agentPrincipal } from './adapters/agent-principal.ts'
 import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
 import type { EmailMessage, SendEmail } from './adapters/email.ts'
-import { adminEndpointAllowed, setRoleTarget, staffSessionAllowed } from './adapters/platform-staff.ts'
+import { adminEndpointAllowed, enrolledUser, setRoleTarget, staffSessionAllowed } from './adapters/platform-staff.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
 import { createAccessControl } from 'better-auth/plugins/access'
 import { adminAc as platformAdminAc, defaultStatements as platformStatements } from 'better-auth/plugins/admin/access'
@@ -192,6 +192,14 @@ export function createAuth(config: AuthConfig) {
       }),
     },
     databaseHooks: {
+      user: {
+        update: {
+          after: async (user, ctx) => {
+            const id = enrolledUser(ctx?.path, user)
+            if (id) await ctx?.context.internalAdapter.deleteUserSessions(id)
+          },
+        },
+      },
       session: {
         create: {
           // Every session starts in the user's first tenant, so a tenant is active before any client code runs.
