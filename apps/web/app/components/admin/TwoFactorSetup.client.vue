@@ -7,6 +7,13 @@ const { pending, error, run } = useAuthAction()
 const password = ref('')
 const code = ref('')
 const setup = ref<{ uri: string; secret: string; backupCodes: string[] } | null>(null)
+// Enrolling needs the account password. Google-only accounts have none: the password reset link creates one.
+// If accounts cannot be listed, the form stays and the API decides.
+const hasPassword = ref(true)
+onMounted(async () => {
+  const accounts = await auth.listAccounts()
+  if (!accounts.error) hasPassword.value = accounts.data.some((account) => account.providerId === 'credential')
+})
 
 async function enable() {
   await run(async () => {
@@ -32,7 +39,11 @@ async function verify() {
 <template>
   <div class="space-y-5">
     <AuthMessage>El acceso a la administración de la plataforma requiere verificación en dos pasos.</AuthMessage>
-    <form v-if="!setup" class="space-y-4" :aria-busy="pending" @submit.prevent="enable">
+    <div v-if="!hasPassword" class="space-y-3">
+      <p class="text-sm">Tu cuenta usa Google y no tiene contraseña. La necesitas para activar la verificación en dos pasos y para entrar a la administración: te enviaremos un enlace para crearla.</p>
+      <Button as-child><NuxtLink to="/recuperar-contrasena">Crear una contraseña</NuxtLink></Button>
+    </div>
+    <form v-else-if="!setup" class="space-y-4" :aria-busy="pending" @submit.prevent="enable">
       <AuthField id="password" v-model="password" label="Tu contraseña" type="password" autocomplete="current-password" :disabled="pending" required />
       <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
       <Button type="submit" class="w-full gap-2" :disabled="pending || !password">

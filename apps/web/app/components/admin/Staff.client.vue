@@ -6,6 +6,8 @@ import { emailError } from '../../utils/auth'
 type StaffRole = keyof typeof STAFF_ROLES | 'user'
 type StaffUser = { id: string; email: string; name: string; role?: string | null; twoFactorEnabled?: boolean | null }
 
+// Own row is read-only (the API refuses it too): a superadmin who demoted themselves could leave none.
+const props = defineProps<{ selfId: string }>()
 const roles = Object.keys(STAFF_ROLES) as (keyof typeof STAFF_ROLES)[]
 const auth = useAuth()
 const { pending, error, run } = useAuthAction()
@@ -23,7 +25,11 @@ async function load() {
 
 async function applyRole(userId: string, next: StaffRole) {
   const result = await auth.admin.setRole({ userId, role: next })
-  if (result.error) throw result.error
+  if (result.error) {
+    // Show the stored role again, not the one the API refused.
+    await load().catch(() => {})
+    throw result.error
+  }
   // The API signs the user out: the new role applies from their next sign-in.
   notice.value = 'Rol actualizado. La persona debe iniciar sesión de nuevo.'
   await load()
@@ -78,12 +84,13 @@ onMounted(() => run(load))
         <tr v-for="user in staff" :key="user.id" class="border-b border-border">
           <td class="py-2"><div class="font-medium">{{ user.name }}</div><div class="break-all text-muted-foreground">{{ user.email }}</div></td>
           <td>{{ user.twoFactorEnabled ? 'Activa' : 'Pendiente' }}</td>
-          <td>
+          <td v-if="user.id === props.selfId">{{ user.role }} (tú)</td>
+          <td v-else>
             <select :aria-label="`Rol de ${user.email}`" :value="user.role ?? ''" class="h-9 rounded-md border border-input bg-background px-2" :disabled="pending" @change="setRole(user.id, ($event.target as HTMLSelectElement).value as StaffRole)">
               <option v-for="r in roles" :key="r" :value="r">{{ r }}</option>
             </select>
           </td>
-          <td class="text-right"><Button variant="outline" size="sm" :disabled="pending" @click="setRole(user.id, 'user')">Quitar del equipo</Button></td>
+          <td class="text-right"><Button v-if="user.id !== props.selfId" variant="outline" size="sm" :disabled="pending" @click="setRole(user.id, 'user')">Quitar del equipo</Button></td>
         </tr>
         <tr v-if="!staff.length"><td colspan="4" class="py-4 text-muted-foreground">Aún no hay nadie en el equipo.</td></tr>
       </tbody>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { LoaderCircle } from 'lucide-vue-next'
 
-type Me = { platformRole?: string; twoFactorRequired?: boolean }
+type Me = { id: string; platformRole?: string; twoFactorRequired?: boolean }
 const { $api } = useNuxtApp()
 const me = ref<Me | null>(null)
 const state = ref<'loading' | 'ready' | 'signed-out' | 'error'>('loading')
@@ -33,7 +33,7 @@ onMounted(load)
     <Button @click="load">Reintentar</Button>
   </div>
   <AdminTwoFactorSetup v-else-if="me?.twoFactorRequired" class="max-w-md" @done="load" />
-  <AdminStaff v-else-if="me?.platformRole === 'superadmin'" />
+  <AdminStaff v-else-if="me?.platformRole === 'superadmin'" :self-id="me.id" />
   <AuthMessage v-else-if="me?.platformRole">Tu rol ({{ me.platformRole }}) aún no tiene pantallas en esta sección.</AuthMessage>
   <AuthMessage v-else error>Esta sección es solo para el equipo interno de la plataforma.</AuthMessage>
 </template>

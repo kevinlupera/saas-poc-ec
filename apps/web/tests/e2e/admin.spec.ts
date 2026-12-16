@@ -97,3 +97,25 @@ test('a backup code completes the 2FA step when the authenticator is lost', asyn
   expect((await request).postDataJSON()).toEqual({ code: 'aaaaa-11111', trustDevice: false })
   await expect(page).toHaveURL('/auth/complete')
 })
+
+test('staff without a password (Google only) are sent to create one before enrolling 2FA', async ({ page }) => {
+  await me(page, { kind: 'user', id: user.id, twoFactorRequired: true })
+  await page.route('http://localhost:3001/api/auth/list-accounts', route => json(route, [{ id: 'a', providerId: 'google', accountId: 'g', userId: user.id }]))
+  await page.goto('/admin')
+  await expect(page.getByRole('link', { name: 'Crear una contraseña' })).toHaveAttribute('href', '/recuperar-contrasena')
+  await expect(page.getByLabel('Tu contraseña', { exact: true })).toHaveCount(0)
+})
+
+test('superadmin cannot change their own role, and a refused change shows the stored role again', async ({ page }) => {
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route =>
+    json(route, { users: [user, { ...user, id: 'staff-2', email: 'help@example.test', role: 'soporte' }], total: 2 }))
+  await page.route('http://localhost:3001/api/auth/admin/set-role', route => json(route, { code: 'FORBIDDEN', message: 'no' }, 403))
+  await page.goto('/admin')
+  await expect(page.getByText('help@example.test', { exact: true })).toBeVisible()
+  await expect(page.getByLabel(`Rol de ${user.email}`)).toHaveCount(0)
+  await expect(page.getByRole('row', { name: new RegExp(user.email) }).getByRole('button', { name: 'Quitar del equipo' })).toHaveCount(0)
+  await page.getByLabel('Rol de help@example.test').selectOption('finanzas')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByLabel('Rol de help@example.test')).toHaveValue('soporte')
+})
