@@ -78,3 +78,22 @@ test('superadmin lists staff and changes a role', async ({ page }) => {
   await expect(page.getByText('Rol actualizado', { exact: false })).toBeVisible()
   await expect(page.getByLabel('Rol de help@example.test')).toHaveValue('finanzas')
 })
+
+test('a backup code completes the 2FA step when the authenticator is lost', async ({ page }) => {
+  let signed = false
+  await page.route('http://localhost:3001/api/auth/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/two-factor/verify-backup-code')) { signed = true; return json(route, { token: 'fixture-only', user }) }
+    if (path.endsWith('/get-session')) return json(route, signed ? session : null)
+    return json(route, { status: true })
+  })
+  await page.goto('/2fa')
+  await page.getByRole('button', { name: 'Usar un código de respaldo' }).click()
+  await page.getByRole('button', { name: 'Verificar', exact: true }).click()
+  await expect(page.getByLabel('Código de respaldo')).toHaveAttribute('aria-invalid', 'true')
+  await page.getByLabel('Código de respaldo').fill(' aaaaa-11111 ')
+  const request = page.waitForRequest('**/api/auth/two-factor/verify-backup-code')
+  await page.getByRole('button', { name: 'Verificar', exact: true }).click()
+  expect((await request).postDataJSON()).toEqual({ code: 'aaaaa-11111', trustDevice: false })
+  await expect(page).toHaveURL('/auth/complete')
+})
