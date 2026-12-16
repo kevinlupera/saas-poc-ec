@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Auth } from '../src/auth.ts'
 import { betterAuthIdentity } from '../src/adapters/identity-provider.ts'
-import { adminEndpointAllowed, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
+import { APIError } from 'better-auth/api'
+import { adminEndpointAllowed, setRoleTarget, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
 
 const staff = { role: 'superadmin', twoFactorEnabled: true }
 const staffWithout2fa = { role: 'superadmin', twoFactorEnabled: false }
@@ -50,4 +51,13 @@ test('session principal carries the platform role only with 2FA', async () => {
   assert.deepEqual(await resolve(staff), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined, platformRole: 'superadmin' })
   assert.deepEqual(await resolve(staffWithout2fa), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined, twoFactorRequired: true })
   assert.deepEqual(await resolve(member), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined })
+})
+
+test('a role change signs out only the user it actually changed', () => {
+  assert.equal(setRoleTarget('/admin/set-role', { user: { id: 'victim' } }), 'victim')
+  // Failed set-role (403 for soporte, 400 unknown role, 404): Better Auth still runs after-hooks,
+  // with the error as the returned value. Nobody is signed out.
+  assert.equal(setRoleTarget('/admin/set-role', new APIError('FORBIDDEN')), undefined)
+  assert.equal(setRoleTarget('/admin/set-role', undefined), undefined)
+  assert.equal(setRoleTarget('/admin/ban-user', { user: { id: 'victim' } }), undefined)
 })

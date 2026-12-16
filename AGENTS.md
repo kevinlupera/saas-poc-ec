@@ -88,7 +88,7 @@ Never send reminders inline: queue them with `createNotifications(db, { mail: cf
 
 Roles `superadmin`, `soporte`, `finanzas` live in core (`domain/platform.ts`) and in `user.role` through Better Auth's `admin` plugin (`adminRoles: ['superadmin']`; only superadmin has `/admin/*` rights, never `impersonate`). 2FA (Better Auth `twoFactor`, TOTP) is mandatory: `resolvePlatformAccess` only grants a platform role when `twoFactorEnabled` is true; otherwise the principal gets `twoFactorRequired`. Soporte must never see full payment data: payment endpoints decide masking with `paymentVisibility(principal)`.
 - `twoFactor` only intercepts `/sign-in/email`. `staffSessionAllowed` (`packages/auth/src/adapters/platform-staff.ts`) aborts any other session for staff with 2FA (Google, auto sign-in), so staff must sign in with email + password + code. Keep it.
-- Every `/api/auth/admin/*` call needs a staff session with 2FA (`adminEndpointAllowed`, same 403 for everyone else). `/admin/set-role` signs the target out, so a new role never rides on a session that skipped 2FA.
+- Every `/api/auth/admin/*` call needs a staff session with 2FA (`adminEndpointAllowed`, same 403 for everyone else). A successful `/admin/set-role` signs the target out (`setRoleTarget`: never on a refused call, or any staff member could sign anyone out), so a new role never rides on a session that skipped 2FA.
 - First superadmin: `pnpm --filter @saas/db db:superadmin <email>` (owner `DATABASE_URL`, verified account). Then sign in, enroll 2FA at `/admin` (web) and manage staff there.
 - Pending: platform routes (tenants, payments) and MCP access for staff (agents never get a platform role).
 

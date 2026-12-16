@@ -16,3 +16,14 @@ export function staffSessionAllowed(user: StaffUser, path: string | undefined): 
 
 /** Better Auth's `/admin/*` endpoints check roles, not 2FA: staff need a verified second factor first. */
 export const adminEndpointAllowed = (user: StaffUser) => access(user).platformRole !== undefined
+
+/**
+ * User whose sessions die after `/admin/set-role`, so a new role never rides on a session that skipped 2FA.
+ * Only the user a successful call changed: Better Auth runs after-hooks on failures too (the error is the
+ * returned value), and revoking then would let any staff member sign anyone out with a refused request.
+ */
+export function setRoleTarget(path: string, returned: unknown): string | undefined {
+  if (path !== '/admin/set-role' || returned instanceof Error) return undefined
+  const id = (returned as { user?: { id?: unknown } } | null | undefined)?.user?.id
+  return typeof id === 'string' ? id : undefined
+}

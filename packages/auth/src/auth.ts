@@ -13,7 +13,7 @@ import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugin
 import { agentPrincipal } from './adapters/agent-principal.ts'
 import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
 import type { EmailMessage, SendEmail } from './adapters/email.ts'
-import { adminEndpointAllowed, staffSessionAllowed } from './adapters/platform-staff.ts'
+import { adminEndpointAllowed, setRoleTarget, staffSessionAllowed } from './adapters/platform-staff.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
 import { createAccessControl } from 'better-auth/plugins/access'
 import { adminAc as platformAdminAc, defaultStatements as platformStatements } from 'better-auth/plugins/admin/access'
@@ -182,11 +182,8 @@ export function createAuth(config: AuthConfig) {
         if (ctx.path.startsWith('/admin/') && !adminEndpointAllowed((await getSessionFromCtx(ctx))?.user)) throw new APIError('FORBIDDEN')
       }),
       after: createAuthMiddleware(async (ctx) => {
-        // A new role applies from the next sign-in, so it never rides on a session that skipped 2FA.
-        const target = (ctx.body as { userId?: unknown } | undefined)?.userId
-        if (ctx.path === '/admin/set-role' && ctx.context.returned && typeof target === 'string') {
-          await ctx.context.internalAdapter.deleteUserSessions(target)
-        }
+        const target = setRoleTarget(ctx.path, ctx.context.returned)
+        if (target) await ctx.context.internalAdapter.deleteUserSessions(target)
         if (ctx.path !== '/oauth2/register') return
         logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
         const clientId = (ctx.context.returned as { client_id?: unknown } | undefined)?.client_id

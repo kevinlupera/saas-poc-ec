@@ -61,6 +61,7 @@ expect "2FA session is superadmin" superadmin "$(me "$C" platformRole)"
 SC=$(verified_signup "$STAFF")
 SID=$(get /api/me "$SC" | field "d['id']")
 expect "unknown role rejected" 400 "$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"owner\"}" "$C" | status)"
+expect "a rejected role change signs nobody out" 200 "$(get /api/me "$SC" | status)"
 R=$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"soporte\"}" "$C"); expect "set role soporte" 200 "$(echo "$R" | status)"
 expect "role change revokes the user's sessions" 401 "$(get /api/me "$SC" | status)"
 SC=$(signin "$STAFF" | cookies)
