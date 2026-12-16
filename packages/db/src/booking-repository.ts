@@ -138,7 +138,7 @@ export function makeBookingRepository(db: Db) {
 
     /**
      * Creates a confirmed appointment, or answers `'taken'` when the `appointment_no_overlap` constraint rejects it
-     * (SQLSTATE 23P01: a concurrent booking won). In the same transaction, holds of the professional that overlap
+     * (SQLSTATE 23P01, or 40P01 when two conflicting inserts deadlock: a concurrent booking won). In the same transaction, holds of the professional that overlap
      * and expired at or before `now` are cancelled first, each with a history row: the constraint cannot read the
      * clock, so an expired hold would block otherwise. If the insert fails, those cancellations roll back too.
      */
@@ -178,7 +178,10 @@ export function makeBookingRepository(db: Db) {
           return created!
         })
       } catch (e) {
-        if (sqlState(e) === '23P01') return 'taken'
+        // Two conflicting inserts can each wait on the other's index entry; Postgres then aborts one with 40P01.
+        // The survivor holds the time, so the aborted one lost the race like on 23P01.
+        const code = sqlState(e)
+        if (code === '23P01' || code === '40P01') return 'taken'
         throw e
       }
     },

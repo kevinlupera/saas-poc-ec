@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { BookingTargetNotFoundError, SlotTakenError, SlotUnavailableError } from '@saas/core'
+import { BookingTargetNotFoundError, InvalidBookingRequestError, SlotTakenError, SlotUnavailableError } from '@saas/core'
 import { BookAppointmentRequestSchema, BookedAppointmentSchema } from '@saas/shared'
 import { z } from 'zod'
 import { bookAppointment, bookingConflict } from '../../utils/endpoints.ts'
@@ -38,6 +38,7 @@ export function register(server: McpServer, ctx: ToolContext) {
             return { isError: true, content: [{ type: 'text', text: JSON.stringify(bookingConflict(e)) }] }
           }
           if (e instanceof BookingTargetNotFoundError) return { isError: true, content: [{ type: 'text', text: 'Not found' }] }
+          if (e instanceof InvalidBookingRequestError) return { isError: true, content: [{ type: 'text', text: 'Bad request' }] }
           throw e
         }
       }),
