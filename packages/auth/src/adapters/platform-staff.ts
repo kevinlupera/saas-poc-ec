@@ -25,12 +25,23 @@ export const adminEndpointAllowed = (user: StaffUser) => access(user).platformRo
  * refused request.
  */
 export function roleChangeTarget(path: string, body: unknown, returned: unknown): string | undefined {
-  if (returned instanceof Error) return undefined
+  if (returned instanceof Error || !writesRole(path, body)) return undefined
   const result = returned as { id?: unknown; user?: { id?: unknown } } | null | undefined
-  let id: unknown
-  if (path === '/admin/set-role') id = result?.user?.id
-  else if (path === '/admin/update-user' && Object.hasOwn((body as { data?: object } | null)?.data ?? {}, 'role')) id = result?.id
+  const id = path === '/admin/set-role' ? result?.user?.id : result?.id
   return typeof id === 'string' ? id : undefined
+}
+
+/** Admin calls that write `user.role`: set-role, and update-user when its data carries a role. */
+function writesRole(path: string, body: unknown) {
+  if (path === '/admin/set-role') return true
+  const data = (body as { data?: unknown } | null | undefined)?.data
+  return path === '/admin/update-user' && typeof data === 'object' && data !== null && Object.hasOwn(data, 'role')
+}
+
+/** A staff member changing their own role (demoting the last superadmin would lock the platform). */
+export function ownRoleChange(path: string, body: unknown, sessionUserId: string | undefined) {
+  const userId = (body as { userId?: unknown } | null | undefined)?.userId
+  return sessionUserId !== undefined && userId === sessionUserId && writesRole(path, body)
 }
 
 /**

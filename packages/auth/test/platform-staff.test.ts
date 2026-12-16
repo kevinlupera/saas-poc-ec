@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Auth } from '../src/auth.ts'
 import { betterAuthIdentity } from '../src/adapters/identity-provider.ts'
 import { APIError } from 'better-auth/api'
-import { adminEndpointAllowed, enrolledUser, roleChangeTarget, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
+import { adminEndpointAllowed, enrolledUser, ownRoleChange, roleChangeTarget, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
 
 const staff = { role: 'superadmin', twoFactorEnabled: true }
 const staffWithout2fa = { role: 'superadmin', twoFactorEnabled: false }
@@ -76,4 +76,14 @@ test('completing 2FA enrollment signs out every earlier session of that user', (
   assert.equal(enrolledUser('/update-user', { id: 'u1', twoFactorEnabled: true }), undefined)
   assert.equal(enrolledUser(undefined, { id: 'u1', twoFactorEnabled: true }), undefined)
   assert.equal(enrolledUser('/two-factor/verify-totp', null), undefined)
+})
+
+test('nobody changes their own role (the platform could lose its last superadmin)', () => {
+  assert.equal(ownRoleChange('/admin/set-role', { userId: 'me', role: 'user' }, 'me'), true)
+  assert.equal(ownRoleChange('/admin/update-user', { userId: 'me', data: { role: 'soporte' } }, 'me'), true)
+  assert.equal(ownRoleChange('/admin/set-role', { userId: 'other', role: 'user' }, 'me'), false)
+  assert.equal(ownRoleChange('/admin/update-user', { userId: 'me', data: { name: 'New' } }, 'me'), false)
+  assert.equal(ownRoleChange('/admin/update-user', { userId: 'me', data: null }, 'me'), false)
+  assert.equal(ownRoleChange('/admin/ban-user', { userId: 'me' }, 'me'), false)
+  assert.equal(ownRoleChange('/admin/set-role', null, 'me'), false)
 })

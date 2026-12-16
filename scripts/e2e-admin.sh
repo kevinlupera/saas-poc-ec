@@ -70,7 +70,14 @@ expect "a backup code works only once" 401 "$(post two-factor/verify-backup-code
 # Staff management with Better Auth's admin endpoints.
 SC=$(verified_signup "$STAFF")
 SID=$(get /api/me "$SC" | field "d['id']")
-expect "unknown role rejected" 400 "$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"owner\"}" "$C" | status)"
+R=$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"owner\"}" "$C")
+expect "unknown role rejected" "400 YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+ME=$(get /api/me "$C" | field "d['id']")
+R=$(post admin/set-role "{\"userId\":\"$ME\",\"role\":\"user\"}" "$C")
+expect "nobody changes their own role" "400 CANNOT_CHANGE_OWN_ROLE" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+R=$(post admin/update-user "{\"userId\":\"$ME\",\"data\":{\"role\":\"user\"}}" "$C")
+expect "nor through update-user" "400 CANNOT_CHANGE_OWN_ROLE" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+expect "still superadmin" superadmin "$(me "$C" platformRole)"
 expect "a rejected role change signs nobody out" 200 "$(get /api/me "$SC" | status)"
 R=$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"soporte\"}" "$C"); expect "set role soporte" 200 "$(echo "$R" | status)"
 expect "role change revokes the user's sessions" 401 "$(get /api/me "$SC" | status)"

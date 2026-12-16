@@ -13,7 +13,7 @@ import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugin
 import { agentPrincipal } from './adapters/agent-principal.ts'
 import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
 import type { EmailMessage, SendEmail } from './adapters/email.ts'
-import { adminEndpointAllowed, enrolledUser, roleChangeTarget, staffSessionAllowed } from './adapters/platform-staff.ts'
+import { adminEndpointAllowed, enrolledUser, ownRoleChange, roleChangeTarget, staffSessionAllowed } from './adapters/platform-staff.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
 import { createAccessControl } from 'better-auth/plugins/access'
 import { adminAc as platformAdminAc, defaultStatements as platformStatements } from 'better-auth/plugins/admin/access'
@@ -194,8 +194,13 @@ export function createAuth(config: AuthConfig) {
       // A hook's return value replaces the endpoint's response: these must resolve to undefined.
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
+        if (!ctx.path.startsWith('/admin/')) return
+        const user = (await getSessionFromCtx(ctx))?.user
         // Same answer for no session, non-staff and staff without 2FA.
-        if (ctx.path.startsWith('/admin/') && !adminEndpointAllowed((await getSessionFromCtx(ctx))?.user)) throw new APIError('FORBIDDEN')
+        if (!adminEndpointAllowed(user)) throw new APIError('FORBIDDEN')
+        if (ownRoleChange(ctx.path, ctx.body, user?.id)) {
+          throw new APIError('BAD_REQUEST', { code: 'CANNOT_CHANGE_OWN_ROLE', message: 'You cannot change your own role' })
+        }
       }),
       after: createAuthMiddleware(async (ctx) => {
         const target = roleChangeTarget(ctx.path, ctx.body, ctx.context.returned)
