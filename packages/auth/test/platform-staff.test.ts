@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Auth } from '../src/auth.ts'
+import { betterAuthIdentity } from '../src/adapters/identity-provider.ts'
+import { adminEndpointAllowed, staffSessionAllowed } from '../src/adapters/platform-staff.ts'
+
+const staff = { role: 'superadmin', twoFactorEnabled: true }
+const staffWithout2fa = { role: 'superadmin', twoFactorEnabled: false }
+const member = { role: 'user', twoFactorEnabled: true }
+
+test('staff with 2FA only get a session through the password + second factor flow', () => {
+  assert.equal(staffSessionAllowed(staff, '/sign-in/email'), true)
+  assert.equal(staffSessionAllowed(staff, '/two-factor/verify-totp'), true)
+  assert.equal(staffSessionAllowed(staff, '/two-factor/verify-backup-code'), true)
+  // Google (and any other path) would skip the second factor.
+  assert.equal(staffSessionAllowed(staff, '/callback/google'), false)
+  assert.equal(staffSessionAllowed(staff, '/sign-in/social'), false)
+  assert.equal(staffSessionAllowed(staff, '/verify-email'), false)
+  // No endpoint context (server-side call): fail closed.
+  assert.equal(staffSessionAllowed(staff, undefined), false)
+  assert.equal(staffSessionAllowed({ role: 'soporte,user', twoFactorEnabled: true }, '/callback/google'), false)
+})
+
+test('everyone else signs in as before', () => {
+  assert.equal(staffSessionAllowed(member, '/callback/google'), true)
+  assert.equal(staffSessionAllowed({}, '/callback/google'), true)
+  // Staff without 2FA get no platform access anyway; they need a session to enroll.
+  assert.equal(staffSessionAllowed(staffWithout2fa, '/callback/google'), true)
+})
+
+test('admin endpoints need a staff role with a verified second factor', () => {
+  assert.equal(adminEndpointAllowed(staff), true)
+  assert.equal(adminEndpointAllowed({ role: 'soporte', twoFactorEnabled: true }), true)
+  assert.equal(adminEndpointAllowed(staffWithout2fa), false)
+  assert.equal(adminEndpointAllowed(member), false)
+  assert.equal(adminEndpointAllowed(undefined), false)
+})
+
+const fakeAuth = (user: Record<string, unknown>) =>
+  ({
+    api: {
+      getSession: async () => ({ session: { activeOrganizationId: null }, user: { id: 'u1', ...user } }),
+      getActiveMember: async () => null,
+      verifyApiKey: async () => ({ valid: false }),
+    },
+  }) as unknown as Auth
+
+test('session principal carries the platform role only with 2FA', async () => {
+  const resolve = (user: Record<string, unknown>) => betterAuthIdentity(fakeAuth(user)).resolve(new Headers())
+  assert.deepEqual(await resolve(staff), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined, platformRole: 'superadmin' })
+  assert.deepEqual(await resolve(staffWithout2fa), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined, twoFactorRequired: true })
+  assert.deepEqual(await resolve(member), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined })
+})

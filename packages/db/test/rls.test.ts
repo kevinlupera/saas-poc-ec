@@ -26,6 +26,7 @@ const AUTH_TABLES = new Set([
   'organization',
   'rate_limit',
   'session',
+  'two_factor',
   'user',
   'verification',
 ])

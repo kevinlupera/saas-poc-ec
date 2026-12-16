@@ -8,13 +8,15 @@ import { mcp } from '@better-auth/mcp'
 import { authorizeAction } from '@saas/core'
 import { findFirstTenantId, findMemberRole, markDynamicClient, type Db } from '@saas/db'
 import { betterAuth } from 'better-auth'
-import { APIError, createAuthMiddleware } from 'better-auth/api'
-import { admin, jwt, openAPI, organization } from 'better-auth/plugins'
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
+import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugins'
 import { agentPrincipal } from './adapters/agent-principal.ts'
 import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
 import type { EmailMessage, SendEmail } from './adapters/email.ts'
+import { adminEndpointAllowed, staffSessionAllowed } from './adapters/platform-staff.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
 import { createAccessControl } from 'better-auth/plugins/access'
+import { adminAc as platformAdminAc, defaultStatements as platformStatements } from 'better-auth/plugins/admin/access'
 import { adminAc, defaultStatements, ownerAc } from 'better-auth/plugins/organization/access'
 
 export interface AuthConfig {
@@ -98,6 +100,21 @@ const roles = {
 
 export const API_KEY_CONFIG = 'org-keys'
 
+// Platform staff (`user.role`, admin plugin). Names match PLATFORM_ROLES in @saas/core, where their
+// platform rights live; here they only get Better Auth's own `/admin/*` rights.
+// ponytail: superadmin cannot impersonate; add `impersonate` when support needs it.
+const platformAc = createAccessControl(platformStatements)
+const noAdminRights = platformAc.newRole({ user: [], session: [] })
+const platformRoles = {
+  user: noAdminRights,
+  superadmin: platformAc.newRole({
+    user: platformAdminAc.statements.user.filter((a) => a !== 'impersonate'),
+    session: platformAdminAc.statements.session,
+  }),
+  soporte: noAdminRights,
+  finanzas: noAdminRights,
+}
+
 /**
  * Dynamic registration: unknown metadata is dropped, then our extra checks run before Better Auth's
  * own (RFC 7591 error codes). The body is cleaned in place: Better Auth merges a hook's returned
@@ -159,11 +176,17 @@ export function createAuth(config: AuthConfig) {
     advanced: { ipAddress: { ipAddressHeaders: [config.clientIpHeader] } },
     hooks: {
       // A hook's return value replaces the endpoint's response: these must resolve to undefined.
-      before: createAuthMiddleware((ctx) => {
+      before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
-        return Promise.resolve()
+        // Same answer for no session, non-staff and staff without 2FA.
+        if (ctx.path.startsWith('/admin/') && !adminEndpointAllowed((await getSessionFromCtx(ctx))?.user)) throw new APIError('FORBIDDEN')
       }),
       after: createAuthMiddleware(async (ctx) => {
+        // A new role applies from the next sign-in, so it never rides on a session that skipped 2FA.
+        const target = (ctx.body as { userId?: unknown } | undefined)?.userId
+        if (ctx.path === '/admin/set-role' && ctx.context.returned && typeof target === 'string') {
+          await ctx.context.internalAdapter.deleteUserSessions(target)
+        }
         if (ctx.path !== '/oauth2/register') return
         logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
         const clientId = (ctx.context.returned as { client_id?: unknown } | undefined)?.client_id
@@ -175,16 +198,21 @@ export function createAuth(config: AuthConfig) {
       session: {
         create: {
           // Every session starts in the user's first tenant, so a tenant is active before any client code runs.
-          before: async (session) => ({
-            data: { ...session, activeOrganizationId: await findFirstTenantId(config.db, session.userId) },
-          }),
+          before: async (session, ctx) => {
+            const user = await ctx?.context.internalAdapter.findUserById(session.userId)
+            // false aborts the sign-in (see `staffSessionAllowed`).
+            if (!staffSessionAllowed(user, ctx?.path)) return false
+            return { data: { ...session, activeOrganizationId: await findFirstTenantId(config.db, session.userId) } }
+          },
         },
       },
     },
     plugins: [
       jwt(),
       organization({ ac, roles }),
-      admin(),
+      admin({ ac: platformAc, roles: platformRoles, adminRoles: ['superadmin'], defaultRole: 'user' }),
+      // TOTP. `twoFactorEnabled` turns true only after the first code is verified.
+      twoFactor({ issuer: 'CitasSaaS' }),
       // Keys belong to a tenant (organization); their scopes live in `permissions.saas`.
       apiKey([{ configId: API_KEY_CONFIG, defaultPrefix: 'org_', references: 'organization' }]),
       agentAuth({

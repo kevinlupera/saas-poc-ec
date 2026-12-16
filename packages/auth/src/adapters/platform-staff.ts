@@ -1,0 +1,18 @@
+import { resolvePlatformAccess } from '@saas/core'
+
+type StaffUser = object | null | undefined
+const access = (user: StaffUser) => resolvePlatformAccess((user ?? {}) as { role?: unknown; twoFactorEnabled?: unknown })
+
+/**
+ * Better Auth's `twoFactor` only intercepts credential sign-in (`/sign-in/email`); Google or an
+ * auto sign-in would hand staff a session without the second factor. So a staff member with 2FA
+ * only gets a session from the credential sign-in (which the plugin then swaps for a 2FA challenge)
+ * or from the `/two-factor/*` verification. No endpoint context (server-side call) fails closed.
+ */
+export function staffSessionAllowed(user: StaffUser, path: string | undefined): boolean {
+  if (!access(user).platformRole) return true
+  return path === '/sign-in/email' || (path?.startsWith('/two-factor/') ?? false)
+}
+
+/** Better Auth's `/admin/*` endpoints check roles, not 2FA: staff need a verified second factor first. */
+export const adminEndpointAllowed = (user: StaffUser) => access(user).platformRole !== undefined

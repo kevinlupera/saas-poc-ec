@@ -26,9 +26,11 @@ docker compose up -d  # Postgres (:5433) + Mailpit (SMTP :1025, inbox/API http:/
 pnpm test:db          # RLS / tenant isolation + notification delivery fault injection (Postgres + Mailpit: docker compose up -d first)
 pnpm e2e:auth         # sign-up -> Mailpit verification link -> session, sign-in/out, Google start (api + Postgres + Mailpit)
 pnpm e2e:tenant       # tenant isolation over HTTP (api + Postgres + Mailpit running)
+pnpm e2e:admin        # staff: db:superadmin -> TOTP enrollment -> /admin/* gated on 2FA -> set-role (api + Postgres + Mailpit; DATABASE_URL = owner URL of the API's database)
 pnpm e2e:oauth        # OAuth authorize -> consent -> token -> /mcp on the API (api + Postgres + Mailpit running)
 # e2e overrides when ports clash: API_BASE (must match NITRO_AUTH_BASE_URL), WEB_ORIGIN, MAILPIT, MCP_RESOURCE
 APP_DB_PASSWORD=saas_app pnpm --filter @saas/db db:app-role   # runtime DB role (after db:migrate)
+pnpm --filter @saas/db db:superadmin <email>   # make a verified account the first platform superadmin
 pnpm --filter @saas/db db:cleanup   # delete DCR OAuth clients unused for 30 days and idle rate limit counters (run periodically)
 ```
 
@@ -84,8 +86,11 @@ Never send reminders inline: queue them with `createNotifications(db, { mail: cf
 
 ## Platform staff and 2FA
 
-Roles `superadmin`, `soporte`, `finanzas` live in core (`domain/platform.ts`). 2FA is mandatory: `resolvePlatformAccess` only grants a platform role when `twoFactorEnabled` is true; otherwise the principal gets `twoFactorRequired`. Soporte must never see full payment data: payment endpoints decide masking with `paymentVisibility(principal)`.
-Status: the core rules exist and are tested. Wiring (Better Auth `twoFactor` plugin, admin roles, blocking `/admin/*` without 2FA, platform routes) is in progress (issue #17).
+Roles `superadmin`, `soporte`, `finanzas` live in core (`domain/platform.ts`) and in `user.role` through Better Auth's `admin` plugin (`adminRoles: ['superadmin']`; only superadmin has `/admin/*` rights, never `impersonate`). 2FA (Better Auth `twoFactor`, TOTP) is mandatory: `resolvePlatformAccess` only grants a platform role when `twoFactorEnabled` is true; otherwise the principal gets `twoFactorRequired`. Soporte must never see full payment data: payment endpoints decide masking with `paymentVisibility(principal)`.
+- `twoFactor` only intercepts `/sign-in/email`. `staffSessionAllowed` (`packages/auth/src/adapters/platform-staff.ts`) aborts any other session for staff with 2FA (Google, auto sign-in), so staff must sign in with email + password + code. Keep it.
+- Every `/api/auth/admin/*` call needs a staff session with 2FA (`adminEndpointAllowed`, same 403 for everyone else). `/admin/set-role` signs the target out, so a new role never rides on a session that skipped 2FA.
+- First superadmin: `pnpm --filter @saas/db db:superadmin <email>` (owner `DATABASE_URL`, verified account). Then sign in, enroll 2FA at `/admin` (web) and manage staff there.
+- Pending: platform routes (tenants, payments) and MCP access for staff (agents never get a platform role).
 
 ## Testing and conventions
 

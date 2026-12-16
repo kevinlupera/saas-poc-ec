@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Platform staff over HTTP (issue #17): superadmin bootstrap, mandatory TOTP 2FA, Better Auth /admin/* gated on 2FA,
+# role changes revoke sessions, soporte has no staff management.
+# Needs apps/api on :3001 or API_BASE, migrated Postgres (owner DATABASE_URL for db:superadmin) and Mailpit.
+set -u
+. "$(dirname "$0")/lib-auth.sh"
+S=$RANDOM$RANDOM; ADMIN="admin$S@t.co"; STAFF="staff$S@t.co"; PW=password1234; FAIL=0
+expect(){ if [ "$2" = "$3" ]; then echo "ok   $1 ($2)"; else echo "FAIL $1: expected '$2', got '$3'"; FAIL=1; fi; }
+status(){ head -1 | awk '{print $2}'; }
+body(){ python3 -c "import sys;print(sys.stdin.read().split('\r\n\r\n',1)[-1])"; }
+field(){ python3 -c "import json,sys;d=json.loads(sys.stdin.read().split('\r\n\r\n',1)[-1] or 'null');print(eval(sys.argv[1],{'d':d}))" "$1"; }
+# Each call from its own forged client IP (dev trusts x-forwarded-for): /two-factor/* allows 3 tries per 10 s per IP.
+post(){ curl -s -m 30 -i -X POST "$B/api/auth/$1" -H "$J" -H "$O" -H "x-forwarded-for: 10.9.$((RANDOM % 250)).$((RANDOM % 250))" ${3:+-H "cookie: $3"} -d "$2"; }
+get(){ curl -s -m 30 -i "$B$1" -H "$O" ${2:+-H "cookie: $2"}; }
+me(){ get /api/me "$1" | field "(d or {}).get('$2')"; }
+signin(){ post sign-in/email "{\"email\":\"$1\",\"password\":\"$PW\"}"; }
+# Current TOTP code (RFC 6238, SHA-1, 6 digits, 30 s) for a base32 secret; $2 = step offset.
+totp(){ python3 - "$1" "${2:-0}" <<'PY'
+import base64, hmac, struct, sys, time
+key = base64.b32decode(sys.argv[1].upper() + '=' * (-len(sys.argv[1]) % 8))
+mac = hmac.digest(key, struct.pack('>Q', int(time.time()) // 30 + int(sys.argv[2])), 'sha1')
+o = mac[-1] & 15
+print('%06d' % ((struct.unpack('>I', mac[o:o + 4])[0] & 0x7fffffff) % 1000000))
+PY
+}
+superadmin(){ pnpm --silent --filter @saas/db db:superadmin "$1" > /dev/null; }
+
+# Bootstrap: a verified account becomes superadmin; its open sessions die.
+C=$(verified_signup "$ADMIN")
+superadmin "$ADMIN"; expect "db:superadmin succeeds" 0 $?
+expect "bootstrap revokes existing sessions" 401 "$(get /api/me "$C" | status)"
+
+# Staff without 2FA: a session, but no platform access and no /admin/*.
+C=$(signin "$ADMIN" | cookies)
+expect "staff without 2FA: 2FA required" True "$(me "$C" twoFactorRequired)"
+expect "staff without 2FA: no platform role" None "$(me "$C" platformRole)"
+expect "staff without 2FA: /admin/list-users forbidden" 403 "$(get /api/auth/admin/list-users "$C" | status)"
+
+# Enroll TOTP: enable (password), then the first code verifies it.
+R=$(post two-factor/enable "{\"password\":\"$PW\"}" "$C")
+expect "enable 2FA" 200 "$(echo "$R" | status)"
+SECRET=$(echo "$R" | field "__import__('urllib.parse').parse.parse_qs(__import__('urllib.parse').parse.urlparse(d['totpURI']).query)['secret'][0]")
+expect "wrong code rejected" 401 "$(post two-factor/verify-totp '{"code":"000000"}' "$C" | status)"
+R=$(post two-factor/verify-totp "{\"code\":\"$(totp "$SECRET")\"}" "$C")
+expect "first code verifies 2FA" 200 "$(echo "$R" | status)"
+N=$(echo "$R" | cookies); [ -n "$N" ] && C="$N"
+expect "after 2FA: superadmin" superadmin "$(me "$C" platformRole)"
+expect "after 2FA: /admin/list-users allowed" 200 "$(get /api/auth/admin/list-users "$C" | status)"
+
+# Sign-in now stops at the second factor.
+R=$(signin "$ADMIN")
+expect "sign-in asks for 2FA" True "$(echo "$R" | field "d.get('twoFactorRedirect')")"
+P=$(echo "$R" | cookies)
+expect "password alone gives no platform access" 401 "$(get /api/me "$P" | status)"
+R=$(post two-factor/verify-totp "{\"code\":\"$(totp "$SECRET" 1)\"}" "$P")
+expect "code completes sign-in" 200 "$(echo "$R" | status)"
+C=$(echo "$R" | cookies)
+expect "2FA session is superadmin" superadmin "$(me "$C" platformRole)"
+
+# Staff management with Better Auth's admin endpoints.
+SC=$(verified_signup "$STAFF")
+SID=$(get /api/me "$SC" | field "d['id']")
+expect "unknown role rejected" 400 "$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"owner\"}" "$C" | status)"
+R=$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"soporte\"}" "$C"); expect "set role soporte" 200 "$(echo "$R" | status)"
+expect "role change revokes the user's sessions" 401 "$(get /api/me "$SC" | status)"
+SC=$(signin "$STAFF" | cookies)
+expect "new soporte must enroll 2FA" True "$(me "$SC" twoFactorRequired)"
+expect "non-staff cannot use /admin/*" 403 "$(get /api/auth/admin/list-users "$(verified_signup "user$S@t.co")" | status)"
+expect "no session cannot use /admin/*" 403 "$(get /api/auth/admin/list-users | status)"
+
+[ "$FAIL" = 0 ] && echo "e2e-admin: all passed" || { echo "e2e-admin: FAILED"; exit 1; }
