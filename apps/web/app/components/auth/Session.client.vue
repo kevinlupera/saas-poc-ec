@@ -27,6 +27,7 @@ async function signOut() {
       <p class="text-sm text-muted-foreground">Hola, <span class="text-foreground">{{ session.data.user.name }}</span>.</p>
       <p class="break-all text-sm">{{ session.data.user.email }}</p>
       <p class="text-sm text-muted-foreground">Tu acceso está confirmado. El panel del negocio estará disponible más adelante.</p>
+      <Button v-if="session.data.user.role && session.data.user.role !== 'user'" as-child class="w-full"><NuxtLink to="/admin">Ir a la administración de la plataforma</NuxtLink></Button>
       <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
       <Button class="w-full" variant="outline" :disabled="pending" @click="signOut">{{ pending ? 'Cerrando sesión…' : 'Cerrar sesión' }}</Button>
     </template>
