@@ -2,8 +2,8 @@
 // Config arrives as `unknown` (Nitro runtimeConfig) and is validated here, so this file
 // has no Nitro auto-imports and typechecks the same from api and web.
 import { betterAuthIdentity, createAuth, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
-import { authorizeAction, makeAuthenticateRequest } from '@saas/core'
-import { createDb, findMemberRole } from '@saas/db'
+import { authorizeAction, makeAuthenticateRequest, makeBookAppointment } from '@saas/core'
+import { createDb, findMemberRole, makeBookingRepository } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -88,6 +88,8 @@ function build(rawConfig: unknown) {
     /** MCP tool caller, from verified access-token claims plus current membership. */
     authenticateMcp: (claims: Record<string, unknown>) => mcpPrincipal(claims, (userId, tenantId) => findMemberRole(db, userId, tenantId)),
     authorize: authorizeAction,
+    /** Rule 2: books through the slot re-check and the database's no-overlap guarantee. */
+    bookAppointment: makeBookAppointment({ bookings: makeBookingRepository(db) }),
   }
 }
 

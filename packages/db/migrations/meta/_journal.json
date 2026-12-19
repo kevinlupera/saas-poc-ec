@@ -36,6 +36,13 @@
       "when": 1796756082136,
       "tag": "0004_rate_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797307784178,
+      "tag": "0005_booking",
+      "breakpoints": true
     }
   ]
 }
