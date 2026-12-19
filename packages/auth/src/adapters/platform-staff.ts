@@ -12,7 +12,7 @@ const isStaff = (user: StaffUser) => {
  * Better Auth's `twoFactor` only intercepts credential sign-in (`/sign-in/email`); Google or an
  * auto sign-in would hand staff a session without the second factor. So a staff member with 2FA
  * only gets a session from the credential sign-in (which the plugin then swaps for a 2FA challenge)
- * or from the `/two-factor/*` verification; no path fails closed for them. An unknown user (no
+ * or from the `/two-factor/*` verification; a missing path fails closed for them. An unknown user (no
  * endpoint context to look it up, a server-side call, or no row) fails closed for everyone.
  */
 export function staffSessionAllowed(user: StaffUser, path: string | undefined): boolean {
