@@ -15,6 +15,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:app-role": "node src/setup-app-role.ts",
     "db:cleanup": "node src/cleanup.ts",
+    "db:superadmin": "node src/make-superadmin.ts",
     "test:db": "node --test \"test/**/*.test.ts\"",
     "test": "node --test \"src/**/*.test.ts\""
   },

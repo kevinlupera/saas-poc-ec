@@ -1,4 +1,4 @@
-import { asRole, scopesFromPermissions, type IdentityProvider, type Principal } from '@saas/core'
+import { asRole, resolvePlatformAccess, scopesFromPermissions, type IdentityProvider, type Principal } from '@saas/core'
 import { API_KEY_CONFIG, type Auth } from '../auth.ts'
 
 /** API key permissions may come back as an object or as the stored JSON string. */
@@ -21,7 +21,8 @@ export function betterAuthIdentity(auth: Auth): IdentityProvider {
         const member = tenantId ? await auth.api.getActiveMember({ headers }).catch(() => null) : null
         const role = asRole(member?.role)
         // The role only counts if it belongs to the same tenant the session points at.
-        return { kind: 'user', id: session.user.id, tenantId: role ? tenantId : undefined, role }
+        // Platform staff role: only with a verified second factor (`resolvePlatformAccess`).
+        return { kind: 'user', id: session.user.id, tenantId: role ? tenantId : undefined, role, ...resolvePlatformAccess(session.user) }
       }
       const key = headers.get('x-api-key')
       if (key) {

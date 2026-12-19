@@ -53,6 +53,12 @@ async function submit() {
     // During an agent's OAuth authorization the API answers `{ redirect: true, url }` (consent, or the
     // agent itself when consent was already given) and the auth client is already navigating there.
     if (!props.register && (result.data as { redirect?: boolean } | null)?.redirect) return
+    // Accounts with 2FA (platform staff) get no session until the code is verified.
+    // ponytail: an agent's OAuth authorization does not resume after /2fa; the agent starts it again.
+    if (!props.register && (result.data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect) {
+      await navigateTo('/2fa')
+      return
+    }
     await navigateTo('/auth/complete')
   })
 }

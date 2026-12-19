@@ -26,15 +26,17 @@ docker compose up -d  # Postgres (:5433) + Mailpit (SMTP :1025, inbox/API http:/
 pnpm test:db          # RLS / tenant isolation + notification delivery fault injection (Postgres + Mailpit: docker compose up -d first)
 pnpm e2e:auth         # sign-up -> Mailpit verification link -> session, sign-in/out, Google start (api + Postgres + Mailpit)
 pnpm e2e:tenant       # tenant isolation over HTTP (api + Postgres + Mailpit running)
+pnpm e2e:admin        # staff: db:superadmin -> TOTP enrollment -> /admin/* gated on 2FA -> set-role (api + Postgres + Mailpit; DATABASE_URL = owner URL of the API's database)
 pnpm e2e:oauth        # OAuth authorize -> consent -> token -> /mcp on the API (api + Postgres + Mailpit running)
 # e2e overrides when ports clash: API_BASE (must match NITRO_AUTH_BASE_URL), WEB_ORIGIN, MAILPIT, MCP_RESOURCE
 APP_DB_PASSWORD=saas_app pnpm --filter @saas/db db:app-role   # runtime DB role (after db:migrate)
+pnpm --filter @saas/db db:superadmin <email>   # make a verified account the first platform superadmin
 pnpm --filter @saas/db db:cleanup   # delete DCR OAuth clients unused for 30 days and idle rate limit counters (run periodically)
 ```
 
 Git hooks (lefthook, `lefthook.yml`, installed by `pnpm install`): pre-commit runs `check:boundaries` and `check:api` on backend changes; commit-msg enforces Conventional Commits and rejects Co-Authored-By/AI attribution lines; pre-push runs `pnpm check` and `pnpm test`. Skip once with `LEFTHOOK=0` only if you must; never weaken the hooks to make a commit pass.
 
-Email verification is required: sign-up gives no session until the emailed link is opened. Mail goes to Resend when `NITRO_RESEND_API_KEY` is set (production requires it and `NITRO_EMAIL_FROM`, or the API refuses to start); otherwise to SMTP `NITRO_SMTP_HOST:NITRO_SMTP_PORT` (Mailpit). Google sign-in is on only when `NITRO_GOOGLE_CLIENT_ID` and `NITRO_GOOGLE_CLIENT_SECRET` are both set; it never links to an unverified account (`requireLocalEmailVerified`, keep it).
+Email verification is required: sign-up gives no session until the emailed link is opened. Password reset mails a link (`sendResetPassword`) that the API checks and redirects to the web `/restablecer-contrasena?token=`; unknown emails get the same answer and no mail, a reset ends every session of the account, and it also creates the password of a Google-only account (how such staff can enroll 2FA). Mail goes to Resend when `NITRO_RESEND_API_KEY` is set (production requires it and `NITRO_EMAIL_FROM`, or the API refuses to start); otherwise to SMTP `NITRO_SMTP_HOST:NITRO_SMTP_PORT` (Mailpit). Google sign-in is on only when `NITRO_GOOGLE_CLIENT_ID` and `NITRO_GOOGLE_CLIENT_SECRET` are both set; it never links to an unverified account (`requireLocalEmailVerified`, keep it).
 
 Auth schema changes: `pnpm --filter @saas/auth auth:schema`, then `pnpm --filter @saas/db db:generate`.
 
@@ -84,14 +86,18 @@ Never send reminders inline: queue them with `createNotifications(db, { mail: cf
 
 ## Platform staff and 2FA
 
-Roles `superadmin`, `soporte`, `finanzas` live in core (`domain/platform.ts`). 2FA is mandatory: `resolvePlatformAccess` only grants a platform role when `twoFactorEnabled` is true; otherwise the principal gets `twoFactorRequired`. Soporte must never see full payment data: payment endpoints decide masking with `paymentVisibility(principal)`.
-Status: the core rules exist and are tested. Wiring (Better Auth `twoFactor` plugin, admin roles, blocking `/admin/*` without 2FA, platform routes) is in progress (issue #17).
+Roles `superadmin`, `soporte`, `finanzas` live in core (`domain/platform.ts`) and in `user.role` through Better Auth's `admin` plugin (`adminRoles: ['superadmin']`; only superadmin has `/admin/*` rights, never `impersonate`). 2FA (Better Auth `twoFactor`, TOTP) is mandatory: `resolvePlatformAccess` only grants a platform role when `twoFactorEnabled` is true; otherwise the principal gets `twoFactorRequired`. Soporte must never see full payment data: payment endpoints decide masking with `paymentVisibility(principal)`.
+- `twoFactor` only intercepts `/sign-in/email`. `staffSessionAllowed` (`packages/auth/src/adapters/platform-staff.ts`) aborts any other session for staff with 2FA (Google, auto sign-in), so staff must sign in with email + password + code. A session whose user cannot be looked up (no endpoint context) is aborted for everyone. Keep it.
+- Every `/api/auth/admin/*` call needs a staff session with 2FA (`adminEndpointAllowed`, same 403 for everyone else). Nobody changes their own role (`ownRoleChange`, 400 `CANNOT_CHANGE_OWN_ROLE`), so a superadmin cannot demote themselves (two superadmins demoting each other at the same moment can still leave none; `db:superadmin` restores one). A successful role change (`/admin/set-role`, or `/admin/update-user` with a `role`) signs the target out (`roleChangeTarget`: never on a refused call, or any staff member could sign anyone out), so a new role never rides on a session that skipped 2FA. Completing 2FA enrollment signs out every earlier session of that user (`enrolledUser`, a `user.update` database hook), since those sessions never passed the second factor. `/admin/update-user` and `/admin/create-user` reject `data.twoFactorEnabled` (`twoFactorFlagWrite`, 400 `TWO_FACTOR_FLAG_READ_ONLY`): Better Auth stores any `data` key there, so it would grant a role without TOTP or undo another superadmin's. Staff never keep a trusted device: after a successful `/two-factor/verify-*` (`staffVerifiedSecondFactor`) and after a role change, the user's `trust-device-*` verification rows are deleted, so "trust this device" never skips TOTP for staff.
+- First superadmin: `pnpm --filter @saas/db db:superadmin <email>` (owner `DATABASE_URL`, verified account). Then sign in, enroll 2FA at `/admin` (web) and manage staff there.
+- Pending: platform routes (tenants, payments) and MCP access for staff (agents never get a platform role).
 
 ## Testing and conventions
 
 - Lambda (`aws_lambda` preset) freezes the process once the response is sent: await every side effect (email, HTTP calls) before returning. `pnpm lint` rejects floating promises, `void promise` and async functions without `await`; do not disable those rules to make code pass.
 - Write the failing test first and watch it fail for the right reason. Isolation bugs are easy to write and hard to see: add a regression test with every fix.
 - Unit tests use `node --test` with `.ts` files (relative imports keep the `.ts` extension).
+- e2e scripts run on macOS `/bin/bash` 3.2, which brace-expands a JSON body with commas inside `"$(post ... "{...,...}")"`: build the body or the response outside the quoted substitution (`R=$(post ...)`), and assert error codes, not only the status.
 - Generated artifacts (code, comments, UI copy, docs) are in English. Conventional Commits.
 - Work in small commits that keep tests and docs with the behavior. Do not push or open PRs without being asked.
 - GitHub issues are the task list; comment progress on the issue, close it only when its criteria are met and the work is merged.
