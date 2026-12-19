@@ -42,6 +42,7 @@ R=$(post two-factor/enable "{\"password\":\"$PW\"}" "$C")
 expect "enable 2FA" 200 "$(echo "$R" | status)"
 SECRET=$(echo "$R" | field "__import__('urllib.parse').parse.parse_qs(__import__('urllib.parse').parse.urlparse(d['totpURI']).query)['secret'][0]")
 BACKUP=$(echo "$R" | field "d['backupCodes'][0]")
+BACKUP2=$(echo "$R" | field "d['backupCodes'][1]")
 expect "wrong code rejected" 401 "$(post two-factor/verify-totp '{"code":"000000"}' "$C" | status)"
 R=$(post two-factor/verify-totp "{\"code\":\"$(totp "$SECRET")\"}" "$C")
 expect "first code verifies 2FA" 200 "$(echo "$R" | status)"
@@ -66,6 +67,13 @@ expect "backup code completes sign-in" 200 "$(echo "$R" | status)"
 expect "backup-code session is superadmin" superadmin "$(me "$(echo "$R" | cookies)" platformRole)"
 P=$(signin "$ADMIN" | cookies)
 expect "a backup code works only once" 401 "$(post two-factor/verify-backup-code "{\"code\":\"$BACKUP\"}" "$P" | status)"
+# "Trust this device" never skips the second factor for staff.
+P=$(signin "$ADMIN" | cookies)
+R=$(post two-factor/verify-backup-code "{\"code\":\"$BACKUP2\",\"trustDevice\":true}" "$P")
+expect "staff 2FA with trustDevice completes sign-in" 200 "$(echo "$R" | status)"
+T=$(echo "$R" | cookies)
+R=$(post sign-in/email "{\"email\":\"$ADMIN\",\"password\":\"$PW\"}" "$T")
+expect "staff trusted device still asks for 2FA" True "$(echo "$R" | field "d.get('twoFactorRedirect')")"
 
 # Staff management with Better Auth's admin endpoints.
 SC=$(verified_signup "$STAFF")
@@ -85,6 +93,14 @@ SC=$(signin "$STAFF" | cookies)
 expect "new soporte must enroll 2FA" True "$(me "$SC" twoFactorRequired)"
 R=$(post admin/update-user "{\"userId\":\"$SID\",\"data\":{\"role\":\"finanzas\"}}" "$C"); [ "$(echo "$R" | status)" = 200 ] || echo "$R" | body; expect "role change through update-user" 200 "$(echo "$R" | status)"
 expect "update-user role change signs the user out" 401 "$(get /api/me "$SC" | status)"
+# The 2FA flag only changes through enrollment: true would skip TOTP, false would undo another staff member's.
+R=$(post admin/update-user "{\"userId\":\"$SID\",\"data\":{\"twoFactorEnabled\":true}}" "$C")
+expect "update-user cannot set twoFactorEnabled" "400 TWO_FACTOR_FLAG_READ_ONLY" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+R=$(post admin/update-user "{\"userId\":\"$ME\",\"data\":{\"twoFactorEnabled\":false}}" "$C")
+expect "nor clear it" "400 TWO_FACTOR_FLAG_READ_ONLY" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+R=$(post admin/create-user "{\"email\":\"new$S@t.co\",\"name\":\"n\",\"role\":\"soporte\",\"data\":{\"twoFactorEnabled\":true}}" "$C")
+expect "create-user cannot set twoFactorEnabled" "400 TWO_FACTOR_FLAG_READ_ONLY" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+expect "still superadmin with 2FA" superadmin "$(me "$C" platformRole)"
 expect "non-staff cannot use /admin/*" 403 "$(get /api/auth/admin/list-users "$(verified_signup "user$S@t.co")" | status)"
 expect "no session cannot use /admin/*" 403 "$(get /api/auth/admin/list-users | status)"
 

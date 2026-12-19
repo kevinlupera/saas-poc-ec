@@ -13,7 +13,15 @@ import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugin
 import { agentPrincipal } from './adapters/agent-principal.ts'
 import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
 import type { EmailMessage, SendEmail } from './adapters/email.ts'
-import { adminEndpointAllowed, enrolledUser, ownRoleChange, roleChangeTarget, staffSessionAllowed } from './adapters/platform-staff.ts'
+import {
+  adminEndpointAllowed,
+  enrolledUser,
+  ownRoleChange,
+  roleChangeTarget,
+  staffSessionAllowed,
+  staffVerifiedSecondFactor,
+  twoFactorFlagWrite,
+} from './adapters/platform-staff.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
 import { createAccessControl } from 'better-auth/plugins/access'
 import { adminAc as platformAdminAc, defaultStatements as platformStatements } from 'better-auth/plugins/admin/access'
@@ -201,10 +209,28 @@ export function createAuth(config: AuthConfig) {
         if (ownRoleChange(ctx.path, ctx.body, user?.id)) {
           throw new APIError('BAD_REQUEST', { code: 'CANNOT_CHANGE_OWN_ROLE', message: 'You cannot change your own role' })
         }
+        if (twoFactorFlagWrite(ctx.path, ctx.body)) {
+          throw new APIError('BAD_REQUEST', { code: 'TWO_FACTOR_FLAG_READ_ONLY', message: 'twoFactorEnabled can only change through two-factor enrollment' })
+        }
       }),
       after: createAuthMiddleware(async (ctx) => {
+        // Staff never keep a trusted device (it would skip TOTP for 30 days); a role change also drops
+        // the ones its user trusted before becoming staff.
+        const forgetTrustedDevices = (userId: string) =>
+          ctx.context.adapter.deleteMany({
+            model: 'verification',
+            where: [
+              { field: 'value', value: userId },
+              { field: 'identifier', operator: 'starts_with', value: 'trust-device-' },
+            ],
+          })
         const target = roleChangeTarget(ctx.path, ctx.body, ctx.context.returned)
-        if (target) await ctx.context.internalAdapter.deleteUserSessions(target)
+        if (target) {
+          await ctx.context.internalAdapter.deleteUserSessions(target)
+          await forgetTrustedDevices(target)
+        }
+        const verifiedStaff = staffVerifiedSecondFactor(ctx.path, ctx.context.returned)
+        if (verifiedStaff) await forgetTrustedDevices(verifiedStaff)
         if (ctx.path !== '/oauth2/register') return
         logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
         const clientId = (ctx.context.returned as { client_id?: unknown } | undefined)?.client_id
@@ -226,7 +252,7 @@ export function createAuth(config: AuthConfig) {
           // Every session starts in the user's first tenant, so a tenant is active before any client code runs.
           before: async (session, ctx) => {
             const user = await ctx?.context.internalAdapter.findUserById(session.userId)
-            // false aborts the sign-in (see `staffSessionAllowed`).
+            // false aborts the sign-in (see `staffSessionAllowed`); so does an unknown user (no endpoint context).
             if (!staffSessionAllowed(user, ctx?.path)) return false
             return { data: { ...session, activeOrganizationId: await findFirstTenantId(config.db, session.userId) } }
           },
