@@ -215,7 +215,9 @@ export function createAuth(config: AuthConfig) {
       }),
       after: createAuthMiddleware(async (ctx) => {
         // Staff never keep a trusted device (it would skip TOTP for 30 days); a role change also drops
-        // the ones its user trusted before becoming staff.
+        // the ones its user trusted before becoming staff. Relies on Better Auth's storage of trusted
+        // devices (verification rows `trust-device-*` whose value is the user id, better-auth 1.7):
+        // `e2e:admin` ("staff trusted device still asks for 2FA") fails if an upgrade changes it.
         const forgetTrustedDevices = (userId: string) =>
           ctx.context.adapter.deleteMany({
             model: 'verification',
