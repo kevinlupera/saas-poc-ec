@@ -1,5 +1,9 @@
 import { defineNitroConfig } from 'nitropack/config'
 
+// Dev server port. `nitropack dev` listens on process.env.PORT (shell or apps/api/.env, already loaded here), else 3000:
+// the web's port. Default it to 3001 so an .env without PORT still matches NITRO_AUTH_BASE_URL and NITRO_MCP_RESOURCE.
+process.env.PORT ||= '3001'
+
 export default defineNitroConfig({
   compatibilityDate: '2025-07-15',
   preset: 'aws_lambda',

@@ -28,7 +28,7 @@ pnpm e2e:auth         # sign-up -> Mailpit verification link -> session, sign-in
 pnpm e2e:tenant       # tenant isolation over HTTP (api + Postgres + Mailpit running)
 pnpm e2e:oauth        # OAuth authorize -> consent -> token -> /mcp on the API (api + Postgres + Mailpit running)
 pnpm e2e:booking      # two simultaneous bookings of one slot over HTTP: one 201, one 409 slot_taken (api + Postgres + Mailpit running)
-# Dev ports: PORT in apps/api/.env (default 3001) and apps/web/.env (default 3000). NITRO_AUTH_BASE_URL / NITRO_MCP_RESOURCE must use the API port, NITRO_WEB_ORIGIN the web port
+# Dev ports: PORT in apps/api/.env (default 3001, set in `apps/api/nitro.config.ts`) and apps/web/.env (default 3000). NITRO_AUTH_BASE_URL / NITRO_MCP_RESOURCE must use the API port, NITRO_WEB_ORIGIN the web port
 # e2e overrides when ports clash: API_BASE (must match NITRO_AUTH_BASE_URL), WEB_ORIGIN, MAILPIT, MCP_RESOURCE
 APP_DB_PASSWORD=saas_app pnpm --filter @saas/db db:app-role   # runtime DB role (after db:migrate)
 pnpm --filter @saas/db db:cleanup   # delete DCR OAuth clients unused for 30 days and idle rate limit counters (run periodically)
