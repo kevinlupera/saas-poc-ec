@@ -115,6 +115,9 @@ export const makeBookAppointment =
     if (!(startsAt instanceof Date) || !Number.isFinite(startsAt.getTime())) throw new InvalidBookingRequestError('startsAt must be a valid instant')
     if (!actorId) throw new InvalidBookingRequestError('A booking needs an actor')
     const now = (deps.now ?? (() => new Date()))()
+    // Past the booking window (with room for any zone offset) nothing is offered: answer before any read, and before
+    // date math that breaks past year 9999 (`toISOString` switches to `+010000-...`).
+    if (startsAt.getTime() > now.getTime() + (DEFAULT_BOOKING_RULES.maxDaysAhead + 2) * DAY) throw new SlotUnavailableError([])
     // Wide enough for any zone's local dates around the search range.
     const window = { from: new Date(startsAt.getTime() - 2 * DAY), to: new Date(startsAt.getTime() + 9 * DAY) }
     const load = async () => {

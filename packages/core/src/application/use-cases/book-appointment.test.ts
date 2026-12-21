@@ -147,6 +147,15 @@ test('own agenda only: the professional must be linked to the caller', async () 
   await assert.rejects(setup([context({ userId: null })]).book(input('10:00', { onlyLinkedUserId: 'user-pro' })), ForbiddenError)
 })
 
+test('a start far beyond the booking window is unavailable before any read (year 9999 used to throw a RangeError, a 500)', async () => {
+  const { book } = setup('no-professional')
+  for (const startsAt of [new Date('9999-12-31T23:00:00Z'), new Date(8.64e15)]) {
+    const err = await book(input('10:00', { startsAt })).catch((e: unknown) => e)
+    assert.ok(err instanceof SlotUnavailableError, String(err))
+    assert.deepEqual(err.alternatives, [])
+  }
+})
+
 test('an invalid start or a missing actor is rejected before any read', async () => {
   const { book } = setup('no-professional')
   await assert.rejects(book(input('10:00', { startsAt: new Date('nope') })), InvalidBookingRequestError)
