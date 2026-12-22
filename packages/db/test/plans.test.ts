@@ -159,11 +159,16 @@ test('two first assignments at once: one history row each, the second records wh
     makePlanCatalog(pools[0]!).assignPlan(t, x.id, { actorId: 'a', reason: 'x' }),
     makePlanCatalog(pools[1]!).assignPlan(t, y.id, { actorId: 'b', reason: 'y' }),
   ]).finally(() => Promise.all(pools.map((db) => db.$client.end())))
+  // Checked by content: either assignment may take the tenant lock first.
   const rows = await events(t)
   assert.equal(rows.length, 2)
-  assert.equal(rows[0].from_plan_version_id, null)
-  assert.equal(rows[1].from_plan_version_id, rows[0].to_plan_version_id)
-  assert.equal(await planOf(t), rows[1].to_plan_version_id)
+  const first = rows.find((r) => r.from_plan_version_id === null)
+  const second = rows.find((r) => r.from_plan_version_id !== null)
+  assert.ok(first && second)
+  assert.equal(second.from_plan_version_id, first.to_plan_version_id)
+  assert.equal(await planOf(t), second.to_plan_version_id)
+  // `at` is when each change happened, so history sorts in the order the changes took effect.
+  assert.equal(rows[0], first)
 })
 
 test('an assignment that waits for a publish in flight gets the version published', async () => {

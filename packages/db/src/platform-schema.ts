@@ -95,7 +95,8 @@ export const subscriptionEvent = pgTable(
     toPlanVersionId: uuid('to_plan_version_id').notNull(),
     actorId: text('actor_id').notNull(),
     reason: text('reason').notNull(),
-    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    // When the change happened, not when its transaction started: concurrent changes to one tenant sort right.
+    at: timestamp('at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   },
   (t) => [
     // No cascade: the history of a deleted organization is kept, so its row blocks nothing and names a gone tenant.

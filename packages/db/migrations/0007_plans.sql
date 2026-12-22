@@ -42,7 +42,7 @@ CREATE TABLE "subscription_event" (
 	"to_plan_version_id" uuid NOT NULL,
 	"actor_id" text NOT NULL,
 	"reason" text NOT NULL,
-	"at" timestamp with time zone DEFAULT now() NOT NULL,
+	"at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	CONSTRAINT "subscription_event_kind_check" CHECK ("subscription_event"."kind" in ('assigned', 'migrated')),
 	CONSTRAINT "subscription_event_actor_check" CHECK (length("subscription_event"."actor_id") > 0),
 	CONSTRAINT "subscription_event_reason_check" CHECK (length(btrim("subscription_event"."reason")) between 1 and 500)
