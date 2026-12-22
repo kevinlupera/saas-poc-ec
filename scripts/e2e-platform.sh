@@ -25,22 +25,27 @@ ORG=$(curl -s -m 30 -X POST "$B/api/auth/organization/create" -H "$J" -H "$O" -H
 curl -s -m 30 -o /dev/null -X POST "$B/api/auth/organization/set-active" -H "$J" -H "$O" -H "cookie: $OWNER" -d "{\"organizationId\":\"$ORG\"}"
 
 # --- SA-07: plans ---
+# Bodies and responses are built outside quoted substitutions (macOS bash 3.2 brace-expands "{...,...}" there).
 TERMS='{"priceCents":1900,"currency":"usd","maxProfessionals":null,"maxLocations":1,"maxBookingsPerMonth":1,"whatsappCredits":0,"smsCredits":0,"modules":[]}'
+PLAN_BODY="{\"code\":\"e2e-$S\",\"name\":\"E2E\",\"terms\":$TERMS}"
+BAD_BODY="{\"code\":\"e2e-x$S\",\"name\":\"E2E\",\"terms\":${TERMS/1900/-1}}"
 expect "plans: no session" 401 "$(call GET /api/platform/plans | code)"
-expect "plans: tenant owner is not staff" 403 "$(call GET /api/platform/plans "$OWNER" | code)"
-expect "plans: staff without 2FA" 403 "$(call GET /api/platform/plans "$NO2FA" | code)"
+R=$(call GET /api/platform/plans "$OWNER"); expect "plans: tenant owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call GET /api/platform/plans "$NO2FA"); expect "plans: staff without 2FA" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 expect "plans: soporte reads" 200 "$(call GET /api/platform/plans "$SUP" | code)"
-expect "plans: soporte cannot create" 403 "$(call POST /api/platform/plans "$SUP" "{\"code\":\"e2e-$S\",\"name\":\"E2E\",\"terms\":$TERMS}" | code)"
-R=$(call POST /api/platform/plans "$SA" "{\"code\":\"e2e-$S\",\"name\":\"E2E\",\"terms\":$TERMS}")
+R=$(call POST /api/platform/plans "$SUP" "$PLAN_BODY"); expect "plans: soporte cannot create" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST /api/platform/plans "$SA" "$PLAN_BODY")
 expect "plans: superadmin creates" 201 "$(echo "$R" | code)"
 expect "plans: currency normalized" USD "$(echo "$R" | field "d['current']['currency']")"
 PLAN=$(echo "$R" | field "d['id']")
-expect "plans: code is unique" 409 "$(call POST /api/platform/plans "$SA" "{\"code\":\"e2e-$S\",\"name\":\"E2E\",\"terms\":$TERMS}" | code)"
-expect "plans: invalid terms" 400 "$(call POST /api/platform/plans "$SA" "{\"code\":\"e2e-x$S\",\"name\":\"E2E\",\"terms\":${TERMS/1900/-1}}" | code)"
-expect "plans: tenant plan, unknown tenant" 404 "$(call PUT /api/platform/tenants/nope-$S/plan "$SA" "{\"planId\":\"$PLAN\",\"reason\":\"sold\"}" | code)"
-expect "plans: soporte cannot move a tenant" 403 "$(call PUT "/api/platform/tenants/$ORG/plan" "$SUP" "{\"planId\":\"$PLAN\",\"reason\":\"sold\"}" | code)"
-expect "plans: reason required" 400 "$(call PUT "/api/platform/tenants/$ORG/plan" "$SA" "{\"planId\":\"$PLAN\",\"reason\":\" \"}" | code)"
-expect "plans: superadmin moves the tenant" 200 "$(call PUT "/api/platform/tenants/$ORG/plan" "$SA" "{\"planId\":\"$PLAN\",\"reason\":\"sold\"}" | code)"
+R=$(call POST /api/platform/plans "$SA" "$PLAN_BODY"); expect "plans: code is unique" "409 plan_code_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call POST /api/platform/plans "$SA" "$BAD_BODY"); expect "plans: invalid terms" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'priceCents' in d['message']")"
+ASSIGN="{\"planId\":\"$PLAN\",\"reason\":\"sold\"}"
+R=$(call PUT "/api/platform/tenants/nope-$S/plan" "$SA" "$ASSIGN"); expect "plans: tenant plan, unknown tenant" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call PUT "/api/platform/tenants/$ORG/plan" "$SUP" "$ASSIGN"); expect "plans: soporte cannot move a tenant" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+NO_REASON="{\"planId\":\"$PLAN\",\"reason\":\" \"}"
+R=$(call PUT "/api/platform/tenants/$ORG/plan" "$SA" "$NO_REASON"); expect "plans: reason required" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'reason' in d['message']")"
+expect "plans: superadmin moves the tenant" 200 "$(call PUT "/api/platform/tenants/$ORG/plan" "$SA" "$ASSIGN" | code)"
 
 # Monthly booking limit 1, enforced on the tenant's own booking route.
 IDS=$($PSQL <<SQL
@@ -54,20 +59,21 @@ SQL
 )
 read -r PRO SVC <<<"$IDS"
 DAY=$(python3 -c "import datetime as d; print((d.datetime.now(d.timezone(d.timedelta(hours=-5))).date()+d.timedelta(days=1)).isoformat())")
-book(){ call POST "/api/tenants/$ORG/appointments" "$OWNER" "{\"professionalId\":\"$PRO\",\"serviceId\":\"$SVC\",\"startsAt\":\"${DAY}T$1:00:00Z\"}"; }
-expect "limit: first booking of the month" 201 "$(book 15 | code)"
+book(){ local body="{\"professionalId\":\"$PRO\",\"serviceId\":\"$SVC\",\"startsAt\":\"${DAY}T$1:00:00Z\"}"; call POST "/api/tenants/$ORG/appointments" "$OWNER" "$body"; }
+R=$(book 15); expect "limit: first booking of the month" 201 "$(echo "$R" | code)"
 R=$(book 16)
-expect "limit: second booking over the plan" 402 "$(echo "$R" | code)"
-expect "limit: names the limit" maxBookingsPerMonth "$(echo "$R" | field "d['data']['limit']")"
+expect "limit: second booking over the plan" "402 plan_limit_reached" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+expect "limit: names the limit" maxBookingsPerMonth "$(echo "$R" | field "d['limit']")"
 expect "limit: a second location is over the plan" 1 "$($PSQL -c "INSERT INTO location (tenant_id, name) VALUES ('$ORG', 'Second')" 2>&1 | grep -c "plan limit reached: locations")"
 
 # A new version does not touch the tenant until it is migrated.
-R=$(call PUT "/api/platform/plans/$PLAN" "$SA" "{\"name\":\"E2E 2\",\"terms\":${TERMS/\"maxBookingsPerMonth\":1/\"maxBookingsPerMonth\":5}}")
+V2_BODY="{\"name\":\"E2E 2\",\"terms\":${TERMS/\"maxBookingsPerMonth\":1/\"maxBookingsPerMonth\":5}}"
+R=$(call PUT "/api/platform/plans/$PLAN" "$SA" "$V2_BODY")
 expect "versions: new version published" 2 "$(echo "$R" | field "d['current']['version']")"
 expect "versions: the tenant stays on version 1" 1 "$(echo "$R" | field "d['subscribers']['outdated']")"
-expect "versions: still over the old limit" 402 "$(book 16 | code)"
-expect "versions: unknown plan" 404 "$(call POST /api/platform/plans/00000000-0000-4000-8000-000000000000/migrations "$SA" '{"reason":"r"}' | code)"
-expect "versions: migrate subscribers" 1 "$(call POST "/api/platform/plans/$PLAN/migrations" "$SA" '{"reason":"price change"}' | field "d['migrated']")"
-expect "versions: new limit applies after the migration" 201 "$(book 16 | code)"
+R=$(book 16); expect "versions: still over the old limit" "402 plan_limit_reached" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+R=$(call POST /api/platform/plans/00000000-0000-4000-8000-000000000000/migrations "$SA" '{"reason":"r"}'); expect "versions: unknown plan" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST "/api/platform/plans/$PLAN/migrations" "$SA" '{"reason":"price change"}'); expect "versions: migrate subscribers" 1 "$(echo "$R" | field "d['migrated']")"
+R=$(book 16); expect "versions: new limit applies after the migration" 201 "$(echo "$R" | code)"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

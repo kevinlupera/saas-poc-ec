@@ -149,14 +149,19 @@ export function makePlanCatalog(db: Db) {
     async assignPlan(tenantId: string, planId: string, input: { actorId: string; reason: string }): Promise<'ok' | 'plan_not_found' | 'tenant_not_found'> {
       if (!isUuid(planId)) return 'plan_not_found'
       return db.transaction(async (tx) => {
+        // FOR SHARE waits for a publish in flight (FOR UPDATE); READ COMMITTED then re-reads the locked row, so the
+        // tenant gets the version that is current once the publish commits.
         const [target] = await tx.select({ current: plan.currentVersionId }).from(plan).where(eq(plan.id, planId)).for('share')
         if (!target?.current) return 'plan_not_found' as const
-        const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('share')
+        // Serializes changes to this tenant's plan: a tenant with no subscription has no row to lock, so two first
+        // assignments would both read "no previous plan". NO KEY UPDATE does not block Better Auth's member inserts.
+        const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
         if (!org) return 'tenant_not_found' as const
         const [before] = await tx
           .select({ planVersionId: tenantSubscription.planVersionId })
           .from(tenantSubscription)
           .where(eq(tenantSubscription.organizationId, tenantId))
+          // Also waits for a migration in flight that moves this tenant, so `from` is what it really leaves.
           .for('update')
         // Already there: nothing changes and nothing is recorded.
         if (before?.planVersionId === target.current) return 'ok' as const

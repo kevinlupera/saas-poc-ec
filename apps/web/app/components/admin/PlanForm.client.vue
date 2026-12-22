@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PlanTermsInput, PlanView } from '@saas/shared'
+import { minorDigits } from '../../utils/platform'
 
 // Creates a plan, or publishes a new version of one (`plan` given): tenants keep their version until migrated.
 const props = defineProps<{ plan?: PlanView; pending: boolean }>()
@@ -10,7 +11,7 @@ const optional = (v: number | null | undefined) => (v === null || v === undefine
 const form = reactive({
   code: props.plan?.code ?? '',
   name: props.plan?.name ?? '',
-  price: current ? (current.priceCents / 100).toFixed(2) : '',
+  price: current ? (current.priceCents / 10 ** minorDigits(current.currency)).toFixed(minorDigits(current.currency)) : '',
   currency: current?.currency ?? 'USD',
   maxProfessionals: optional(current?.maxProfessionals),
   maxLocations: optional(current?.maxLocations),
@@ -28,7 +29,11 @@ const limit = (v: string) => (v.trim() === '' ? null : whole(v))
 
 function submit() {
   invalid.value = ''
-  const priceCents = /^\d+([.,]\d{1,2})?$/.test(form.price.trim()) ? Math.round(Number(form.price.trim().replace(',', '.')) * 100) : Number.NaN
+  // The API stores the price in the currency's smallest unit (cents for USD, yen for JPY).
+  const digits = minorDigits(form.currency.trim().toUpperCase())
+  const price = form.price.trim().replace(',', '.')
+  const pattern = digits ? new RegExp(`^\\d+(\\.\\d{1,${digits}})?$`) : /^\d+$/
+  const priceCents = pattern.test(price) ? Math.round(Number(price) * 10 ** digits) : Number.NaN
   const terms = {
     priceCents,
     currency: form.currency.trim().toUpperCase(),
@@ -41,7 +46,7 @@ function submit() {
   }
   const numbers = [terms.priceCents, terms.maxProfessionals, terms.maxLocations, terms.maxBookingsPerMonth, terms.whatsappCredits, terms.smsCredits]
   if (numbers.some((n) => Number.isNaN(n))) {
-    invalid.value = 'Usa números enteros (el precio admite dos decimales). Deja un límite vacío para que sea ilimitado.'
+    invalid.value = 'Usa números enteros (el precio admite los decimales de su moneda). Deja un límite vacío para que sea ilimitado.'
     return
   }
   if (!form.name.trim() || (!props.plan && !form.code.trim())) {

@@ -87,10 +87,10 @@ defineRouteMeta({
   },
 })
 
-import { SlotTakenError, SlotUnavailableError } from '@saas/core'
+import { PlanLimitReachedError, SlotTakenError, SlotUnavailableError } from '@saas/core'
 import { BookAppointmentRequestSchema } from '@saas/shared'
 import { getContainer } from '../../../utils/container'
-import { bookAppointment, bookingConflict } from '../../../utils/endpoints'
+import { bookAppointment, bookingConflict, planLimitReached } from '../../../utils/endpoints'
 import { asHttpAsync, requirePrincipal } from '../../../utils/principal'
 
 /** Books an appointment. Authorization happens in the shared `bookAppointment`, like the MCP tool. */
@@ -106,6 +106,11 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201)
     return booked
   } catch (e) {
+    // Same top-level shape as the 409: which limit, so the panel can offer an upgrade (SA-07).
+    if (e instanceof PlanLimitReachedError) {
+      setResponseStatus(event, 402)
+      return planLimitReached(e)
+    }
     if (!(e instanceof SlotTakenError || e instanceof SlotUnavailableError)) throw e
     setResponseStatus(event, 409)
     return bookingConflict(e)

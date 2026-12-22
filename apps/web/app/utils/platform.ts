@@ -33,9 +33,22 @@ export function usePlatformAction(conflict?: string) {
   return { pending, error, run }
 }
 
-/** 1900, 'USD' -> 'US$19.00' (es-EC). */
-export function formatMoney(cents: number, currency: string) {
-  return new Intl.NumberFormat('es-EC', { style: 'currency', currency }).format(cents / 100)
+/** Decimal places of a currency's minor unit (USD 2, JPY 0); 2 for a code Intl does not know. */
+export function minorDigits(currency: string) {
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
+  } catch {
+    return 2
+  }
+}
+
+/** Amount in the currency's smallest unit -> '19,00 US$' style text (es-EC). */
+export function formatMoney(minor: number, currency: string) {
+  try {
+    return new Intl.NumberFormat('es-EC', { style: 'currency', currency }).format(minor / 10 ** minorDigits(currency))
+  } catch {
+    return `${minor} ${currency}`
+  }
 }
 
 /** null -> 'Ilimitado'. */

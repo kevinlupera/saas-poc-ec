@@ -8,6 +8,8 @@ import { formatMoney, limitText, usePlatformAction } from '../../utils/platform'
 const props = defineProps<{ canManage: boolean }>()
 const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction('Ya existe un plan con ese código.')
+// Mistakes caught before any request, shown as errors (alert), apart from success notices.
+const invalid = ref('')
 const plans = ref<PlanView[]>([])
 const loaded = ref(false)
 const editing = ref<string | 'new' | null>(null)
@@ -38,8 +40,9 @@ function save(planId: string | undefined, body: { code: string; name: string; te
 
 function migrate(plan: PlanView) {
   notice.value = ''
+  invalid.value = ''
   if (!reason.value.trim()) {
-    notice.value = 'Escribe el motivo de la migración.'
+    invalid.value = 'Escribe el motivo de la migración.'
     return
   }
   return run(async () => {
@@ -60,6 +63,7 @@ onMounted(() => run(load))
     <AdminPlanForm v-if="editing === 'new'" :pending="pending" @submit="save(undefined, $event)" @cancel="editing = null" />
     <AuthMessage v-if="notice">{{ notice }}</AuthMessage>
     <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
+    <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
     <div v-if="pending && !loaded" role="status" class="flex items-center gap-2 text-sm text-muted-foreground">
       <LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" /> Cargando planes…
     </div>

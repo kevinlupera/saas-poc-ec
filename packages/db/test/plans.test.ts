@@ -148,6 +148,45 @@ test('assigning the plan a tenant already has records nothing; a move records wh
   )
 })
 
+test('two first assignments at once: one history row each, the second records where it came from', async () => {
+  const x = await newPlan('race-x')
+  const y = await newPlan('race-y')
+  const t = await tenant()
+  const pools = [createDb(APP_URL), createDb(APP_URL)]
+  await Promise.all([
+    makePlanCatalog(pools[0]!).assignPlan(t, x.id, { actorId: 'a', reason: 'x' }),
+    makePlanCatalog(pools[1]!).assignPlan(t, y.id, { actorId: 'b', reason: 'y' }),
+  ]).finally(() => Promise.all(pools.map((db) => db.$client.end())))
+  const rows = await events(t)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].from_plan_version_id, null)
+  assert.equal(rows[1].from_plan_version_id, rows[0].to_plan_version_id)
+  assert.equal(await planOf(t), rows[1].to_plan_version_id)
+})
+
+test('an assignment that waits for a publish in flight gets the version published', async () => {
+  const p = await newPlan('inflight')
+  const t = await tenant()
+  const publisher = new pg.Client({ connectionString: OWNER_URL })
+  await publisher.connect()
+  try {
+    await publisher.query('BEGIN')
+    await publisher.query('SELECT id FROM plan WHERE id = $1 FOR UPDATE', [p.id])
+    const { rows } = await publisher.query(
+      "INSERT INTO plan_version (plan_id, version, price_cents, currency, whatsapp_credits, sms_credits, modules, created_by) VALUES ($1, 2, 0, 'USD', 0, 0, '{}', 'test') RETURNING id",
+      [p.id],
+    )
+    await publisher.query('UPDATE plan SET current_version_id = $1 WHERE id = $2', [rows[0].id, p.id])
+    const assigning = catalog.assignPlan(t, p.id, { actorId: 's', reason: 'r' })
+    await new Promise((r) => setTimeout(r, 200))
+    await publisher.query('COMMIT')
+    assert.equal(await assigning, 'ok')
+    assert.equal(await planOf(t), rows[0].id)
+  } finally {
+    await publisher.end()
+  }
+})
+
 test('unknown plans and tenants are reported, malformed ids included', async () => {
   const p = await newPlan('lookup')
   const t = await tenant()
@@ -182,6 +221,33 @@ test('a tenant without a plan has no limits', async () => {
   const t = await tenant()
   const agenda = await seedAgenda(app, t)
   await withTenant(app, t, (tx) => tx.insert(schema.professional).values({ tenantId: t, locationId: agenda.locationId, name: 'More' }))
+})
+
+test('the monthly window is the same for every location: the month of the tenant\'s first location', async () => {
+  const p = await newPlan('zones', terms({ maxBookingsPerMonth: 1 }))
+  const t = await tenant()
+  await catalog.assignPlan(t, p.id, { actorId: 's', reason: 'r' })
+  // First location 14 h ahead of UTC, the booked one 11 h behind: their months start 25 h apart.
+  const first = await seedAgenda(app, t, { timeZone: 'Pacific/Kiritimati' })
+  const booked = await seedAgenda(app, t, { timeZone: 'Pacific/Pago_Pago' })
+  const { rows } = await owner.query("SELECT date_trunc('month', now() AT TIME ZONE 'Pacific/Kiritimati') AT TIME ZONE 'Pacific/Kiritimati' AS start")
+  // Created just after the first location's month began (before the booked location's month began, most of the month).
+  const createdAt = new Date((rows[0].start as Date).getTime() + 60_000)
+  const at = new Date(Date.UTC(2027, 0, 4, 15))
+  await withTenant(app, t, (tx) =>
+    tx.insert(schema.appointment).values({ tenantId: t, ...first, status: 'confirmed', startsAt: at, endsAt: new Date(at.getTime() + 1_800_000), occupiedFrom: at, occupiedTo: new Date(at.getTime() + 1_800_000), createdBy: 'test', createdAt }),
+  )
+  const result = await makeBookingRepository(app).insert({
+    tenantId: t,
+    ...booked,
+    startsAt: at,
+    endsAt: new Date(at.getTime() + 1_800_000),
+    occupiedFrom: at,
+    occupiedTo: new Date(at.getTime() + 1_800_000),
+    createdBy: 'test',
+    now: new Date(),
+  })
+  assert.equal(result, 'plan_limit')
 })
 
 test('monthly bookings: the booking repository answers plan_limit, cancelled ones still count, races take at most the limit', async () => {

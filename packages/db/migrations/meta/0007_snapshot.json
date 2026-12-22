@@ -1,5 +1,5 @@
 {
-  "id": "5eb22b8e-fe72-4c94-9f6f-eea77ae42990",
+  "id": "9f9a7798-1c8d-4dea-b464-e5e869f95400",
   "prevId": "9f81a700-344a-44c3-90ca-5fd7390d69c8",
   "version": "7",
   "dialect": "postgresql",
@@ -3070,7 +3070,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "appointment_tenant_created_idx": {
+          "name": "appointment_tenant_created_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "appointment_location_fk": {
           "name": "appointment_location_fk",

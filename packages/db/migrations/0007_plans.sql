@@ -63,6 +63,7 @@ ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_organizati
 ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_plan_version_id_plan_version_id_fk" FOREIGN KEY ("plan_version_id") REFERENCES "public"."plan_version"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "subscription_event_organization_idx" ON "subscription_event" USING btree ("organization_id","at");--> statement-breakpoint
 CREATE INDEX "tenant_subscription_plan_version_idx" ON "tenant_subscription" USING btree ("plan_version_id");--> statement-breakpoint
+CREATE INDEX "appointment_tenant_created_idx" ON "appointment" USING btree ("tenant_id","created_at");--> statement-breakpoint
 -- A published plan version never changes, so a tenant's terms never change under it (SA-07). History is append-only.
 CREATE OR REPLACE FUNCTION platform_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -86,8 +87,10 @@ CREATE TRIGGER subscription_event_no_truncate BEFORE TRUNCATE ON "subscription_e
 -- limit (null or no subscription: unlimited). An advisory lock per tenant and kind serializes the check, so two
 -- concurrent inserts never both take the last unit; in READ COMMITTED the count after the lock sees every
 -- committed insert. Runs as the caller: under RLS the counts only see the inserting tenant, which is the one checked.
--- Bookings count appointments created in the current calendar month of the booked location's time zone, cancelled
--- ones included (cancelling must not free quota). The error names the limit as its constraint (`plan_limit_<kind>`).
+-- Bookings count the tenant's appointments created in the current calendar month, cancelled ones included (cancelling
+-- must not free quota). The month is the one of the tenant's first location (one window for every location of the
+-- tenant). The booked location exists (foreign key), so the zone is never missing; 'UTC' only guards the expression.
+-- The error names the limit as its constraint (`plan_limit_<kind>`).
 CREATE OR REPLACE FUNCTION plan_limit_check() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   kind text := TG_ARGV[0];
@@ -112,7 +115,7 @@ BEGIN
   ELSIF kind = 'locations' THEN
     SELECT count(*) INTO used FROM location WHERE tenant_id = NEW.tenant_id;
   ELSE
-    SELECT time_zone INTO zone FROM location WHERE tenant_id = NEW.tenant_id AND id = NEW.location_id;
+    SELECT time_zone INTO zone FROM location WHERE tenant_id = NEW.tenant_id ORDER BY created_at, id LIMIT 1;
     zone := coalesce(zone, 'UTC');
     SELECT count(*) INTO used FROM appointment
      WHERE tenant_id = NEW.tenant_id
