@@ -40,8 +40,15 @@
     {
       "idx": 5,
       "version": "7",
-      "when": 1797436463833,
-      "tag": "0005_two_factor",
+      "when": 1797307784178,
+      "tag": "0005_booking",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797980360404,
+      "tag": "0006_two_factor",
       "breakpoints": true
     }
   ]

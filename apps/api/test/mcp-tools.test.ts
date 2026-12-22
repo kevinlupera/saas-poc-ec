@@ -2,15 +2,18 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { UnauthenticatedError, type Principal } from '@saas/core'
+import { ForbiddenError, SlotTakenError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
 import { createMcpServer, type ToolContext } from '../server/mcp/server.ts'
-import { tenantMe } from '../server/utils/endpoints.ts'
+import { bookAppointment, tenantMe } from '../server/utils/endpoints.ts'
 
 const member: Principal = { kind: 'agent', id: 'u1', tenantId: 't1', role: 'profesional' }
+const unusedBooking: BookAppointment = async () => {
+  throw new Error('bookAppointment not expected in this test')
+}
 
 async function connect(ctx: Partial<ToolContext> & { principal: ToolContext['principal'] }) {
   const tenants: string[] = []
-  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), ...ctx })
+  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, ...ctx })
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'test', version: '0' })
   await Promise.all([server.connect(serverSide), client.connect(clientSide)])
@@ -19,11 +22,15 @@ async function connect(ctx: Partial<ToolContext> & { principal: ToolContext['pri
 
 const text = (r: unknown) => ((r as { content: { text: string }[] }).content[0]?.text ?? '')
 
-test('every tool is read-only and listed', async () => {
+test('every tool is listed; only book_appointment writes, and it destroys nothing', async () => {
   const { client } = await connect({ principal: async () => member })
   const { tools } = await client.listTools()
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['api_status', 'me', 'tenant_me'])
-  for (const t of tools) assert.equal(t.annotations?.readOnlyHint, true, t.name)
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['api_status', 'book_appointment', 'me', 'tenant_me'])
+  for (const t of tools) {
+    const writes = t.name === 'book_appointment'
+    assert.equal(t.annotations?.readOnlyHint, !writes, t.name)
+    if (writes) assert.equal(t.annotations?.destructiveHint, false)
+  }
 })
 
 test('tenant_me for a member: same tenant and role as the route, kind agent', async () => {
@@ -77,4 +84,78 @@ test('unexpected tool errors reach the agent as a generic error and are logged',
   assert.equal(r.isError, true)
   assert.equal(text(r), 'Internal error')
   assert.match(String(log.mock.calls[0]?.arguments[0]), /ECONNREFUSED/)
+})
+
+// --- book_appointment ------------------------------------------------------------------------------------
+
+const receptionist: Principal = { kind: 'agent', id: 'u-rec', tenantId: 't1', role: 'recepcion' }
+const pro: Principal = { kind: 'agent', id: 'u-pro', tenantId: 't1', role: 'profesional' }
+const args = { professionalId: '7d3c3a50-6f1e-4f7e-9d38-1e1b1f0f2a11', serviceId: '0b6f6c1e-2a7d-4c55-8f0e-3d4e5f6a7b8c', startsAt: '2026-12-14T15:00:00Z' }
+
+/** A fake use case that records its input and books 30 minutes. */
+function fakeBooking(fail?: Error) {
+  const calls: BookAppointmentInput[] = []
+  const book: BookAppointment = async (input) => {
+    calls.push(input)
+    if (fail) throw fail
+    return { id: 'apt-1', status: 'confirmed', locationId: 'loc-1', professionalId: input.professionalId, serviceId: input.serviceId, startsAt: input.startsAt, endsAt: new Date(input.startsAt.getTime() + 30 * 60_000) }
+  }
+  return { book, calls }
+}
+
+test('book_appointment: same result as the route function, booked by the agent user, for any professional with agenda:all', async () => {
+  const { book, calls } = fakeBooking()
+  const { client, tenants } = await connect({ principal: async () => receptionist, bookAppointment: book })
+  const r = await client.callTool({ name: 'book_appointment', arguments: args })
+  assert.equal(r.isError, undefined)
+  assert.deepEqual(r.structuredContent, await bookAppointment(fakeBooking().book, receptionist, 't1', args))
+  assert.deepEqual(r.structuredContent, { id: 'apt-1', status: 'confirmed', locationId: 'loc-1', ...args, endsAt: '2026-12-14T15:30:00.000Z', startsAt: '2026-12-14T15:00:00.000Z' })
+  assert.equal(calls[0]!.actorId, 'u-rec')
+  assert.equal(calls[0]!.onlyLinkedUserId, undefined)
+  assert.deepEqual(tenants, ['t1'])
+})
+
+test('book_appointment: agenda:own only books the professional linked to the caller', async () => {
+  const { book, calls } = fakeBooking()
+  const { client } = await connect({ principal: async () => pro, bookAppointment: book })
+  await client.callTool({ name: 'book_appointment', arguments: args })
+  assert.equal(calls[0]!.onlyLinkedUserId, 'u-pro')
+  // Another professional: the use case denies it, and the tool reads like any other denial.
+  const other = await connect({ principal: async () => pro, bookAppointment: fakeBooking(new ForbiddenError('Forbidden')).book })
+  assert.equal(text(await other.client.callTool({ name: 'book_appointment', arguments: args })), 'Forbidden')
+})
+
+test('book_appointment: slot taken returns the conflict with its alternatives as a tool error', async () => {
+  const alternatives = [{ startsAt: new Date('2026-12-14T14:30:00Z'), endsAt: new Date('2026-12-14T15:00:00Z') }]
+  const { book } = fakeBooking(new SlotTakenError(alternatives))
+  const { client } = await connect({ principal: async () => receptionist, bookAppointment: book })
+  const r = await client.callTool({ name: 'book_appointment', arguments: args })
+  assert.equal(r.isError, true)
+  assert.deepEqual(JSON.parse(text(r)), {
+    code: 'slot_taken',
+    message: 'That time was just taken',
+    alternatives: [{ startsAt: '2026-12-14T14:30:00.000Z', endsAt: '2026-12-14T15:00:00.000Z' }],
+  })
+})
+
+test('book_appointment: a foreign tenant or no agenda permission reads Forbidden and books nothing', async () => {
+  const { book, calls } = fakeBooking()
+  const foreign = await connect({ principal: async () => receptionist, bookAppointment: book })
+  const r1 = await foreign.client.callTool({ name: 'book_appointment', arguments: { ...args, tenantId: 't2' } })
+  const key: Principal = { kind: 'apiKey', id: 'k1', tenantId: 't1', scopes: ['business:revenue'] }
+  const noPerm = await connect({ principal: async () => key, bookAppointment: book })
+  const r2 = await noPerm.client.callTool({ name: 'book_appointment', arguments: args })
+  for (const r of [r1, r2]) {
+    assert.equal(r.isError, true)
+    assert.equal(text(r), 'Forbidden')
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('book_appointment: a start without a time zone is rejected before booking', async () => {
+  const { book, calls } = fakeBooking()
+  const { client } = await connect({ principal: async () => receptionist, bookAppointment: book })
+  const r = await client.callTool({ name: 'book_appointment', arguments: { ...args, startsAt: '2026-12-14 10:00' } })
+  assert.equal(r.isError, true)
+  assert.equal(calls.length, 0)
 })
