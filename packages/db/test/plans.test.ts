@@ -61,6 +61,8 @@ after(async () => {
   await owner.query('BEGIN')
   await owner.query('SET LOCAL session_replication_role = replica')
   await owner.query('DELETE FROM subscription_event WHERE organization_id = ANY($1)', [tenants])
+  // Replica mode also skips the cascade from organization, so subscriptions go first, by hand.
+  await owner.query('DELETE FROM tenant_subscription WHERE organization_id = ANY($1)', [tenants])
   await owner.query('DELETE FROM organization WHERE id = ANY($1)', [tenants])
   await owner.query('DELETE FROM plan_version WHERE plan_id = ANY($1)', [planIds])
   await owner.query('DELETE FROM plan WHERE id = ANY($1)', [planIds])

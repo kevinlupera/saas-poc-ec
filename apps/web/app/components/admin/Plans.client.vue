@@ -15,6 +15,10 @@ const loaded = ref(false)
 const editing = ref<string | 'new' | null>(null)
 const migrating = ref<string | null>(null)
 const reason = ref('')
+// One reason field at a time: opening or closing a plan's migration form starts it empty.
+watch(migrating, () => {
+  reason.value = ''
+})
 const notice = ref('')
 
 async function load() {

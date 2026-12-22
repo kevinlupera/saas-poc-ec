@@ -42,7 +42,12 @@ function submit() {
     maxBookingsPerMonth: limit(form.maxBookingsPerMonth),
     whatsappCredits: whole(form.whatsappCredits),
     smsCredits: whole(form.smsCredits),
-    modules: form.modules.split(',').map((m) => m.trim()).filter(Boolean),
+    modules: form.modules.split(',').map((m) => m.trim().toLowerCase()).filter(Boolean),
+  }
+  // Same key shape as the API (MODULE_KEY in core), checked here so the message can name the field.
+  if (!terms.modules.every((m) => /^[a-z0-9][a-z0-9-]{1,39}$/.test(m))) {
+    invalid.value = 'Cada módulo es una clave de 2 a 40 letras minúsculas, números o guiones, sin espacios (p. ej. recordatorios-whatsapp).'
+    return
   }
   const numbers = [terms.priceCents, terms.maxProfessionals, terms.maxLocations, terms.maxBookingsPerMonth, terms.whatsappCredits, terms.smsCredits]
   if (numbers.some((n) => Number.isNaN(n))) {

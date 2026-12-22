@@ -54,7 +54,11 @@ defineRouteMeta({
             schema: {
               type: 'object',
               required: ['code', 'limit', 'message'],
-              properties: { code: { type: 'string', enum: ['plan_limit_reached'] }, limit: { type: 'string' }, message: { type: 'string' } },
+              properties: {
+                code: { type: 'string', enum: ['plan_limit_reached'] },
+                limit: { type: 'string', enum: ['maxProfessionals', 'maxLocations', 'maxBookingsPerMonth'] },
+                message: { type: 'string' },
+              },
             },
           },
         },

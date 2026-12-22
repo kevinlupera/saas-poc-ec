@@ -8,7 +8,7 @@ defineRouteMeta({
     security: [{ sessionCookie: [] }],
     responses: {
       200: {
-        description: 'Plans, cheapest first',
+        description: 'Plans by currency, then price (cheapest first within a currency)',
         content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Plan' } } } },
       },
       401: { description: 'No valid session' },

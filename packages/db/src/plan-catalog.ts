@@ -49,27 +49,22 @@ async function loadPlans(q: Db | Tx, planId?: string): Promise<PlanRow[]> {
     .from(plan)
     .innerJoin(planVersion, eq(planVersion.id, plan.currentVersionId))
     .where(planId ? eq(plan.id, planId) : undefined)
-    .orderBy(asc(planVersion.priceCents), asc(plan.code))
+    .orderBy(asc(planVersion.currency), asc(planVersion.priceCents), asc(plan.code))
   if (!rows.length) return []
+  // Counted per version and compared with the version read above, so a version published between the two queries
+  // never mixes one version's number with another's counts.
   const counts = await q
-    .select({
-      planId: planVersion.planId,
-      current: sql<number>`count(*) filter (where ${tenantSubscription.planVersionId} = ${plan.currentVersionId})::int`,
-      outdated: sql<number>`count(*) filter (where ${tenantSubscription.planVersionId} <> ${plan.currentVersionId})::int`,
-    })
+    .select({ planId: planVersion.planId, versionId: tenantSubscription.planVersionId, n: sql<number>`count(*)::int` })
     .from(tenantSubscription)
     .innerJoin(planVersion, eq(planVersion.id, tenantSubscription.planVersionId))
-    .innerJoin(plan, eq(plan.id, planVersion.planId))
     .where(inArray(planVersion.planId, rows.map((r) => r.id)))
-    .groupBy(planVersion.planId)
-  const byPlan = new Map(counts.map((c) => [c.planId, { current: c.current, outdated: c.outdated }]))
-  return rows.map(({ id, code, name, versionId, version, createdAt, ...terms }) => ({
-    id,
-    code,
-    name,
-    current: { id: versionId, version, createdAt, ...terms },
-    subscribers: byPlan.get(id) ?? { current: 0, outdated: 0 },
-  }))
+    .groupBy(planVersion.planId, tenantSubscription.planVersionId)
+  return rows.map(({ id, code, name, versionId, version, createdAt, ...terms }) => {
+    const mine = counts.filter((c) => c.planId === id)
+    const current = mine.find((c) => c.versionId === versionId)?.n ?? 0
+    const outdated = mine.filter((c) => c.versionId !== versionId).reduce((sum, c) => sum + c.n, 0)
+    return { id, code, name, current: { id: versionId, version, createdAt, ...terms }, subscribers: { current, outdated } }
+  })
 }
 
 const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
