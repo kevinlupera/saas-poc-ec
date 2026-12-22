@@ -147,9 +147,9 @@ test('own agenda only: the professional must be linked to the caller', async () 
   await assert.rejects(setup([context({ userId: null })]).book(input('10:00', { onlyLinkedUserId: 'user-pro' })), ForbiddenError)
 })
 
-test('a start far beyond the booking window is unavailable before any read (year 9999 used to throw a RangeError, a 500)', async () => {
+test('a start far outside the booking window is unavailable before any read (years 9999 and 0050 used to throw a RangeError, a 500)', async () => {
   const { book } = setup('no-professional')
-  for (const startsAt of [new Date('9999-12-31T23:00:00Z'), new Date(8.64e15)]) {
+  for (const startsAt of [new Date('9999-12-31T23:00:00Z'), new Date(8.64e15), new Date('0050-06-01T15:00:00Z'), new Date(-8.64e15)]) {
     const err = await book(input('10:00', { startsAt })).catch((e: unknown) => e)
     assert.ok(err instanceof SlotUnavailableError, String(err))
     assert.deepEqual(err.alternatives, [])

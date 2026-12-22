@@ -6,6 +6,7 @@ import type { BookingContext, BookingRepository } from '../ports/out/booking-rep
 
 /** Booking rules until they are configurable (NA-16): a 15-minute grid, no minimum notice, up to 60 days ahead. */
 export const DEFAULT_BOOKING_RULES = { slotIntervalMin: 15, minNoticeMin: 0, maxDaysAhead: 60 } as const
+type BookingRules = typeof DEFAULT_BOOKING_RULES
 
 /** How many alternatives a rejected booking offers. */
 export const MAX_ALTERNATIVES = 3
@@ -79,7 +80,7 @@ const addDays = (date: string, days: number) => {
 }
 
 /** Slots of the professional from the requested local date to seven days after it. */
-function offeredSlots(ctx: BookingContext, startsAt: Date, now: Date): Slot[] {
+function offeredSlots(ctx: BookingContext, startsAt: Date, now: Date, rules: BookingRules): Slot[] {
   const zone = ctx.location.timeZone
   const date = utcToLocal(startsAt, zone).date
   return availableSlots({
@@ -89,7 +90,7 @@ function offeredSlots(ctx: BookingContext, startsAt: Date, now: Date): Slot[] {
     location: { hours: ctx.location.hours, exceptions: [] },
     service: { durationMin: ctx.service.durationMin, bufferBeforeMin: ctx.service.bufferBeforeMin, bufferAfterMin: ctx.service.bufferAfterMin },
     professionals: [{ id: ctx.professional.id, hours: ctx.professional.hours, exceptions: [], busy: [], appointments: ctx.professional.appointments }],
-    rules: DEFAULT_BOOKING_RULES,
+    rules,
   })
 }
 
@@ -115,9 +116,13 @@ export const makeBookAppointment =
     if (!(startsAt instanceof Date) || !Number.isFinite(startsAt.getTime())) throw new InvalidBookingRequestError('startsAt must be a valid instant')
     if (!actorId) throw new InvalidBookingRequestError('A booking needs an actor')
     const now = (deps.now ?? (() => new Date()))()
-    // Past the booking window (with room for any zone offset) nothing is offered: answer before any read, and before
-    // date math that breaks past year 9999 (`toISOString` switches to `+010000-...`).
-    if (startsAt.getTime() > now.getTime() + (DEFAULT_BOOKING_RULES.maxDaysAhead + 2) * DAY) throw new SlotUnavailableError([])
+    const rules = DEFAULT_BOOKING_RULES
+    // Outside what the search range can offer (with room for any zone offset) nothing is offered: answer before any
+    // read, and before date math that breaks past year 9999 (`toISOString` switches to `+010000-...`) or before year
+    // 100 (`Date.UTC` maps years 0-99 to 1900-1999). The range ends 8 local days after the start date, so a start more
+    // than 9 days in the past has no slot left.
+    const t = startsAt.getTime()
+    if (t > now.getTime() + (rules.maxDaysAhead + 2) * DAY || t < now.getTime() - 9 * DAY) throw new SlotUnavailableError([])
     // Wide enough for any zone's local dates around the search range.
     const window = { from: new Date(startsAt.getTime() - 2 * DAY), to: new Date(startsAt.getTime() + 9 * DAY) }
     const load = async () => {
@@ -129,12 +134,12 @@ export const makeBookAppointment =
     const ctx = await load()
     if (onlyLinkedUserId !== undefined && ctx.professional.userId !== onlyLinkedUserId) throw new ForbiddenError('Forbidden')
 
-    const slots = offeredSlots(ctx, startsAt, now)
+    const slots = offeredSlots(ctx, startsAt, now, rules)
     const slot = slots.find((s) => s.start.getTime() === startsAt.getTime())
     if (!slot) {
       // Taken, not unavailable, when only existing appointments stand in the way: a racing booking that re-checks
       // after the winner committed must read the same as one that loses on the insert.
-      const free = offeredSlots({ ...ctx, professional: { ...ctx.professional, appointments: [] } }, startsAt, now)
+      const free = offeredSlots({ ...ctx, professional: { ...ctx.professional, appointments: [] } }, startsAt, now, rules)
       const alternatives = nearestAlternatives(slots, startsAt)
       if (free.some((s) => s.start.getTime() === startsAt.getTime())) throw new SlotTakenError(alternatives)
       throw new SlotUnavailableError(alternatives)
@@ -152,7 +157,7 @@ export const makeBookAppointment =
       createdBy: actorId,
       now,
     })
-    if (stored === 'taken') throw new SlotTakenError(nearestAlternatives(offeredSlots(await load(), startsAt, now), startsAt))
+    if (stored === 'taken') throw new SlotTakenError(nearestAlternatives(offeredSlots(await load(), startsAt, now, rules), startsAt))
 
     return {
       id: stored.id,
