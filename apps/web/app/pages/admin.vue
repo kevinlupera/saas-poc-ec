@@ -8,7 +8,7 @@ useHead({ title: 'Administración de la plataforma | CitasSaaS' })
     <header class="flex flex-wrap items-center justify-between gap-4">
       <div class="space-y-1">
         <h1 class="text-2xl font-bold tracking-tight">Administración de la plataforma</h1>
-        <p class="text-sm text-muted-foreground">Equipo interno: roles y acceso.</p>
+        <p class="text-sm text-muted-foreground">Equipo interno, planes y acceso.</p>
       </div>
       <NuxtLink to="/auth/complete" class="text-sm text-primary hover:underline">Mi sesión</NuxtLink>
     </header>

@@ -6,6 +6,10 @@ export type PlatformRole = (typeof PLATFORM_ROLES)[number]
 
 export const PLATFORM_ACTIONS = [
   'platform:tenants:read',
+  /** Change a tenant's platform state: its plan (SA-07), and later its status. */
+  'platform:tenants:manage',
+  /** Create plans and publish new versions of them (SA-07). Every staff member can read plans with `tenants:read`. */
+  'platform:plans:manage',
   'platform:staff:manage',
   'platform:payments:read',
   /** Full payment data. Soporte never gets it. */

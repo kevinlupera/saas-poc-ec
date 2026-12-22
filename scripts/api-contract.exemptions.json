@@ -2,5 +2,25 @@
   {
     "route": "POST /api/tenants/{tenantId}/api-keys",
     "reason": "Pending: minting credentials from an agent needs an explicit human-confirmation design. See AGENTS.md."
+  },
+  {
+    "route": "GET /api/platform/plans",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "POST /api/platform/plans",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "PUT /api/platform/plans/{planId}",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "POST /api/platform/plans/{planId}/migrations",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "PUT /api/platform/tenants/{tenantId}/plan",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
   }
 ]

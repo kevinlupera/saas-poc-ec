@@ -50,7 +50,9 @@ test('staff without 2FA must enroll before anything else', async ({ page }) => {
   await expect(page.getByText('aaaa-1111', { exact: true })).toBeVisible()
   await page.getByLabel('Código de 6 dígitos').fill('123456')
   await page.getByRole('button', { name: 'Confirmar' }).click()
-  await expect(page.getByText('Tu rol (soporte) aún no tiene pantallas', { exact: false })).toBeVisible()
+  // Soporte gets the read-only plans screen, without the staff tab.
+  await expect(page.getByRole('tab', { name: 'Planes' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Equipo' })).toHaveCount(0)
 })
 
 test('non-staff get no admin screens', async ({ page }) => {
@@ -118,4 +120,54 @@ test('superadmin cannot change their own role, and a refused change shows the st
   await page.getByLabel('Rol de help@example.test').selectOption('finanzas')
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(page.getByLabel('Rol de help@example.test')).toHaveValue('soporte')
+})
+
+const plan = {
+  id: '11111111-1111-4111-8111-111111111111',
+  code: 'pro',
+  name: 'Pro',
+  current: { id: 'v1', version: 1, createdAt: '2026-12-01T00:00:00.000Z', priceCents: 1900, currency: 'USD', maxProfessionals: 3, maxLocations: null, maxBookingsPerMonth: 500, whatsappCredits: 100, smsCredits: 0, modules: ['reminders'] },
+  subscribers: { current: 2, outdated: 1 },
+}
+
+test('soporte reads plans but cannot change them', async ({ page }) => {
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Planes' }).click()
+  await expect(page.getByRole('heading', { name: /Pro/ })).toBeVisible()
+  await expect(page.getByText('Ilimitado')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Nuevo plan' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Editar/ })).toHaveCount(0)
+})
+
+test('superadmin publishes a new version and migrates the tenants on the old one', async ({ page }) => {
+  let current = plan
+  const bodies: unknown[] = []
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => json(route, { users: [], total: 0 }))
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [current]))
+  await page.route(`http://localhost:3001/api/platform/plans/${plan.id}`, route => {
+    bodies.push(route.request().postDataJSON())
+    current = { ...plan, current: { ...plan.current, version: 2, priceCents: 2900 }, subscribers: { current: 0, outdated: 3 } }
+    return json(route, current)
+  })
+  await page.route(`http://localhost:3001/api/platform/plans/${plan.id}/migrations`, route => {
+    bodies.push(route.request().postDataJSON())
+    current = { ...current, subscribers: { current: 3, outdated: 0 } }
+    return json(route, { migrated: 3 })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Planes' }).click()
+  await page.getByRole('button', { name: 'Editar (nueva versión)' }).click()
+  await page.getByLabel('Precio mensual').fill('29')
+  await page.getByLabel('Sedes').fill('')
+  await page.getByRole('button', { name: 'Publicar nueva versión' }).click()
+  await expect(page.getByText('Publicaste la versión 2 de Pro.')).toBeVisible()
+  expect(bodies[0]).toEqual({ name: 'Pro', terms: { ...plan.current, id: undefined, version: undefined, createdAt: undefined, priceCents: 2900 } })
+  await page.getByRole('button', { name: 'Migrar a la versión 2' }).click()
+  await page.getByLabel('Motivo de la migración').fill('Nuevo precio')
+  await page.getByRole('button', { name: 'Migrar 3 negocios' }).click()
+  await expect(page.getByText('Migraste 3 negocios a la versión 2 de Pro.')).toBeVisible()
+  expect(bodies[1]).toEqual({ reason: 'Nuevo precio' })
 })

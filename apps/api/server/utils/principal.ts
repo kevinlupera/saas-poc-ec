@@ -1,6 +1,19 @@
-import { BookingTargetNotFoundError, ForbiddenError, InvalidBookingRequestError, UnauthenticatedError, type Action, type Principal } from '@saas/core'
+import {
+  BookingTargetNotFoundError,
+  ForbiddenError,
+  InvalidBookingRequestError,
+  InvalidPlanError,
+  PlanCodeTakenError,
+  PlanLimitReachedError,
+  PlanNotFoundError,
+  TenantNotFoundError,
+  UnauthenticatedError,
+  type Action,
+  type Principal,
+} from '@saas/core'
 import { createError, type H3Event } from 'h3'
 import { getContainer } from './container'
+import { planLimitReached } from './endpoints'
 
 /** Maps core errors to HTTP. Anything else is a real failure and keeps bubbling up. */
 function toHttp(e: unknown): never {
@@ -9,6 +22,12 @@ function toHttp(e: unknown): never {
   // One message for a missing professional or service: the tenant is the caller's own, so nothing leaks.
   if (e instanceof BookingTargetNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof InvalidBookingRequestError) throw createError({ statusCode: 400, statusMessage: 'Bad request' })
+  // Platform (staff) errors: only staff reach them, after authorization, so naming the problem leaks nothing.
+  if (e instanceof InvalidPlanError) throw createError({ statusCode: 400, statusMessage: 'Bad request', message: e.message })
+  if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+  if (e instanceof PlanCodeTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'plan_code_taken' } })
+  // A tenant's own write over its plan limit (SA-07): which limit, so the panel can offer an upgrade.
+  if (e instanceof PlanLimitReachedError) throw createError({ statusCode: 402, statusMessage: 'Payment Required', data: planLimitReached(e) })
   throw e
 }
 

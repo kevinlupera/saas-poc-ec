@@ -29,6 +29,7 @@ pnpm e2e:tenant       # tenant isolation over HTTP (api + Postgres + Mailpit run
 pnpm e2e:admin        # staff: db:superadmin -> TOTP enrollment -> /admin/* gated on 2FA -> set-role (api + Postgres + Mailpit; DATABASE_URL = owner URL of the API's database)
 pnpm e2e:oauth        # OAuth authorize -> consent -> token -> /mcp on the API (api + Postgres + Mailpit running)
 pnpm e2e:booking      # two simultaneous bookings of one slot over HTTP: one 201, one 409 slot_taken (api + Postgres + Mailpit running)
+pnpm e2e:platform     # platform staff (TOTP) screens over HTTP: plans, tenant plans, plan limits (api + Postgres + Mailpit running)
 # Dev ports: PORT in apps/api/.env (default 3001, set in `apps/api/nitro.config.ts`) and apps/web/.env (default 3000). NITRO_AUTH_BASE_URL / NITRO_MCP_RESOURCE must use the API port, NITRO_WEB_ORIGIN the web port
 # e2e overrides when ports clash: API_BASE (must match NITRO_AUTH_BASE_URL), WEB_ORIGIN, MAILPIT, MCP_RESOURCE
 APP_DB_PASSWORD=saas_app pnpm --filter @saas/db db:app-role   # runtime DB role (after db:migrate)
@@ -76,6 +77,13 @@ OAuth client registration: CIMD and pre-registered clients always; open dynamic 
 - Audit tables are append-only, enforced in Postgres: `appointment_status_change` rejects UPDATE/DELETE/TRUNCATE with a trigger. Change an appointment's status only through the transition use case (`makeTransitionAppointment` in core, `makeAppointmentRepository` in db), which updates the status conditionally and writes the history row in one `withTenant` transaction. The one exception is booking: `makeBookingRepository.insert` cancels overlapping expired holds itself, with their history row, in the booking transaction (see the next bullet).
 - No double booking (rule 2), enforced in Postgres: the `appointment_no_overlap` exclusion constraint (`btree_gist`, migration 0005) rejects two occupying appointments of one professional whose `[occupied_from, occupied_to)` overlap (the appointment plus the service buffers at booking time; stored because `timestamptz ± interval` is not immutable). Create appointments only through the booking use case (`makeBookAppointment` in core, `makeBookingRepository` in db): it re-checks with `availableSlots`, cancels overlapping expired holds with a history row in the same transaction (the constraint cannot read the clock), and turns SQLSTATE `23P01` (overlap) and `40P01` (deadlock between conflicting inserts) into `SlotTakenError` with alternatives. Never drop or weaken the constraint to make a write pass; `pnpm test:db` races 20 bookings against it.
 - Requests are logged as JSON with `tenantId` (including denied ones). Log the pathname only, never query strings or config.
+
+## Platform tables and plans
+
+- Platform tables hold the platform's own data (plans, which plan a tenant is on): no `tenant_id`, no RLS, like Better Auth's `organization`. A row about a tenant names it with `organization_id`. They are listed in `PLATFORM_TABLES` (`packages/db/test/rls.test.ts`), which fails on one with a `tenant_id` column. Never put a tenant's business data (agenda, clients, payments) in one.
+- Platform use cases authorize with `authorizePlatformAction` (staff role with a verified second factor) before touching the catalog; routes live under `/api/platform/*`. Agents never get a platform role, so these routes have no MCP tool: each is an exemption in `scripts/api-contract.exemptions.json` with that reason.
+- Plans (SA-07): terms live in `plan_version`, immutable (trigger). Editing a plan publishes a new version; a tenant (`tenant_subscription`) keeps its version until staff migrate it explicitly. Every move is a row in `subscription_event` (append-only: who, when, why).
+- Plan limits are enforced in Postgres by `plan_limit_check` (BEFORE INSERT on `professional`, `location`, `appointment`), so no write path skips them. A tenant with no subscription has no limits. The error is `23514` with constraint `plan_limit_<kind>`; adapters map it (the booking repository answers `'plan_limit'`, the API 402 `plan_limit_reached`). Monthly bookings count appointments created in the calendar month of the location's time zone, cancelled ones included.
 
 ## Notifications
 

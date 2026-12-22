@@ -64,6 +64,13 @@ const sqlState = (e: unknown): string | undefined => {
   return typeof code === 'string' ? code : undefined
 }
 
+/** Constraint named by a pg error (a plan limit raised by `plan_limit_check` names one too), also when wrapped in `cause`. */
+const constraintOf = (e: unknown): string | undefined => {
+  const err = e as { constraint?: unknown; cause?: { constraint?: unknown } }
+  const name = err?.cause?.constraint ?? err?.constraint
+  return typeof name === 'string' ? name : undefined
+}
+
 /** Driven adapter for the core `BookingRepository` port (structurally typed: db does not import core). */
 export function makeBookingRepository(db: Db) {
   return {
@@ -141,8 +148,9 @@ export function makeBookingRepository(db: Db) {
      * (SQLSTATE 23P01, or 40P01 when two conflicting inserts deadlock: a concurrent booking won). In the same transaction, holds of the professional that overlap
      * and expired at or before `now` are cancelled first, each with a history row: the constraint cannot read the
      * clock, so an expired hold would block otherwise. If the insert fails, those cancellations roll back too.
+     * `'plan_limit'` when the tenant's plan allows no more appointments this month.
      */
-    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken'> {
+    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit'> {
       try {
         return await withTenant(db, row.tenantId, async (tx) => {
           const expired = await tx
@@ -182,6 +190,8 @@ export function makeBookingRepository(db: Db) {
         // The survivor holds the time, so the aborted one lost the race like on 23P01.
         const code = sqlState(e)
         if (code === '23P01' || code === '40P01') return 'taken'
+        // The tenant's plan allows no more appointments this month (`appointment_plan_limit` trigger, SA-07).
+        if (code === '23514' && constraintOf(e) === 'plan_limit_bookings') return 'plan_limit'
         throw e
       }
     },

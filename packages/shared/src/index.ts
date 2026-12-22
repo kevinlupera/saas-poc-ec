@@ -2,3 +2,4 @@
 // Imported by apps/api and apps/web.
 export * from './health.ts'
 export * from './booking.ts'
+export * from './plans.ts'

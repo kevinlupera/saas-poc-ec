@@ -1,8 +1,30 @@
 // What each endpoint does once the caller is authenticated. Shared by the HTTP route
 // (server/api) and its MCP tool (server/mcp/tools), so both apply the same rules.
 // Plain functions: no H3, no Nitro auto-imports. Core errors propagate; each adapter maps them.
-import { authorizeAction, ForbiddenError, type BookAppointment, type Principal, type SlotTakenError, type SlotUnavailableError } from '@saas/core'
-import type { BookAppointmentRequest, BookedAppointment, BookingConflict, HealthResponse } from '@saas/shared'
+import {
+  authorizeAction,
+  ForbiddenError,
+  type BookAppointment,
+  type Plan,
+  type PlanLimitReachedError,
+  type PlanTerms,
+  type PlanUseCases,
+  type Principal,
+  type SlotTakenError,
+  type SlotUnavailableError,
+} from '@saas/core'
+import type {
+  AssignPlanRequest,
+  BookAppointmentRequest,
+  BookedAppointment,
+  BookingConflict,
+  CreatePlanRequest,
+  HealthResponse,
+  PlanLimitReached,
+  PlanTermsInput,
+  PlanView,
+  PublishPlanVersionRequest,
+} from '@saas/shared'
 
 export const health = (): HealthResponse => ({ status: 'ok', service: 'saas-api' })
 
@@ -46,3 +68,41 @@ export const bookingConflict = (e: SlotTakenError | SlotUnavailableError): Booki
   message: e.message,
   alternatives: e.alternatives.map((a) => ({ startsAt: a.startsAt.toISOString(), endsAt: a.endsAt.toISOString() })),
 })
+
+/** The 402 body (and the MCP tool error) when a write needs more than the tenant's plan allows (SA-07). */
+export const planLimitReached = (e: PlanLimitReachedError): PlanLimitReached => ({ code: e.code, limit: e.limit, message: e.message })
+
+// Explicit: the API's typecheck (Nitro's tsconfig) is not strict, so zod infers nullable limits as optional.
+const termsOf = (t: PlanTermsInput): PlanTerms => ({
+  priceCents: t.priceCents,
+  currency: t.currency,
+  maxProfessionals: t.maxProfessionals ?? null,
+  maxLocations: t.maxLocations ?? null,
+  maxBookingsPerMonth: t.maxBookingsPerMonth ?? null,
+  whatsappCredits: t.whatsappCredits,
+  smsCredits: t.smsCredits,
+  modules: t.modules,
+})
+
+const planView = (p: Plan): PlanView => ({ ...p, current: { ...p.current, createdAt: p.current.createdAt.toISOString() } })
+
+/** GET /api/platform/plans: every plan with its current terms and subscriber counts. Any staff member. */
+export const listPlans = async (plans: PlanUseCases, principal: Principal): Promise<PlanView[]> => (await plans.list(principal)).map(planView)
+
+/** POST /api/platform/plans: a new plan at version 1. Superadmin. */
+export const createPlan = async (plans: PlanUseCases, principal: Principal, body: CreatePlanRequest): Promise<PlanView> =>
+  planView(await plans.create(principal, { code: body.code, name: body.name, terms: termsOf(body.terms) }))
+
+/** PUT /api/platform/plans/{planId}: publishes a new version; tenants keep theirs until migrated. Superadmin. */
+export const publishPlanVersion = async (plans: PlanUseCases, principal: Principal, planId: string, body: PublishPlanVersionRequest): Promise<PlanView> =>
+  planView(await plans.publishVersion(principal, planId, { name: body.name, terms: termsOf(body.terms) }))
+
+/** POST /api/platform/plans/{planId}/migrations: moves tenants on older versions to the current one. Superadmin. */
+export const migratePlanSubscribers = (plans: PlanUseCases, principal: Principal, planId: string, body: { reason: string }) =>
+  plans.migrateSubscribers(principal, planId, body)
+
+/** PUT /api/platform/tenants/{tenantId}/plan: puts a tenant on a plan's current version. Superadmin. */
+export async function assignTenantPlan(plans: PlanUseCases, principal: Principal, tenantId: string, body: AssignPlanRequest) {
+  await plans.assignPlan(principal, tenantId, body)
+  return { tenantId, planId: body.planId }
+}

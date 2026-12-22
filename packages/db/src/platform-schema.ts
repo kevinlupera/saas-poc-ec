@@ -1,0 +1,109 @@
+import { sql } from 'drizzle-orm'
+import { check, foreignKey, index, integer, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core'
+import { organization } from './auth-schema.ts'
+
+// Platform tables: data of the platform itself, read and written only by platform use cases (staff authorized with
+// `authorizePlatformAction`) and by the Postgres limit checks. They have no `tenant_id` and no RLS, like Better
+// Auth's `organization` and `member`: a row about a tenant names it with `organization_id`. Never put a tenant's
+// business data (agenda, clients, payments) in one; that goes in a business table with `tenant_id` and RLS.
+// `pnpm test:db` keeps the list of platform tables (PLATFORM_TABLES) and fails on one with a `tenant_id` column.
+
+/** A plan (SA-07). Its terms live in `plan_version`; `current_version_id` is what new subscribers get. */
+export const plan = pgTable(
+  'plan',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    code: text('code').notNull().unique(),
+    name: text('name').notNull(),
+    // Set right after the first version is inserted (same transaction); null only inside that transaction.
+    currentVersionId: uuid('current_version_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // The current version must be one of this plan's own versions.
+    foreignKey({ name: 'plan_current_version_fk', columns: [t.id, t.currentVersionId], foreignColumns: [planVersion.planId, planVersion.id] }),
+    check('plan_code_check', sql`${t.code} ~ '^[a-z0-9][a-z0-9-]{1,39}$'`),
+    check('plan_name_check', sql`length(btrim(${t.name})) between 1 and 100`),
+  ],
+)
+
+/**
+ * The terms of one version of a plan. Immutable: a trigger in the migration rejects UPDATE, DELETE and TRUNCATE, so
+ * a tenant's terms never change under it. Limits are null for unlimited.
+ */
+export const planVersion = pgTable(
+  'plan_version',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // Annotated: `plan` and `plan_version` reference each other, which TypeScript cannot infer.
+    planId: uuid('plan_id')
+      .notNull()
+      .references((): AnyPgColumn => plan.id),
+    version: integer('version').notNull(),
+    priceCents: integer('price_cents').notNull(),
+    currency: text('currency').notNull(),
+    maxProfessionals: integer('max_professionals'),
+    maxLocations: integer('max_locations'),
+    maxBookingsPerMonth: integer('max_bookings_per_month'),
+    whatsappCredits: integer('whatsapp_credits').notNull(),
+    smsCredits: integer('sms_credits').notNull(),
+    modules: text('modules').array().notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('plan_version_plan_version_unique').on(t.planId, t.version),
+    // Target of `plan_current_version_fk`.
+    unique('plan_version_plan_id_id_unique').on(t.planId, t.id),
+    check('plan_version_version_check', sql`${t.version} > 0`),
+    check('plan_version_price_check', sql`${t.priceCents} >= 0`),
+    check('plan_version_currency_check', sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check(
+      'plan_version_limits_check',
+      sql`coalesce(${t.maxProfessionals}, 0) >= 0 and coalesce(${t.maxLocations}, 0) >= 0 and coalesce(${t.maxBookingsPerMonth}, 0) >= 0`,
+    ),
+    check('plan_version_credits_check', sql`${t.whatsappCredits} >= 0 and ${t.smsCredits} >= 0`),
+    check('plan_version_created_by_check', sql`length(${t.createdBy}) > 0`),
+  ],
+)
+
+/** The plan version a tenant is on. One row per tenant; no row means no plan yet (no limits apply). */
+export const tenantSubscription = pgTable(
+  'tenant_subscription',
+  {
+    organizationId: text('organization_id')
+      .primaryKey()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    planVersionId: uuid('plan_version_id')
+      .notNull()
+      .references(() => planVersion.id),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('tenant_subscription_plan_version_idx').on(t.planVersionId)],
+)
+
+/** History of a tenant's subscription: who moved it to which plan version, when and why. Append-only (trigger). */
+export const subscriptionEvent = pgTable(
+  'subscription_event',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: text('organization_id').notNull(),
+    kind: text('kind').$type<'assigned' | 'migrated'>().notNull(),
+    fromPlanVersionId: uuid('from_plan_version_id'),
+    toPlanVersionId: uuid('to_plan_version_id').notNull(),
+    actorId: text('actor_id').notNull(),
+    reason: text('reason').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // No cascade: the history of a deleted organization is kept, so its row blocks nothing and names a gone tenant.
+    foreignKey({ name: 'subscription_event_from_fk', columns: [t.fromPlanVersionId], foreignColumns: [planVersion.id] }),
+    foreignKey({ name: 'subscription_event_to_fk', columns: [t.toPlanVersionId], foreignColumns: [planVersion.id] }),
+    index('subscription_event_organization_idx').on(t.organizationId, t.at),
+    check('subscription_event_kind_check', sql`${t.kind} in ('assigned', 'migrated')`),
+    check('subscription_event_actor_check', sql`length(${t.actorId}) > 0`),
+    check('subscription_event_reason_check', sql`length(btrim(${t.reason})) between 1 and 500`),
+  ],
+)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { ForbiddenError, SlotTakenError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
+import { ForbiddenError, PlanLimitReachedError, SlotTakenError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
 import { createMcpServer, type ToolContext } from '../server/mcp/server.ts'
 import { bookAppointment, tenantMe } from '../server/utils/endpoints.ts'
 
@@ -136,6 +136,13 @@ test('book_appointment: slot taken returns the conflict with its alternatives as
     message: 'That time was just taken',
     alternatives: [{ startsAt: '2026-12-14T14:30:00.000Z', endsAt: '2026-12-14T15:00:00.000Z' }],
   })
+})
+
+test('book_appointment: over the plan limit returns plan_limit_reached as a tool error', async () => {
+  const { client } = await connect({ principal: async () => receptionist, bookAppointment: fakeBooking(new PlanLimitReachedError('maxBookingsPerMonth')).book })
+  const r = await client.callTool({ name: 'book_appointment', arguments: args })
+  assert.equal(r.isError, true)
+  assert.deepEqual(JSON.parse(text(r)), { code: 'plan_limit_reached', limit: 'maxBookingsPerMonth', message: 'The plan limit maxBookingsPerMonth is reached' })
 })
 
 test('book_appointment: a foreign tenant or no agenda permission reads Forbidden and books nothing', async () => {

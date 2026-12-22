@@ -47,6 +47,18 @@ defineRouteMeta({
       400: { description: 'Invalid body' },
       401: { description: 'No valid credentials' },
       403: { description: 'Not a member of this tenant, no agenda permission, or own agenda only and another professional' },
+      402: {
+        description: "`plan_limit_reached`: the tenant's plan allows no more appointments this month (`limit`: `maxBookingsPerMonth`)",
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['code', 'limit', 'message'],
+              properties: { code: { type: 'string', enum: ['plan_limit_reached'] }, limit: { type: 'string' }, message: { type: 'string' } },
+            },
+          },
+        },
+      },
       404: { description: 'The professional or the service does not exist in this tenant' },
       409: {
         description: '`slot_taken`: another booking took the time just now. `slot_unavailable`: the time is not offered. Both list up to three alternatives.',
