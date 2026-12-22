@@ -13,8 +13,12 @@ defineRouteMeta({
     },
     responses: {
       200: {
-        description: 'How many tenants moved',
-        content: { 'application/json': { schema: { type: 'object', required: ['migrated'], properties: { migrated: { type: 'integer' } } } } },
+        description: 'How many tenants moved, and to which version (the current one when the request ran)',
+        content: {
+          'application/json': {
+            schema: { type: 'object', required: ['migrated', 'version'], properties: { migrated: { type: 'integer' }, version: { type: 'integer' } } },
+          },
+        },
       },
       400: { description: 'Missing or too long reason' },
       401: { description: 'No valid session' },

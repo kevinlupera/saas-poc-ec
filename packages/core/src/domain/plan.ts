@@ -13,7 +13,7 @@ export interface PlanTerms {
   currency: string
   maxProfessionals: number | null
   maxLocations: number | null
-  /** Appointments created per calendar month (in the location's time zone), cancelled ones included. */
+  /** Appointments created per calendar month (time zone of the tenant's first location), cancelled ones included. */
   maxBookingsPerMonth: number | null
   /** Messages included per month. Consumed when WhatsApp and SMS sending exist. */
   whatsappCredits: number

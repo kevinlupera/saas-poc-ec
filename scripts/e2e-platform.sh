@@ -29,7 +29,7 @@ curl -s -m 30 -o /dev/null -X POST "$B/api/auth/organization/set-active" -H "$J"
 TERMS='{"priceCents":1900,"currency":"usd","maxProfessionals":null,"maxLocations":1,"maxBookingsPerMonth":1,"whatsappCredits":0,"smsCredits":0,"modules":[]}'
 PLAN_BODY="{\"code\":\"e2e-$S\",\"name\":\"E2E\",\"terms\":$TERMS}"
 BAD_BODY="{\"code\":\"e2e-x$S\",\"name\":\"E2E\",\"terms\":${TERMS/1900/-1}}"
-expect "plans: no session" 401 "$(call GET /api/platform/plans | code)"
+R=$(call GET /api/platform/plans); expect "plans: no session" "401 Unauthorized" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 R=$(call GET /api/platform/plans "$OWNER"); expect "plans: tenant owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 R=$(call GET /api/platform/plans "$NO2FA"); expect "plans: staff without 2FA" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 expect "plans: soporte reads" 200 "$(call GET /api/platform/plans "$SUP" | code)"
@@ -73,7 +73,7 @@ expect "versions: new version published" 2 "$(echo "$R" | field "d['current']['v
 expect "versions: the tenant stays on version 1" 1 "$(echo "$R" | field "d['subscribers']['outdated']")"
 R=$(book 16); expect "versions: still over the old limit" "402 plan_limit_reached" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
 R=$(call POST /api/platform/plans/00000000-0000-4000-8000-000000000000/migrations "$SA" '{"reason":"r"}'); expect "versions: unknown plan" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
-R=$(call POST "/api/platform/plans/$PLAN/migrations" "$SA" '{"reason":"price change"}'); expect "versions: migrate subscribers" 1 "$(echo "$R" | field "d['migrated']")"
+R=$(call POST "/api/platform/plans/$PLAN/migrations" "$SA" '{"reason":"price change"}'); expect "versions: migrate subscribers" "1 2" "$(echo "$R" | field "d['migrated']") $(echo "$R" | field "d['version']")"
 R=$(book 16); expect "versions: new limit applies after the migration" 201 "$(echo "$R" | code)"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

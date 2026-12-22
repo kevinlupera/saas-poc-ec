@@ -115,19 +115,21 @@ export function makePlanCatalog(db: Db) {
       })
     },
 
-    async migrateSubscribers(planId: string, input: { actorId: string; reason: string }): Promise<{ migrated: number } | 'not_found'> {
+    async migrateSubscribers(planId: string, input: { actorId: string; reason: string }): Promise<{ migrated: number; version: number } | 'not_found'> {
       if (!isUuid(planId)) return 'not_found'
       return db.transaction(async (tx) => {
         // Locked against a concurrent new version: everyone ends on the version this transaction read as current.
         const [locked] = await tx.select({ current: plan.currentVersionId }).from(plan).where(eq(plan.id, planId)).for('update')
         if (!locked?.current) return 'not_found' as const
+        const [target] = await tx.select({ version: planVersion.version }).from(planVersion).where(eq(planVersion.id, locked.current))
+        const version = target!.version
         const outdated = await tx
           .select({ organizationId: tenantSubscription.organizationId, from: tenantSubscription.planVersionId })
           .from(tenantSubscription)
           .innerJoin(planVersion, eq(planVersion.id, tenantSubscription.planVersionId))
           .where(and(eq(planVersion.planId, planId), ne(tenantSubscription.planVersionId, locked.current)))
           .for('update', { of: tenantSubscription })
-        if (!outdated.length) return { migrated: 0 }
+        if (!outdated.length) return { migrated: 0, version }
         await tx
           .update(tenantSubscription)
           .set({ planVersionId: locked.current, updatedAt: sql`now()` })
@@ -142,7 +144,7 @@ export function makePlanCatalog(db: Db) {
             reason: input.reason,
           })),
         )
-        return { migrated: outdated.length }
+        return { migrated: outdated.length, version }
       })
     },
 

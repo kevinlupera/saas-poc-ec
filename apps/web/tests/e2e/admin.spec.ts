@@ -155,7 +155,7 @@ test('superadmin publishes a new version and migrates the tenants on the old one
   await page.route(`http://localhost:3001/api/platform/plans/${plan.id}/migrations`, route => {
     bodies.push(route.request().postDataJSON())
     current = { ...current, subscribers: { current: 3, outdated: 0 } }
-    return json(route, { migrated: 3 })
+    return json(route, { migrated: 3, version: 2 })
   })
   await page.goto('/admin')
   await page.getByRole('tab', { name: 'Planes' }).click()

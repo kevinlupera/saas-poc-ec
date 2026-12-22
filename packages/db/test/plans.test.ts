@@ -121,14 +121,14 @@ test('a new version does not change subscribers until they are migrated explicit
   await catalog.assignPlan(t3, p.id, { actorId: 'staff-1', reason: 'sold' })
   assert.equal(await planOf(t3), v2.current.id)
 
-  assert.deepEqual(await catalog.migrateSubscribers(p.id, { actorId: 'staff-2', reason: 'price change' }), { migrated: 2 })
+  assert.deepEqual(await catalog.migrateSubscribers(p.id, { actorId: 'staff-2', reason: 'price change' }), { migrated: 2, version: 2 })
   assert.equal(await planOf(t1), v2.current.id)
   assert.deepEqual(await events(t1), [
     { kind: 'assigned', from_plan_version_id: null, to_plan_version_id: p.current.id, actor_id: 'staff-1', reason: 'sold' },
     { kind: 'migrated', from_plan_version_id: p.current.id, to_plan_version_id: v2.current.id, actor_id: 'staff-2', reason: 'price change' },
   ])
   // Nothing left to migrate.
-  assert.deepEqual(await catalog.migrateSubscribers(p.id, { actorId: 'staff-2', reason: 'again' }), { migrated: 0 })
+  assert.deepEqual(await catalog.migrateSubscribers(p.id, { actorId: 'staff-2', reason: 'again' }), { migrated: 0, version: 2 })
   assert.deepEqual((await catalog.list()).find((x) => x.id === p.id)?.subscribers, { current: 3, outdated: 0 })
 })
 

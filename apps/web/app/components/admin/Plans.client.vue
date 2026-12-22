@@ -23,9 +23,20 @@ async function load() {
   loaded.value = true
 }
 
-function save(planId: string | undefined, body: { code: string; name: string; terms: PlanTermsInput }) {
+// The change and the reload are separate: a failed reload after a successful change must not read as a failed change.
+async function reload() {
+  try {
+    await load()
+  } catch {
+    invalid.value = 'El cambio se guardó, pero no pudimos recargar la lista. Recarga la página para verla al día.'
+  }
+}
+
+async function save(planId: string | undefined, body: { code: string; name: string; terms: PlanTermsInput }) {
   notice.value = ''
-  return run(async () => {
+  invalid.value = ''
+  let done = false
+  await run(async () => {
     if (planId) {
       const plan = await $api(`/api/platform/plans/${planId}`, { method: 'PUT', body: { name: body.name, terms: body.terms } })
       notice.value = `Publicaste la versión ${plan.current.version} de ${plan.name}.`
@@ -34,24 +45,28 @@ function save(planId: string | undefined, body: { code: string; name: string; te
       notice.value = `Creaste el plan ${plan.name}.`
     }
     editing.value = null
-    await load()
+    done = true
   })
+  if (done) await reload()
 }
 
-function migrate(plan: PlanView) {
+async function migrate(plan: PlanView) {
   notice.value = ''
   invalid.value = ''
   if (!reason.value.trim()) {
     invalid.value = 'Escribe el motivo de la migración.'
     return
   }
-  return run(async () => {
-    const { migrated } = await $api(`/api/platform/plans/${plan.id}/migrations`, { method: 'POST', body: { reason: reason.value.trim() } })
-    notice.value = `Migraste ${migrated} ${migrated === 1 ? 'negocio' : 'negocios'} a la versión ${plan.current.version} de ${plan.name}.`
+  let done = false
+  await run(async () => {
+    // The server names the version it moved them to: another superadmin may have published a newer one meanwhile.
+    const { migrated, version } = await $api(`/api/platform/plans/${plan.id}/migrations`, { method: 'POST', body: { reason: reason.value.trim() } })
+    notice.value = `Migraste ${migrated} ${migrated === 1 ? 'negocio' : 'negocios'} a la versión ${version} de ${plan.name}.`
     migrating.value = null
     reason.value = ''
-    await load()
+    done = true
   })
+  if (done) await reload()
 }
 
 onMounted(() => run(load))

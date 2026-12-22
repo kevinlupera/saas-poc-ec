@@ -28,7 +28,7 @@ defineRouteMeta({
               maxBookingsPerMonth: {
                 type: 'integer',
                 nullable: true,
-                description: 'Appointments created per calendar month in the location time zone, cancelled ones included. null = unlimited',
+                description: "Appointments created per calendar month in the time zone of the tenant's first location, cancelled ones included. null = unlimited",
               },
               whatsappCredits: { type: 'integer' },
               smsCredits: { type: 'integer' },

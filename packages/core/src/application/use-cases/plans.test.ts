@@ -24,7 +24,7 @@ function setup(over: Partial<PlanCatalog> = {}) {
     list: record('list', [plan]),
     create: record('create', plan),
     publishVersion: record('publishVersion', plan),
-    migrateSubscribers: record('migrateSubscribers', { migrated: 2 }),
+    migrateSubscribers: record('migrateSubscribers', { migrated: 2, version: 3 }),
     assignPlan: record('assignPlan', 'ok' as const),
     ...over,
   }
@@ -70,6 +70,6 @@ test('unknown plan or tenant are distinct errors; a reason is required to move t
     await assert.rejects(plans.migrateSubscribers(sa, 'p1', { reason }), /reason/)
   }
   assert.deepEqual(calls, [])
-  assert.deepEqual(await plans.migrateSubscribers(sa, 'p1', { reason: ' price change ' }), { migrated: 2 })
+  assert.deepEqual(await plans.migrateSubscribers(sa, 'p1', { reason: ' price change ' }), { migrated: 2, version: 3 })
   assert.deepEqual(calls[0], ['migrateSubscribers', 'p1', { actorId: 'id-superadmin', reason: 'price change' }])
 })

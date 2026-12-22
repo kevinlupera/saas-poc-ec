@@ -36,7 +36,7 @@ export function makePlanUseCases(catalog: PlanCatalog) {
       return plan
     },
 
-    async migrateSubscribers(principal: Principal, planId: string, input: { reason: string }): Promise<{ migrated: number }> {
+    async migrateSubscribers(principal: Principal, planId: string, input: { reason: string }): Promise<{ migrated: number; version: number }> {
       authorizePlatformAction(principal, 'platform:plans:manage')
       const result = await catalog.migrateSubscribers(planId, { actorId: principal.id, reason: reasonOf(input.reason) })
       if (result === 'not_found') throw new PlanNotFoundError('Unknown plan')
