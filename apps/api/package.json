@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "nitropack dev --port 3001",
+    "dev": "nitropack dev",
     "build": "nitropack build",
     "postinstall": "nitropack prepare",
     "types": "nitropack prepare",

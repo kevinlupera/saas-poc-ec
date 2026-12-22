@@ -27,6 +27,7 @@ export default defineEventHandler((event) => {
         setTenant: (tenantId) => {
           event.context.tenantId = tenantId
         },
+        bookAppointment: container.bookAppointment,
       })
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       await server.connect(transport)

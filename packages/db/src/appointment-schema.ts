@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { check, foreignKey, index, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import { location, professional, service } from './scheduling-schema.ts'
 
 /**
  * Mirrors `APPOINTMENT_STATUSES` in @saas/core (db does not depend on core). Transition rules live in
@@ -15,15 +16,32 @@ export const appointment = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     tenantId: text('tenant_id').notNull(),
     status: text('status').$type<AppointmentStatusValue>().notNull().default('held'),
+    locationId: uuid('location_id').notNull(),
+    professionalId: uuid('professional_id').notNull(),
+    serviceId: uuid('service_id').notNull(),
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    // The appointment plus the service buffers at booking time. Stored, not computed: `timestamptz ± interval` is
+    // STABLE, so Postgres rejects it in the exclusion constraint `appointment_no_overlap` (migration 0005).
+    occupiedFrom: timestamp('occupied_from', { withTimezone: true }).notNull(),
+    occupiedTo: timestamp('occupied_to', { withTimezone: true }).notNull(),
+    holdExpiresAt: timestamp('hold_expires_at', { withTimezone: true }),
+    createdBy: text('created_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     // Target of the history's composite foreign key: history can only reference its own tenant's appointments.
     unique('appointment_tenant_id_id_unique').on(t.tenantId, t.id),
+    // Tenant-scoped: foreign key checks ignore RLS.
+    foreignKey({ name: 'appointment_location_fk', columns: [t.tenantId, t.locationId], foreignColumns: [location.tenantId, location.id] }),
+    foreignKey({ name: 'appointment_professional_fk', columns: [t.tenantId, t.professionalId], foreignColumns: [professional.tenantId, professional.id] }),
+    foreignKey({ name: 'appointment_service_fk', columns: [t.tenantId, t.serviceId], foreignColumns: [service.tenantId, service.id] }),
     check('appointment_status_check', sql`${t.status} in ${STATUS_SQL}`),
     check('appointment_time_range_check', sql`${t.endsAt} > ${t.startsAt}`),
+    check('appointment_occupied_check', sql`${t.occupiedFrom} <= ${t.startsAt} and ${t.endsAt} <= ${t.occupiedTo}`),
+    // A hold always expires, so it can never block the agenda forever.
+    check('appointment_hold_expiry_check', sql`${t.status} <> 'held' or ${t.holdExpiresAt} is not null`),
+    check('appointment_created_by_check', sql`length(${t.createdBy}) > 0`),
   ],
 )
 
