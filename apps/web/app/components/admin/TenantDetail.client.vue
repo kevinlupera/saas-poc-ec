@@ -15,9 +15,11 @@ const planId = ref('')
 const reason = ref('')
 const notice = ref('')
 const invalid = ref('')
+const plansFailed = ref(false)
 const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
 const date = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium' })
-const month = new Intl.DateTimeFormat('es-EC', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+// The month of the plan limit, named in its own time zone (the instant alone reads as the previous month east of UTC).
+const monthName = (d: TenantDetailView) => new Intl.DateTimeFormat('es-EC', { month: 'long', year: 'numeric', timeZone: d.usage.timeZone }).format(new Date(d.usage.monthStart))
 
 async function load() {
   const result = await $api(`/api/platform/tenants/${props.tenantId}`)
@@ -48,15 +50,17 @@ async function changePlan() {
   }
 }
 
-onMounted(() =>
-  run(async () => {
-    await load()
-    if (props.canManage) {
-      const list = await $api('/api/platform/plans')
-      plans.value = list
-    }
-  }),
-)
+onMounted(async () => {
+  await run(load)
+  if (!props.canManage) return
+  // The plan choices only serve the change form: their failure is reported there, never over the detail.
+  try {
+    const list = await $api('/api/platform/plans')
+    plans.value = list
+  } catch {
+    plansFailed.value = true
+  }
+})
 </script>
 
 <template>
@@ -85,7 +89,7 @@ onMounted(() =>
         <ul class="grid gap-2 text-sm sm:grid-cols-3">
           <li>Profesionales: {{ detail.usage.professionals.used }} de {{ limitText(detail.usage.professionals.limit) }}</li>
           <li>Sedes: {{ detail.usage.locations.used }} de {{ limitText(detail.usage.locations.limit) }}</li>
-          <li>Reservas de {{ month.format(new Date(detail.usage.monthStart)) }}: {{ detail.usage.bookingsThisMonth.used }} de {{ limitText(detail.usage.bookingsThisMonth.limit) }}</li>
+          <li>Reservas de {{ monthName(detail) }}: {{ detail.usage.bookingsThisMonth.used }} de {{ limitText(detail.usage.bookingsThisMonth.limit) }}</li>
         </ul>
       </div>
 
@@ -119,6 +123,7 @@ onMounted(() =>
         <div class="min-w-56 flex-1"><AuthField id="tenant-plan-reason" v-model="reason" label="Motivo del cambio" maxlength="500" :disabled="pending" /></div>
         <Button type="submit" :disabled="pending">Cambiar plan</Button>
       </form>
+      <AuthMessage v-if="props.canManage && plansFailed" error>No pudimos cargar los planes para cambiarlo. Recarga la página.</AuthMessage>
       <AuthMessage v-if="notice">{{ notice }}</AuthMessage>
       <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
     </template>

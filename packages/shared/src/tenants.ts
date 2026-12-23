@@ -31,7 +31,7 @@ const usage = z.object({ used: z.number(), limit: z.number().nullable() })
 
 /** GET /api/platform/tenants/{tenantId}: what support needs about one tenant (SA-02). */
 export const TenantDetailSchema = TenantSummarySchema.extend({
-  usage: z.object({ professionals: usage, locations: usage, bookingsThisMonth: usage, monthStart: z.string() }),
+  usage: z.object({ professionals: usage, locations: usage, bookingsThisMonth: usage, monthStart: z.string(), timeZone: z.string() }),
   staff: z.array(z.object({ userId: z.string(), name: z.string(), email: z.string(), role: z.string(), joinedAt: z.string() })),
   lastAccessAt: z.string().nullable(),
   subscriptionHistory: z.array(

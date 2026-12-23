@@ -26,12 +26,13 @@ defineRouteMeta({
                 plan: { type: 'object', nullable: true, description: 'Same shape as in listTenants' },
                 usage: {
                   type: 'object',
-                  required: ['professionals', 'locations', 'bookingsThisMonth', 'monthStart'],
+                  required: ['professionals', 'locations', 'bookingsThisMonth', 'monthStart', 'timeZone'],
                   properties: {
                     professionals: { $ref: '#/components/schemas/UsageAgainstLimit' },
                     locations: { $ref: '#/components/schemas/UsageAgainstLimit' },
                     bookingsThisMonth: { $ref: '#/components/schemas/UsageAgainstLimit' },
                     monthStart: { type: 'string', format: 'date-time' },
+                    timeZone: { type: 'string', description: "IANA zone of the month: the tenant's first location's, or UTC" },
                   },
                 },
                 staff: {

@@ -192,6 +192,7 @@ test('detail: usage against the plan limits, staff, last access and plan history
   assert.deepEqual(detail.usage.locations, { used: 2, limit: null })
   assert.deepEqual(detail.usage.bookingsThisMonth, { used: 1, limit: 10 })
   assert.ok(detail.usage.monthStart.getTime() <= Date.now())
+  assert.equal(detail.usage.timeZone, 'America/Guayaquil')
   assert.deepEqual(
     detail.staff.map((m) => [m.email.replace(run, 'RUN'), m.role]),
     [
@@ -216,6 +217,7 @@ test('detail: a tenant without plan, location or session reads as unlimited, UTC
   assert.deepEqual(detail.usage.bookingsThisMonth, { used: 0, limit: null })
   assert.equal(detail.usage.monthStart.getUTCDate(), 1)
   assert.equal(detail.usage.monthStart.getUTCHours(), 0)
+  assert.equal(detail.usage.timeZone, 'UTC')
   assert.equal(detail.lastAccessAt, null)
   assert.deepEqual(detail.subscriptionHistory, [])
 })

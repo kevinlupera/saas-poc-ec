@@ -247,7 +247,7 @@ test('a page past a total that shrank moves to the new last page', async ({ page
 
 const detail = {
   ...tenant,
-  usage: { professionals: { used: 2, limit: 3 }, locations: { used: 1, limit: null }, bookingsThisMonth: { used: 40, limit: 500 }, monthStart: '2026-12-01T05:00:00.000Z' },
+  usage: { professionals: { used: 2, limit: 3 }, locations: { used: 1, limit: null }, bookingsThisMonth: { used: 40, limit: 500 }, monthStart: '2026-11-30T23:00:00.000Z', timeZone: 'Europe/Madrid' },
   staff: [{ userId: 'u1', name: 'Ana', email: 'ana@example.test', role: 'owner', joinedAt: '2026-11-02T15:00:00.000Z' }],
   lastAccessAt: null,
   subscriptionHistory: [{ at: '2026-11-02T15:00:00.000Z', kind: 'assigned', from: null, to: { planCode: 'pro', version: 1 }, actor: 'sales@example.test', reason: 'Venta directa' }],
@@ -262,7 +262,8 @@ test('soporte opens a tenant: usage against limits, staff and history, no plan c
   await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
   await expect(page.getByText('Profesionales: 2 de 3')).toBeVisible()
   await expect(page.getByText('Sedes: 1 de Ilimitado')).toBeVisible()
-  await expect(page.getByText(/Reservas de .*: 40 de 500/)).toBeVisible()
+  // December in Madrid starts at 23:00 UTC on Nov 30: the label names December, not November.
+  await expect(page.getByText('Reservas de diciembre de 2026: 40 de 500')).toBeVisible()
   await expect(page.getByText('Venta directa', { exact: false })).toBeVisible()
   await expect(page.getByText('Sin datos')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Cambiar plan' })).toHaveCount(0)

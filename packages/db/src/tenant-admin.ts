@@ -34,6 +34,7 @@ export interface TenantDetailRow extends TenantSummaryRow {
     locations: { used: number; limit: number | null }
     bookingsThisMonth: { used: number; limit: number | null }
     monthStart: Date
+    timeZone: string
   }
   staff: { userId: string; name: string; email: string; role: string; joinedAt: Date }[]
   lastAccessAt: Date | null
@@ -122,8 +123,9 @@ const toVersion = alias(planVersion, 'to_version')
 const toPlan = alias(plan, 'to_plan')
 
 /**
- * Driven adapter for the core `TenantAdmin` port (structurally typed: db does not import core). Reads Better Auth's
- * organization, member and user tables and the platform tables; never a business table, so it uses the bare `db`.
+ * Driven adapter for the core `TenantAdmin` port (structurally typed: db does not import core). The list reads Better
+ * Auth's tables and the platform tables with the bare `db`; the detail also counts a tenant's business rows, and does
+ * that only inside `withTenant`.
  */
 export function makeTenantAdmin(db: Db) {
   const from = (q: Pick<Db, 'select'>) =>
@@ -241,7 +243,7 @@ export function makeTenantAdmin(db: Db) {
         const [locs] = await tx.select({ n: count() }).from(location)
         const [bookings] = await tx.select({ n: count() }).from(appointment).where(sql`${appointment.createdAt} >= ${monthStart}`)
         const [start] = await tx.execute<{ start: Date }>(sql`select ${monthStart} as start`).then((r) => r.rows)
-        return { professionals: pros?.n ?? 0, locations: locs?.n ?? 0, bookings: bookings?.n ?? 0, monthStart: new Date(start!.start) }
+        return { professionals: pros?.n ?? 0, locations: locs?.n ?? 0, bookings: bookings?.n ?? 0, monthStart: new Date(start!.start), timeZone: tz }
       })
 
       return {
@@ -251,6 +253,7 @@ export function makeTenantAdmin(db: Db) {
           locations: { used: counts.locations, limit: platform.limits?.locations ?? null },
           bookingsThisMonth: { used: counts.bookings, limit: platform.limits?.bookings ?? null },
           monthStart: counts.monthStart,
+          timeZone: counts.timeZone,
         },
         staff: platform.staff,
         lastAccessAt: platform.access?.at ?? null,

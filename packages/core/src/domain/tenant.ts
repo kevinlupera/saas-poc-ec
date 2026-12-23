@@ -90,8 +90,10 @@ export interface TenantDetail extends TenantSummary {
     locations: UsageAgainstLimit
     /** Appointments created this month, in the time zone of the tenant's first location (the plan limit's window). */
     bookingsThisMonth: UsageAgainstLimit
-    /** Start of that month as an instant, or null when the tenant has no location yet (then UTC). */
+    /** Start of that month as an instant. */
     monthStart: Date
+    /** The time zone of that month: the tenant's first location's, or UTC without one. */
+    timeZone: string
   }
   /** Members with their tenant role. */
   staff: { userId: string; name: string; email: string; role: string; joinedAt: Date }[]

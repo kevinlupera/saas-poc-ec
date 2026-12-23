@@ -92,6 +92,7 @@ R=$(call GET /api/platform/tenants); expect "tenants: no session" "401 Unauthori
 R=$(call GET "/api/platform/tenants/$ORG" "$SUP")
 expect "detail: soporte reads it" 200 "$(echo "$R" | code)"
 expect "detail: bookings this month against the plan" "2 5" "$(echo "$R" | field "d['usage']['bookingsThisMonth']['used']") $(echo "$R" | field "d['usage']['bookingsThisMonth']['limit']")"
+expect "detail: the month's time zone is the first location's" America/Guayaquil "$(echo "$R" | field "d['usage']['timeZone']")"
 expect "detail: locations against the plan" "1 1" "$(echo "$R" | field "d['usage']['locations']['used']") $(echo "$R" | field "d['usage']['locations']['limit']")"
 expect "detail: the owner is staff" "owner$S@t.co owner" "$(echo "$R" | field "d['staff'][0]['email']") $(echo "$R" | field "d['staff'][0]['role']")"
 expect "detail: last access from the owner's session" True "$(echo "$R" | field "d['lastAccessAt'] is not None")"
