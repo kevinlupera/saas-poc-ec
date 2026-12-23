@@ -76,3 +76,34 @@ export function parseTenantListFilter(input: Record<string, unknown>): TenantLis
     pageSize: positive(input.pageSize, 'pageSize', TENANT_PAGE_SIZE.default, TENANT_PAGE_SIZE.max),
   }
 }
+
+/** Usage against one plan limit; `limit` null means unlimited (or no plan). */
+export interface UsageAgainstLimit {
+  used: number
+  limit: number | null
+}
+
+/** SA-02: what support needs to see about one tenant. Counts only: never the content of the tenant's business data. */
+export interface TenantDetail extends TenantSummary {
+  usage: {
+    professionals: UsageAgainstLimit
+    locations: UsageAgainstLimit
+    /** Appointments created this month, in the time zone of the tenant's first location (the plan limit's window). */
+    bookingsThisMonth: UsageAgainstLimit
+    /** Start of that month as an instant, or null when the tenant has no location yet (then UTC). */
+    monthStart: Date
+  }
+  /** Members with their tenant role. */
+  staff: { userId: string; name: string; email: string; role: string; joinedAt: Date }[]
+  /** Latest activity of a session working in this tenant; null when no session is left (sign-out deletes them). */
+  lastAccessAt: Date | null
+  /** Plan changes, newest first: who, when, why, from which version to which. */
+  subscriptionHistory: {
+    at: Date
+    kind: 'assigned' | 'migrated'
+    from: { planCode: string; version: number } | null
+    to: { planCode: string; version: number }
+    actor: string
+    reason: string
+  }[]
+}

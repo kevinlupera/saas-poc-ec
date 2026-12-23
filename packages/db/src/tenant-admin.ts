@@ -1,7 +1,11 @@
-import { and, asc, count, desc, eq, exists, ilike, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
-import { member, organization, user } from './auth-schema.ts'
+import { alias } from 'drizzle-orm/pg-core'
+import { and, asc, count, desc, eq, exists, ilike, isNotNull, isNull, max, or, sql, type SQL } from 'drizzle-orm'
+import { member, organization, session, user } from './auth-schema.ts'
+import { appointment } from './appointment-schema.ts'
+import { location, professional } from './scheduling-schema.ts'
+import { withTenant } from './tenant.ts'
 import type { Db } from './index.ts'
-import { plan, planVersion, tenantAccount, tenantSubscription } from './platform-schema.ts'
+import { plan, planVersion, subscriptionEvent, tenantAccount, tenantSubscription } from './platform-schema.ts'
 
 /** Mirrors `TenantListFilter` in @saas/core (db does not depend on core). */
 export interface TenantListFilterRow {
@@ -23,6 +27,28 @@ export interface TenantSummaryRow {
   ownerEmail: string | null
   plan: { id: string; code: string; name: string; version: number; outdated: boolean } | null
 }
+
+export interface TenantDetailRow extends TenantSummaryRow {
+  usage: {
+    professionals: { used: number; limit: number | null }
+    locations: { used: number; limit: number | null }
+    bookingsThisMonth: { used: number; limit: number | null }
+    monthStart: Date
+  }
+  staff: { userId: string; name: string; email: string; role: string; joinedAt: Date }[]
+  lastAccessAt: Date | null
+  subscriptionHistory: {
+    at: Date
+    kind: 'assigned' | 'migrated'
+    from: { planCode: string; version: number } | null
+    to: { planCode: string; version: number }
+    actor: string
+    reason: string
+  }[]
+}
+
+/** How many plan changes the detail shows (newest first). */
+export const SUBSCRIPTION_HISTORY_LIMIT = 50
 
 /** `%` and `_` are LIKE wildcards: a search for `50%` must match the text `50%`. */
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`)
@@ -59,6 +85,41 @@ function conditions(filter: TenantListFilterRow): SQL | undefined {
   }
   return and(...where)
 }
+
+type SummarySelect = {
+  id: string
+  name: string
+  slug: string
+  createdAt: Date
+  status: TenantSummaryRow['status']
+  vertical: string | null
+  ownerEmail: string | null
+  planId: string | null
+  planCode: string | null
+  planName: string | null
+  planVersion: number | null
+  planCurrent: string | null
+  planVersionId: string | null
+}
+
+const toSummary = (r: SummarySelect): TenantSummaryRow => ({
+  id: r.id,
+  name: r.name,
+  slug: r.slug,
+  createdAt: r.createdAt,
+  status: r.status,
+  vertical: r.vertical,
+  ownerEmail: r.ownerEmail,
+  plan:
+    r.planId && r.planCode && r.planName && r.planVersion !== null
+      ? { id: r.planId, code: r.planCode, name: r.planName, version: r.planVersion, outdated: r.planCurrent !== r.planVersionId }
+      : null,
+})
+
+const fromVersion = alias(planVersion, 'from_version')
+const fromPlan = alias(plan, 'from_plan')
+const toVersion = alias(planVersion, 'to_version')
+const toPlan = alias(plan, 'to_plan')
 
 /**
  * Driven adapter for the core `TenantAdmin` port (structurally typed: db does not import core). Reads Better Auth's
@@ -112,19 +173,7 @@ export function makeTenantAdmin(db: Db) {
             .where(isNotNull(tenantAccount.vertical))
             .orderBy(asc(tenantAccount.vertical))
           return {
-            items: rows.map((r) => ({
-              id: r.id,
-              name: r.name,
-              slug: r.slug,
-              createdAt: r.createdAt,
-              status: r.status,
-              vertical: r.vertical,
-              ownerEmail: r.ownerEmail,
-              plan:
-                r.planId && r.planCode && r.planName && r.planVersion !== null
-                  ? { id: r.planId, code: r.planCode, name: r.planName, version: r.planVersion, outdated: r.planCurrent !== r.planVersionId }
-                  : null,
-            })),
+            items: rows.map(toSummary),
             page: filter.page,
             pageSize: filter.pageSize,
             total: counted?.total ?? 0,
@@ -133,6 +182,88 @@ export function makeTenantAdmin(db: Db) {
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       )
+    },
+
+    /**
+     * SA-02: one tenant for support. Platform data in one read-only snapshot; the usage counts in a tenant
+     * transaction (`withTenant`, RLS applies), counts only. The month is the plan limit's window: the time zone of
+     * the tenant's first location (UTC without one), like `plan_limit_check`.
+     */
+    async detail(tenantId: string): Promise<TenantDetailRow | 'not_found'> {
+      const platform = await db.transaction(
+        async (tx) => {
+          const [row] = await from(tx).where(eq(organization.id, tenantId)).limit(1)
+          if (!row) return undefined
+          const [limits] = await tx
+            .select({ professionals: planVersion.maxProfessionals, locations: planVersion.maxLocations, bookings: planVersion.maxBookingsPerMonth })
+            .from(tenantSubscription)
+            .innerJoin(planVersion, eq(planVersion.id, tenantSubscription.planVersionId))
+            .where(eq(tenantSubscription.organizationId, tenantId))
+          const staff = await tx
+            .select({ userId: user.id, name: user.name, email: user.email, role: member.role, joinedAt: member.createdAt })
+            .from(member)
+            .innerJoin(user, eq(user.id, member.userId))
+            .where(eq(member.organizationId, tenantId))
+            .orderBy(asc(member.createdAt), asc(member.id))
+          const [access] = await tx.select({ at: max(session.updatedAt) }).from(session).where(eq(session.activeOrganizationId, tenantId))
+          const history = await tx
+            .select({
+              at: subscriptionEvent.at,
+              kind: subscriptionEvent.kind,
+              fromCode: fromPlan.code,
+              fromVersion: fromVersion.version,
+              toCode: toPlan.code,
+              toVersion: toVersion.version,
+              actorId: subscriptionEvent.actorId,
+              actorEmail: user.email,
+              reason: subscriptionEvent.reason,
+            })
+            .from(subscriptionEvent)
+            .innerJoin(toVersion, eq(toVersion.id, subscriptionEvent.toPlanVersionId))
+            .innerJoin(toPlan, eq(toPlan.id, toVersion.planId))
+            .leftJoin(fromVersion, eq(fromVersion.id, subscriptionEvent.fromPlanVersionId))
+            .leftJoin(fromPlan, eq(fromPlan.id, fromVersion.planId))
+            .leftJoin(user, eq(user.id, subscriptionEvent.actorId))
+            .where(eq(subscriptionEvent.organizationId, tenantId))
+            .orderBy(desc(subscriptionEvent.at), desc(subscriptionEvent.id))
+            .limit(SUBSCRIPTION_HISTORY_LIMIT)
+          return { row, limits, staff, access, history }
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      )
+      if (!platform) return 'not_found'
+
+      const counts = await withTenant(db, tenantId, async (tx) => {
+        const [zone] = await tx.select({ timeZone: location.timeZone }).from(location).orderBy(asc(location.createdAt), asc(location.id)).limit(1)
+        const tz = zone?.timeZone ?? 'UTC'
+        const monthStart = sql`(date_trunc('month', now() at time zone ${tz}) at time zone ${tz})`
+        const [pros] = await tx.select({ n: count() }).from(professional)
+        const [locs] = await tx.select({ n: count() }).from(location)
+        const [bookings] = await tx.select({ n: count() }).from(appointment).where(sql`${appointment.createdAt} >= ${monthStart}`)
+        const [start] = await tx.execute<{ start: Date }>(sql`select ${monthStart} as start`).then((r) => r.rows)
+        return { professionals: pros?.n ?? 0, locations: locs?.n ?? 0, bookings: bookings?.n ?? 0, monthStart: new Date(start!.start) }
+      })
+
+      return {
+        ...toSummary(platform.row),
+        usage: {
+          professionals: { used: counts.professionals, limit: platform.limits?.professionals ?? null },
+          locations: { used: counts.locations, limit: platform.limits?.locations ?? null },
+          bookingsThisMonth: { used: counts.bookings, limit: platform.limits?.bookings ?? null },
+          monthStart: counts.monthStart,
+        },
+        staff: platform.staff,
+        lastAccessAt: platform.access?.at ?? null,
+        subscriptionHistory: platform.history.map((h) => ({
+          at: h.at,
+          kind: h.kind,
+          from: h.fromCode !== null && h.fromVersion !== null ? { planCode: h.fromCode, version: h.fromVersion } : null,
+          to: { planCode: h.toCode, version: h.toVersion },
+          // A staff member's email when the actor is a user; otherwise the stored actor id (e.g. a system job).
+          actor: h.actorEmail ?? h.actorId,
+          reason: h.reason,
+        })),
+      }
     },
   }
 }

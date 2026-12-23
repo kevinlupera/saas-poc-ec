@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01).
+# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02).
 # Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
 # There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
 # owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
@@ -87,5 +87,16 @@ R=$(call GET "/api/platform/tenants?status=moroso" "$SA"); expect "tenants: unkn
 R=$(call GET "/api/platform/tenants?pageSize=101" "$SA"); expect "tenants: page size over 100" 400 "$(echo "$R" | code)"
 R=$(call GET /api/platform/tenants "$OWNER"); expect "tenants: tenant owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 R=$(call GET /api/platform/tenants); expect "tenants: no session" "401 Unauthorized" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+
+# --- SA-02: tenant detail ---
+R=$(call GET "/api/platform/tenants/$ORG" "$SUP")
+expect "detail: soporte reads it" 200 "$(echo "$R" | code)"
+expect "detail: bookings this month against the plan" "2 5" "$(echo "$R" | field "d['usage']['bookingsThisMonth']['used']") $(echo "$R" | field "d['usage']['bookingsThisMonth']['limit']")"
+expect "detail: locations against the plan" "1 1" "$(echo "$R" | field "d['usage']['locations']['used']") $(echo "$R" | field "d['usage']['locations']['limit']")"
+expect "detail: the owner is staff" "owner$S@t.co owner" "$(echo "$R" | field "d['staff'][0]['email']") $(echo "$R" | field "d['staff'][0]['role']")"
+expect "detail: last access from the owner's session" True "$(echo "$R" | field "d['lastAccessAt'] is not None")"
+expect "detail: plan history, newest first" "migrated price change sa$S@t.co" "$(echo "$R" | field "d['subscriptionHistory'][0]['kind']") $(echo "$R" | field "d['subscriptionHistory'][0]['reason']") $(echo "$R" | field "d['subscriptionHistory'][0]['actor']")"
+R=$(call GET "/api/platform/tenants/nope-$S" "$SA"); expect "detail: unknown tenant" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call GET "/api/platform/tenants/$ORG" "$OWNER"); expect "detail: the tenant's own owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

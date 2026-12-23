@@ -40,7 +40,7 @@ onMounted(load)
       <TabsTrigger value="plans">Planes</TabsTrigger>
       <TabsTrigger v-if="superadmin" value="staff">Equipo</TabsTrigger>
     </TabsList>
-    <TabsContent value="tenants"><AdminTenants /></TabsContent>
+    <TabsContent value="tenants"><AdminTenants :can-manage="superadmin" /></TabsContent>
     <TabsContent v-if="superadmin" value="staff"><AdminStaff :self-id="me.id" /></TabsContent>
     <TabsContent value="plans"><AdminPlans :can-manage="superadmin" /></TabsContent>
   </Tabs>

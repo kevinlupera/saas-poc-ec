@@ -244,3 +244,49 @@ test('a page past a total that shrank moves to the new last page', async ({ page
   await expect(page.getByText('25 negocios')).toBeVisible()
   expect(queries).toEqual(['1', '2', '1'])
 })
+
+const detail = {
+  ...tenant,
+  usage: { professionals: { used: 2, limit: 3 }, locations: { used: 1, limit: null }, bookingsThisMonth: { used: 40, limit: 500 }, monthStart: '2026-12-01T05:00:00.000Z' },
+  staff: [{ userId: 'u1', name: 'Ana', email: 'ana@example.test', role: 'owner', joinedAt: '2026-11-02T15:00:00.000Z' }],
+  lastAccessAt: null,
+  subscriptionHistory: [{ at: '2026-11-02T15:00:00.000Z', kind: 'assigned', from: null, to: { planCode: 'pro', version: 1 }, actor: 'sales@example.test', reason: 'Venta directa' }],
+}
+
+test('soporte opens a tenant: usage against limits, staff and history, no plan change', async ({ page }) => {
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, detail))
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+  await expect(page.getByText('Profesionales: 2 de 3')).toBeVisible()
+  await expect(page.getByText('Sedes: 1 de Ilimitado')).toBeVisible()
+  await expect(page.getByText(/Reservas de .*: 40 de 500/)).toBeVisible()
+  await expect(page.getByText('Venta directa', { exact: false })).toBeVisible()
+  await expect(page.getByText('Sin datos')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Cambiar plan' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Volver a la lista' }).click()
+  await expect(page.getByRole('row', { name: /Barbería Ana/ })).toBeVisible()
+})
+
+test('superadmin changes a tenant plan with a reason', async ({ page }) => {
+  let body: unknown
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, detail))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/plan', route => {
+    body = route.request().postDataJSON()
+    return json(route, { tenantId: 'org-1', planId: plan.id })
+  })
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+  await page.getByRole('button', { name: 'Cambiar plan' }).click()
+  await expect(page.getByText('Elige un plan y escribe el motivo del cambio.')).toBeVisible()
+  await page.getByLabel('Cambiar plan').selectOption(plan.id)
+  await page.getByLabel('Motivo del cambio').fill('Upgrade pedido por el dueño')
+  await page.getByRole('button', { name: 'Cambiar plan' }).click()
+  await expect(page.getByText('Plan actualizado. Los límites aplican desde ya.')).toBeVisible()
+  expect(body).toEqual({ planId: plan.id, reason: 'Upgrade pedido por el dueño' })
+})

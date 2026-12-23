@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import type { PlanView, TenantDetailView } from '@saas/shared'
+import { LoaderCircle } from 'lucide-vue-next'
+import { limitText, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
+
+// SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route);
+// the API enforces the same rule.
+const props = defineProps<{ tenantId: string; canManage: boolean }>()
+const emit = defineEmits<{ close: []; changed: [] }>()
+const { $api } = useNuxtApp()
+const { pending, error, run } = usePlatformAction()
+const detail = ref<TenantDetailView | null>(null)
+const plans = ref<PlanView[]>([])
+const planId = ref('')
+const reason = ref('')
+const notice = ref('')
+const invalid = ref('')
+const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
+const date = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium' })
+const month = new Intl.DateTimeFormat('es-EC', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+async function load() {
+  const result = await $api(`/api/platform/tenants/${props.tenantId}`)
+  detail.value = result
+}
+
+async function changePlan() {
+  notice.value = ''
+  invalid.value = ''
+  error.value = ''
+  if (!planId.value || !reason.value.trim()) {
+    invalid.value = 'Elige un plan y escribe el motivo del cambio.'
+    return
+  }
+  let done = false
+  await run(async () => {
+    await $api(`/api/platform/tenants/${props.tenantId}/plan`, { method: 'PUT', body: { planId: planId.value, reason: reason.value.trim() } })
+    done = true
+  })
+  if (!done) return
+  notice.value = 'Plan actualizado. Los límites aplican desde ya.'
+  reason.value = ''
+  emit('changed')
+  try {
+    await load()
+  } catch {
+    invalid.value = 'El cambio se guardó, pero no pudimos recargar el detalle.'
+  }
+}
+
+onMounted(() =>
+  run(async () => {
+    await load()
+    if (props.canManage) {
+      const list = await $api('/api/platform/plans')
+      plans.value = list
+    }
+  }),
+)
+</script>
+
+<template>
+  <section class="space-y-6 rounded-lg border border-border p-4" aria-labelledby="tenant-detail-title">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <h3 id="tenant-detail-title" class="text-lg font-semibold">{{ detail?.name ?? 'Negocio' }}</h3>
+      <Button variant="outline" size="sm" @click="emit('close')">Volver a la lista</Button>
+    </div>
+    <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
+    <div v-if="pending && !detail" role="status" class="flex items-center gap-2 text-sm text-muted-foreground">
+      <LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" /> Cargando negocio…
+    </div>
+    <template v-if="detail">
+      <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+        <dt class="text-muted-foreground">Slug</dt><dd>{{ detail.slug }}</dd>
+        <dt class="text-muted-foreground">Estado</dt><dd>{{ TENANT_STATUS_LABELS[detail.status] }}</dd>
+        <dt class="text-muted-foreground">Plan</dt>
+        <dd>{{ detail.plan ? `${detail.plan.name} v${detail.plan.version}${detail.plan.outdated ? ' (versión anterior)' : ''}` : 'Sin plan' }}</dd>
+        <dt class="text-muted-foreground">Tipo</dt><dd>{{ detail.vertical ?? '—' }}</dd>
+        <dt class="text-muted-foreground">Alta</dt><dd>{{ date.format(new Date(detail.createdAt)) }}</dd>
+        <dt class="text-muted-foreground">Último acceso</dt><dd>{{ detail.lastAccessAt ? dateTime.format(new Date(detail.lastAccessAt)) : 'Sin datos' }}</dd>
+      </dl>
+
+      <div class="space-y-2">
+        <h4 class="font-medium">Uso frente a los límites del plan</h4>
+        <ul class="grid gap-2 text-sm sm:grid-cols-3">
+          <li>Profesionales: {{ detail.usage.professionals.used }} de {{ limitText(detail.usage.professionals.limit) }}</li>
+          <li>Sedes: {{ detail.usage.locations.used }} de {{ limitText(detail.usage.locations.limit) }}</li>
+          <li>Reservas de {{ month.format(new Date(detail.usage.monthStart)) }}: {{ detail.usage.bookingsThisMonth.used }} de {{ limitText(detail.usage.bookingsThisMonth.limit) }}</li>
+        </ul>
+      </div>
+
+      <div class="space-y-2">
+        <h4 class="font-medium">Equipo del negocio</h4>
+        <ul class="space-y-1 text-sm">
+          <li v-for="m in detail.staff" :key="m.userId"><span class="font-medium">{{ m.name }}</span> · <span class="break-all">{{ m.email }}</span> · {{ m.role }}</li>
+          <li v-if="!detail.staff.length" class="text-muted-foreground">Sin miembros.</li>
+        </ul>
+      </div>
+
+      <div class="space-y-2">
+        <h4 class="font-medium">Historial de suscripción</h4>
+        <ul class="space-y-1 text-sm">
+          <li v-for="(h, i) in detail.subscriptionHistory" :key="i">
+            {{ dateTime.format(new Date(h.at)) }}: {{ h.from ? `${h.from.planCode} v${h.from.version}` : 'sin plan' }} → {{ h.to.planCode }} v{{ h.to.version }}
+            ({{ h.kind === 'migrated' ? 'migración' : 'cambio de plan' }}, {{ h.actor }}): {{ h.reason }}
+          </li>
+          <li v-if="!detail.subscriptionHistory.length" class="text-muted-foreground">Sin cambios de plan.</li>
+        </ul>
+      </div>
+
+      <form v-if="props.canManage" class="flex flex-wrap items-end gap-3" :aria-busy="pending" @submit.prevent="changePlan">
+        <div class="space-y-2">
+          <Label for="tenant-plan">Cambiar plan</Label>
+          <select id="tenant-plan" v-model="planId" class="h-10 rounded-md border border-input bg-background px-3 text-sm" :disabled="pending">
+            <option value="" disabled>Elige un plan</option>
+            <option v-for="p in plans" :key="p.id" :value="p.id">{{ p.name }} (v{{ p.current.version }})</option>
+          </select>
+        </div>
+        <div class="min-w-56 flex-1"><AuthField id="tenant-plan-reason" v-model="reason" label="Motivo del cambio" maxlength="500" :disabled="pending" /></div>
+        <Button type="submit" :disabled="pending">Cambiar plan</Button>
+      </form>
+      <AuthMessage v-if="notice">{{ notice }}</AuthMessage>
+      <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
+    </template>
+  </section>
+</template>

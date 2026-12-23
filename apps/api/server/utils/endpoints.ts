@@ -25,6 +25,7 @@ import type {
   PlanTermsInput,
   PlanView,
   PublishPlanVersionRequest,
+  TenantDetailView,
   TenantPageView,
 } from '@saas/shared'
 
@@ -113,4 +114,17 @@ export async function assignTenantPlan(plans: PlanUseCases, principal: Principal
 export async function listTenants(tenants: TenantUseCases, principal: Principal, query: Record<string, unknown>): Promise<TenantPageView> {
   const page = await tenants.list(principal, query)
   return { ...page, items: page.items.map((t) => ({ ...t, createdAt: t.createdAt.toISOString() })) }
+}
+
+/** GET /api/platform/tenants/{tenantId}: usage against the plan, staff, last access and plan history (SA-02). Any staff member. */
+export async function tenantDetail(tenants: TenantUseCases, principal: Principal, tenantId: string): Promise<TenantDetailView> {
+  const d = await tenants.detail(principal, tenantId)
+  return {
+    ...d,
+    createdAt: d.createdAt.toISOString(),
+    usage: { ...d.usage, monthStart: d.usage.monthStart.toISOString() },
+    staff: d.staff.map((m) => ({ ...m, joinedAt: m.joinedAt.toISOString() })),
+    lastAccessAt: d.lastAccessAt?.toISOString() ?? null,
+    subscriptionHistory: d.subscriptionHistory.map((h) => ({ ...h, at: h.at.toISOString() })),
+  }
 }
