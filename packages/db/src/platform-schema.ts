@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core'
+import { boolean, check, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core'
 import { organization } from './auth-schema.ts'
 
 // Platform tables: data of the platform itself, read and written only by platform use cases (staff authorized with
@@ -391,4 +391,46 @@ export const platformProviderEvent = pgTable(
     at: timestamp('at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   },
   (t) => [index('platform_provider_event_provider_idx').on(t.providerId, t.at), check('platform_provider_event_actor_check', sql`length(${t.actorId}) > 0`)],
+)
+
+/**
+ * What a business paid the platform (SA-18), recorded by hand by staff until recurring billing exists (SA-09). Not
+ * the payments a business takes from its own clients: those are its business data. A trigger rejects DELETE, TRUNCATE
+ * and every UPDATE but voiding once, so a mistake is voided and recorded again, never rewritten.
+ */
+export const subscriptionPayment = pgTable(
+  'subscription_payment',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // No foreign key: the payments of a deleted organization are kept, like its `subscription_event` rows.
+    organizationId: text('organization_id').notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    currency: text('currency').notNull(),
+    /** Mirrors PAYMENT_METHODS in @saas/core. */
+    method: text('method').$type<'transfer' | 'cash' | 'card'>().notNull(),
+    /** Calendar date it was paid. */
+    paidOn: date('paid_on', { mode: 'string' }).notNull(),
+    reference: text('reference'),
+    payerName: text('payer_name'),
+    note: text('note'),
+    recordedBy: text('recorded_by').notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+    voidedAt: timestamp('voided_at', { withTimezone: true }),
+    voidedBy: text('voided_by'),
+    voidReason: text('void_reason'),
+  },
+  (t) => [
+    index('subscription_payment_organization_idx').on(t.organizationId, t.paidOn),
+    // The same transfer recorded twice (a double click, two staff members) is refused; a voided one can be recorded again.
+    uniqueIndex('subscription_payment_reference_unique').on(t.organizationId, t.method, t.reference).where(sql`${t.voidedAt} is null`),
+    check('subscription_payment_amount_check', sql`${t.amountCents} > 0`),
+    check('subscription_payment_currency_check', sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check('subscription_payment_method_check', sql`${t.method} in ('transfer', 'cash', 'card')`),
+    check('subscription_payment_reference_check', sql`(${t.reference} is not null or ${t.method} = 'cash') and (${t.reference} is null or length(btrim(${t.reference})) between 1 and 100)`),
+    check('subscription_payment_recorded_by_check', sql`length(${t.recordedBy}) > 0`),
+    check(
+      'subscription_payment_void_check',
+      sql`num_nonnulls(${t.voidedAt}, ${t.voidedBy}, ${t.voidReason}) = 0 or (num_nonnulls(${t.voidedAt}, ${t.voidedBy}, ${t.voidReason}) = 3 and length(btrim(${t.voidReason})) between 1 and 500)`,
+    ),
+  ],
 )

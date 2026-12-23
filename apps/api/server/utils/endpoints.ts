@@ -23,6 +23,8 @@ import {
   type TenantSuspendedError,
   type PlanTerms,
   type PlanUseCases,
+  type PaymentUseCases,
+  type PresentedPayment,
   type Principal,
   type TenantUseCases,
   type SlotTakenError,
@@ -61,6 +63,9 @@ import type {
   UpdateModuleRequest,
   CreatePlanRequest,
   HealthResponse,
+  PaymentListView,
+  PaymentView,
+  RecordPaymentRequest,
   PlanLimitReached,
   PlanTermsInput,
   PlanView,
@@ -186,6 +191,26 @@ export async function reactivateTenant(tenants: TenantUseCases, principal: Princ
   await tenants.reactivate(principal, tenantId, body)
   return { tenantId, status: 'reactivated' as const }
 }
+
+const paymentView = (p: PresentedPayment): PaymentView => ({
+  ...p,
+  recordedAt: p.recordedAt.toISOString(),
+  voided: p.voided && { ...p.voided, at: p.voided.at.toISOString() },
+})
+
+/** GET /api/platform/tenants/{tenantId}/payments: what the tenant paid the platform (SA-18). Any staff member; soporte masked by the core. */
+export async function listPayments(payments: PaymentUseCases, principal: Principal, tenantId: string): Promise<PaymentListView> {
+  const { visibility, items } = await payments.list(principal, tenantId)
+  return { visibility, items: items.map(paymentView) }
+}
+
+/** POST /api/platform/tenants/{tenantId}/payments: records a payment received outside the platform. Finanzas and superadmin. */
+export const recordPayment = async (payments: PaymentUseCases, principal: Principal, tenantId: string, body: RecordPaymentRequest): Promise<PaymentView> =>
+  paymentView(await payments.record(principal, tenantId, body))
+
+/** POST /api/platform/tenants/{tenantId}/payments/{paymentId}/void: marks one recorded by mistake. Finanzas and superadmin. */
+export const voidPayment = async (payments: PaymentUseCases, principal: Principal, tenantId: string, paymentId: string, body: { reason: string }): Promise<PaymentView> =>
+  paymentView(await payments.void(principal, tenantId, paymentId, body))
 
 /** GET /api/platform/modules: the module catalog (SA-14). Any staff member. */
 export const listModules = (modules: ModuleUseCases, principal: Principal): Promise<ModuleView[]> => modules.list(principal)
