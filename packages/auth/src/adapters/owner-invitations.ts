@@ -57,14 +57,19 @@ export function makeOwnerInvitations(
     now?: () => Date
   },
 ) {
+  /** True once the mail service took the message; false (logged) when it refused or failed. */
   const send = (message: ReturnType<typeof ownerInvitationEmail>) =>
-    options.sendEmail(message).catch((error: unknown) => {
-      // The failure kind only: never the link, token or recipient. Staff can send it again.
-      console.error(JSON.stringify({ level: 'error', msg: 'email failed', subject: 'owner invitation', error: error instanceof Error ? error.name : 'unknown' }))
-    })
+    options.sendEmail(message).then(
+      () => true,
+      (error: unknown) => {
+        // The failure kind only: never the link, token or recipient. Staff are told and can send it again.
+        console.error(JSON.stringify({ level: 'error', msg: 'email failed', subject: 'owner invitation', error: error instanceof Error ? error.name : 'unknown' }))
+        return false
+      },
+    )
   return {
-    async invite({ owner, businessName, justCreated }: { owner: { userId: string; email: string; hasPassword: boolean }; businessName: string; justCreated: boolean }) {
-      if (owner.hasPassword) return void (await send(ownerAccessEmail(owner.email, businessName, options.webOrigin, justCreated)))
+    async invite({ owner, businessName, justCreated }: { owner: { userId: string; email: string; hasPassword: boolean }; businessName: string; justCreated: boolean }): Promise<boolean> {
+      if (owner.hasPassword) return send(ownerAccessEmail(owner.email, businessName, options.webOrigin, justCreated))
       let link: string
       try {
         const ctx = await auth.$context
@@ -78,11 +83,12 @@ export function makeOwnerInvitations(
         })
         link = `${ctx.baseURL}/reset-password/${token}?callbackURL=${encodeURIComponent(`${options.webOrigin}/restablecer-contrasena`)}`
       } catch (error) {
-        // The business already exists: a failed link must not read as a failed creation. Logged; staff send it again.
+        // The business already exists: a failed link must not read as a failed creation. Logged, and answered as not
+        // sent, so staff are told to send it again.
         console.error(JSON.stringify({ level: 'error', msg: 'owner invitation link failed', error: error instanceof Error ? error.name : 'unknown' }))
-        return
+        return false
       }
-      await send(ownerInvitationEmail(owner.email, businessName, link, justCreated))
+      return send(ownerInvitationEmail(owner.email, businessName, link, justCreated))
     },
   }
 }

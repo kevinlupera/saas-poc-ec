@@ -11,7 +11,7 @@ const { pending, error, run } = usePlatformAction('', { showRefusal: true })
 const CONFLICTS: Record<string, string> = {
   slug_taken: 'Ya existe un negocio con ese slug. Elige otro.',
   owner_unverified:
-    'Ese email tiene una cuenta que nunca se verificó, así que no la hacemos dueña. Pide al cliente que inicie sesión para verificarla, o usa otro email.',
+    'Ese email tiene una cuenta que nunca se verificó, así que no la hacemos dueña. Pide al cliente que inicie sesión para verificarla (si no conoce esa contraseña, puede pedir una nueva en "¿Olvidaste tu contraseña?"), o usa otro email.',
 }
 const templates = ref<TemplateView[]>([])
 const templatesFailed = ref(false)
@@ -56,9 +56,11 @@ async function submit() {
       if (code && CONFLICTS[code]) return void (error.value = CONFLICTS[code])
       throw cause
     }
-    const notice = created.ownerHasPassword
-      ? `Creaste ${form.name.trim()}. ${created.ownerEmail} ya tenía cuenta: le enviamos un email para que inicie sesión.`
-      : `Creaste ${form.name.trim()}. Enviamos a ${created.ownerEmail} un enlace para crear su contraseña (vence en 7 días).`
+    const notice = !created.emailSent
+      ? `Creaste ${form.name.trim()}, pero no pudimos enviar el email a ${created.ownerEmail}. Envíalo de nuevo con "Enviar de nuevo el email al dueño".`
+      : created.ownerHasPassword
+        ? `Creaste ${form.name.trim()}. ${created.ownerEmail} ya tenía cuenta: le enviamos un email para que inicie sesión.`
+        : `Creaste ${form.name.trim()}. Enviamos a ${created.ownerEmail} un enlace para crear su contraseña (vence en 7 días).`
     emit('created', created.tenantId, notice)
   })
 }

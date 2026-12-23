@@ -9,10 +9,14 @@ defineRouteMeta({
     parameters: [{ in: 'path', name: 'tenantId', required: true, description: 'Organization id', schema: { type: 'string' } }],
     responses: {
       200: {
-        description: 'Sent',
+        description: 'Done; `emailSent` false when the email could not be sent (try again)',
         content: {
           'application/json': {
-            schema: { type: 'object', required: ['ownerEmail', 'ownerHasPassword'], properties: { ownerEmail: { type: 'string' }, ownerHasPassword: { type: 'boolean' } } },
+            schema: {
+              type: 'object',
+              required: ['ownerEmail', 'ownerHasPassword', 'emailSent'],
+              properties: { ownerEmail: { type: 'string' }, ownerHasPassword: { type: 'boolean' }, emailSent: { type: 'boolean' } },
+            },
           },
         },
       },
