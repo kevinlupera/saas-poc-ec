@@ -247,6 +247,7 @@ SIGNIN="{\"email\":\"$NEW_OWNER\",\"password\":\"ownerpass1234\"}"
 expect "business: and signs in" 200 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/sign-in/email" -H "$J" -H "$O" -d "$SIGNIN")"
 R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SUP"); expect "business: soporte cannot email the owner again" 403 "$(echo "$R" | code)"
 R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SA"); expect "business: emailed again, now to sign in" "200 True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']")"
+expect "business: the email sent again does not say staff created it" 1 "$(mail_count_subject "$NEW_OWNER" "Tu acceso a")"
 R=$(call POST "/api/platform/tenants/nope-$S/owner-invitation" "$SA"); expect "business: unknown tenant" 404 "$(echo "$R" | code)"
 # An owner who already has an account, and a business that starts on trial.
 EXISTING=$(biz "Consultorio $S" "biz3-$S" "OWNER$S@t.co" consultorio "$PLAN" 1)

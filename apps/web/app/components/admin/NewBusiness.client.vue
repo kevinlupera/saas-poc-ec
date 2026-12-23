@@ -89,6 +89,7 @@ onMounted(async () => {
       Empezar con este plan como prueba gratis (la política de prueba fija los días)
     </label>
     <AuthField id="business-reason" v-model="form.reason" label="Motivo (queda en el historial)" maxlength="450" :disabled="pending" />
+    <AuthMessage v-if="!props.plans.length" error>No hay planes para elegir, o no pudimos cargarlos. Crea un plan en la pestaña Planes o recarga la página.</AuthMessage>
     <AuthMessage v-if="templatesFailed" error>No pudimos cargar las plantillas. Recarga la página.</AuthMessage>
     <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
     <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>

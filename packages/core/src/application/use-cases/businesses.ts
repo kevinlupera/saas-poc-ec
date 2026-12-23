@@ -23,7 +23,7 @@ export function makeBusinessUseCases(store: BusinessProvisioning, invitations: O
       if (created === 'slug_taken') throw new BusinessSlugTakenError()
       if (created === 'plan_not_found') throw new PlanNotFoundError('Unknown plan')
       if (created === 'template_not_found') throw new TemplateNotFoundError('Unknown template')
-      await invitations.invite({ owner: created.owner, businessName: business.name })
+      await invitations.invite({ owner: created.owner, businessName: business.name, justCreated: true })
       return { tenantId: created.tenantId, ownerEmail: created.owner.email, ownerHasPassword: created.owner.hasPassword }
     },
 
@@ -32,7 +32,8 @@ export function makeBusinessUseCases(store: BusinessProvisioning, invitations: O
       const found = await store.firstOwner(tenantId)
       if (found === 'tenant_not_found') throw new TenantNotFoundError('Unknown tenant')
       if (!found.owner) throw new OwnerNotFoundError('The business has no owner')
-      await invitations.invite({ owner: found.owner, businessName: found.businessName })
+      // The owner may have created the business themselves: this email does not say staff created it.
+      await invitations.invite({ owner: found.owner, businessName: found.businessName, justCreated: false })
       return { ownerEmail: found.owner.email, ownerHasPassword: found.owner.hasPassword }
     },
   }

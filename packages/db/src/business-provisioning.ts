@@ -81,17 +81,18 @@ export function makeBusinessProvisioning(db: Db) {
         // Matched without case, as Better Auth stores emails lowercased but older rows may not be.
         const findOwner = () =>
           tx.select({ id: user.id, verified: user.emailVerified }).from(user).where(eq(sql`lower(${user.email})`, input.ownerEmail)).limit(1).for('update')
-        let [ownerRow] = await findOwner()
-        if (!ownerRow) {
+        if (!(await findOwner()).length) {
           await tx.insert(user).values({ id: randomUUID(), name: input.ownerName, email: input.ownerEmail, emailVerified: true }).onConflictDoNothing({ target: user.email })
-          ;[ownerRow] = await findOwner()
-        } else if (!ownerRow.verified) {
+        }
+        // Read again whichever way: a sign-up that won the race above made an unverified account, checked below too.
+        const [ownerRow] = await findOwner()
+        if (!ownerRow!.verified) {
           // An account nobody proved the address of: whoever signed it up may not be the customer, and would sign in
           // as owner once the customer clicks a verification email. Its password and sessions go; the link mailed to
           // the address is then the only way in, so only the inbox's owner gets in.
-          await tx.delete(account).where(and(eq(account.userId, ownerRow.id), eq(account.providerId, 'credential')))
-          await tx.delete(session).where(eq(session.userId, ownerRow.id))
-          await tx.update(user).set({ emailVerified: true }).where(eq(user.id, ownerRow.id))
+          await tx.delete(account).where(and(eq(account.userId, ownerRow!.id), eq(account.providerId, 'credential')))
+          await tx.delete(session).where(eq(session.userId, ownerRow!.id))
+          await tx.update(user).set({ emailVerified: true }).where(eq(user.id, ownerRow!.id))
         }
         await tx.insert(member).values({ id: randomUUID(), organizationId: tenantId, userId: ownerRow!.id, role: 'owner', createdAt: new Date() })
 

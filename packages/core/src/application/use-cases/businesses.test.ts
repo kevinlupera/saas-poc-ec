@@ -51,7 +51,7 @@ test('create: on the plan, or on it as a trial for the policy days; then the own
       [true, new Date(now.getTime() + 14 * DAY), 'id-superadmin'],
     ],
   )
-  assert.deepEqual(invited, [{ owner, businessName: 'Barbería Ana' }, { owner, businessName: 'Barbería Ana' }])
+  assert.deepEqual(invited, [{ owner, businessName: 'Barbería Ana', justCreated: true }, { owner, businessName: 'Barbería Ana', justCreated: true }])
 })
 
 test('create: a taken slug, an unknown plan or template is named, and nobody is invited', async () => {
@@ -65,7 +65,7 @@ test('create: a taken slug, an unknown plan or template is named, and nobody is 
 test('invite again: the first owner of the business', async () => {
   const { uc, invited } = setup()
   assert.deepEqual(await uc.resendInvitation(staff('superadmin'), 't1'), { ownerEmail: 'ana@example.test', ownerHasPassword: false })
-  assert.equal(invited.length, 1)
+  assert.deepEqual(invited, [{ owner, businessName: 'Barbería Ana', justCreated: false }])
   await assert.rejects(setup({ firstOwner: async () => 'tenant_not_found' }).uc.resendInvitation(staff('superadmin'), 't9'), TenantNotFoundError)
   await assert.rejects(setup({ firstOwner: async () => ({ owner: null, businessName: 'x' }) }).uc.resendInvitation(staff('superadmin'), 't1'), OwnerNotFoundError)
 })
