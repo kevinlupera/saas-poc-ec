@@ -28,7 +28,7 @@ export interface TrialRunResult {
  * `platform:tenants:manage` starts a trial. `run` is the scheduled job (notices, then expiries); staff can also start
  * it by hand. It is safe to run often: notices are idempotent and each expiry is re-checked under a lock.
  */
-export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotification, onJobError: (error: unknown, step: { tenantId: string; step: 'notice' | 'expiry' }) => void = () => {}) {
+export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotification, onJobError: (error: unknown, step: { tenantId: string | null; step: 'notice' | 'expiry' }) => void = () => {}) {
   return {
     async policy(principal: Principal): Promise<StoredTrialPolicy> {
       authorizePlatformAction(principal, 'platform:tenants:read')
@@ -62,15 +62,23 @@ export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotificatio
       const policy = await store.getPolicy()
       const result: TrialRunResult = { notices: 0, movedToFree: 0, blocked: 0, failed: 0 }
       // One business's failure (a deadlock, a bad address) must not hold back the others: count it and go on.
-      for (const trial of await store.endingTrials(now, new Date(now.getTime() + TRIAL_NOTICE_DAYS[0] * DAY))) {
+      let ending: Awaited<ReturnType<TrialStore['endingTrials']>> = []
+      try {
+        ending = await store.endingTrials(now, new Date(now.getTime() + TRIAL_NOTICE_DAYS[0] * DAY))
+      } catch (error) {
+        // No notices this run, but the expiries below still happen.
+        result.failed++
+        onJobError(error, { tenantId: null, step: 'notice' })
+      }
+      for (const trial of ending) {
         const due = trialNoticeDue(trial.endsAt, now)
         if (!due || !trial.ownerEmail) continue
         const message = trialNoticeMessage({
           businessName: trial.businessName,
           endsAt: trial.endsAt,
           now,
-          onExpiry: policy.onExpiry,
-          freePlanName: policy.freePlanName ?? undefined,
+          // What `expire` will do, so the notice promises nothing else.
+          nextPlanName: policy.onExpiry === 'free' ? (trial.preTrialPlanName ?? (policy.freePlanIsFree ? policy.freePlanName : null)) : null,
           timeZone: trial.timeZone ?? undefined,
         })
         try {

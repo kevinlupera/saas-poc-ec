@@ -66,10 +66,13 @@ onMounted(() => run(load))
     <template v-if="policy && !editing">
       <p class="text-sm">
         Cada prueba dura {{ policy.days }} {{ policy.days === 1 ? 'día' : 'días' }}. Al terminar sin un plan pagado, el negocio
-        <template v-if="policy.onExpiry === 'free'">pasa al plan {{ policy.freePlanName ?? 'gratis' }}.</template>
+        <template v-if="policy.onExpiry === 'free'">vuelve al plan gratis que tenía antes o pasa al plan {{ policy.freePlanName ?? 'gratis' }}.</template>
         <template v-else>queda en solo lectura hasta que el equipo decida.</template>
         El dueño recibe un aviso 7, 3 y 1 día antes.
       </p>
+      <AuthMessage v-if="policy.onExpiry === 'free' && !policy.freePlanIsFree" error>
+        El plan {{ policy.freePlanName ?? 'gratis' }} ya no cuesta 0: mientras siga así, las pruebas que terminen quedan en solo lectura.
+      </AuthMessage>
       <p class="text-xs text-muted-foreground">Último cambio: {{ dateTime.format(new Date(policy.updatedAt)) }} ({{ policy.updatedBy }})</p>
       <Button v-if="props.canManage" variant="outline" size="sm" :disabled="pending" @click="edit">Cambiar política</Button>
     </template>

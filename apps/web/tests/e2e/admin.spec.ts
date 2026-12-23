@@ -8,7 +8,7 @@ async function me(page: Page, body: unknown, status = 200) {
   await page.route('http://localhost:3001/api/me', route => json(route, body, status))
 }
 
-const trialPolicy = { days: 14, onExpiry: 'free', freePlanId: '22222222-2222-4222-8222-222222222222', freePlanName: 'Gratis', updatedAt: '2026-12-01T00:00:00.000Z', updatedBy: 'migration' }
+const trialPolicy = { days: 14, onExpiry: 'free', freePlanId: '22222222-2222-4222-8222-222222222222', freePlanName: 'Gratis', freePlanIsFree: true, updatedAt: '2026-12-01T00:00:00.000Z', updatedBy: 'migration' }
 
 // The tenant detail also loads its modules (SA-14), and the plans tab the trial policy (SA-08); tests that need them
 // register their own route, which wins.
@@ -557,7 +557,7 @@ test('soporte reads the trial policy but cannot change it', async ({ page }) => 
   await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan, freePlan]))
   await page.goto('/admin')
   await page.getByRole('tab', { name: 'Planes' }).click()
-  await expect(page.getByText('Cada prueba dura 14 días. Al terminar sin un plan pagado, el negocio pasa al plan Gratis.', { exact: false })).toBeVisible()
+  await expect(page.getByText('Cada prueba dura 14 días. Al terminar sin un plan pagado, el negocio vuelve al plan gratis que tenía antes o pasa al plan Gratis.', { exact: false })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Cambiar política' })).toHaveCount(0)
 })
 
@@ -610,4 +610,19 @@ test('superadmin starts the one trial of a tenant; a tenant that had it shows no
   await expect(page.getByText(/^Hasta el /)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Empezar prueba' })).toHaveCount(0)
   expect(body).toEqual({ planId: plan.id, reason: 'Demo comercial' })
+})
+
+test('a refused trial says why: a business on a paid plan', async ({ page }) => {
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  // On an older version of the plan: the screen cannot tell its price, so it offers the form and the API decides.
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, { ...detail, plan: detail.plan ? { ...detail.plan, outdated: true } : null }))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/trial', route => json(route, { statusCode: 409, statusMessage: 'Conflict', data: { code: 'paid_plan' } }, 409))
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+  await page.getByLabel('Empezar prueba con el plan').selectOption(plan.id)
+  await page.getByLabel('Motivo de la prueba').fill('Demo')
+  await page.getByRole('button', { name: 'Empezar prueba' }).click()
+  await expect(page.getByText('Este negocio tiene un plan pagado: la prueba lo reemplazaría.', { exact: false })).toBeVisible()
 })

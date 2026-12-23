@@ -3,6 +3,8 @@ import type { TrialExpiryAction, TrialPolicy } from '../../../domain/trial.ts'
 export interface StoredTrialPolicy extends TrialPolicy {
   /** Name of the free plan, for the notices; null without one. */
   freePlanName: string | null
+  /** Whether the free plan's current version still costs 0; if not, trials that would move to it end read-only. */
+  freePlanIsFree: boolean
   updatedAt: Date
   updatedBy: string
 }
@@ -13,8 +15,10 @@ export interface EndingTrial {
   endsAt: Date
   /** The owner's email, where notices go; null if the business has no owner. */
   ownerEmail: string | null
-  /** The business's time zone (its first location's), for the date in the notice; null without one. */
+  /** The business's time zone (its first location's), for the date in the notice; null without one or unreadable. */
   timeZone: string | null
+  /** The plan it had before the trial (one that costs 0), which it goes back to at the end; null without one. */
+  preTrialPlanName: string | null
 }
 
 /** Driven port: the trial policy and businesses on trial (SA-08). Platform data: callers authorize first. */
@@ -35,9 +39,9 @@ export interface TrialStore {
   expiredTrials(now: Date): Promise<{ tenantId: string; endsAt: Date }[]>
   /**
    * Ends one trial as the policy says, re-checked under a lock: `'skipped'` if it is no longer that trial (staff
-   * changed the plan meanwhile). `free` moves it to the free plan's current version, if that version still costs 0.
-   * Otherwise (`block`, or a free plan that now costs money) it goes back to the plan it had before the trial, or to
-   * no plan, and is suspended: it never stays on the trial's plan or lands on a paid one.
+   * changed the plan meanwhile). `free` moves it back to the plan it had before the trial (it cost 0), or else to the
+   * free plan's current version if that still costs 0. Otherwise (`block`, or no such plan) it goes back to its
+   * pre-trial plan, or to no plan, and is suspended: it never stays on the trial's plan or lands on a paid one.
    */
   expire(tenantId: string, endsAt: Date, action: { onExpiry: TrialExpiryAction; freePlanId: string | null }): Promise<'moved' | 'blocked' | 'skipped'>
 }

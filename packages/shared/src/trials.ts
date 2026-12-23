@@ -7,6 +7,7 @@ export const TrialPolicySchema = z.object({
   onExpiry: z.enum(['free', 'block']),
   freePlanId: z.string().nullable(),
   freePlanName: z.string().nullable(),
+  freePlanIsFree: z.boolean(),
   updatedAt: z.string(),
   updatedBy: z.string(),
 })

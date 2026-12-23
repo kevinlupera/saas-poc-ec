@@ -16,12 +16,13 @@ defineRouteMeta({
         schemas: {
           TrialPolicy: {
             type: 'object',
-            required: ['days', 'onExpiry', 'freePlanId', 'freePlanName', 'updatedAt', 'updatedBy'],
+            required: ['days', 'onExpiry', 'freePlanId', 'freePlanName', 'freePlanIsFree', 'updatedAt', 'updatedBy'],
             properties: {
               days: { type: 'integer', minimum: 1, maximum: 90, description: 'Length of a new trial' },
               onExpiry: { type: 'string', enum: ['free', 'block'] },
               freePlanId: { type: 'string', nullable: true, description: 'The free plan (price 0); required for `free`' },
               freePlanName: { type: 'string', nullable: true },
+              freePlanIsFree: { type: 'boolean', description: "Whether the free plan's current version still costs 0; if not, trials that would end on it end read-only" },
               updatedAt: { type: 'string', format: 'date-time' },
               updatedBy: { type: 'string', description: "The staff member's email, or `migration` for the seed" },
             },

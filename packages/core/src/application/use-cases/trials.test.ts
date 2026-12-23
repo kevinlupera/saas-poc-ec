@@ -15,7 +15,7 @@ const DAY = 86_400_000
 const now = new Date('2026-12-01T12:00:00Z')
 const staff = (role: string): Principal => ({ kind: 'user', id: `id-${role}`, ...resolvePlatformAccess({ role, twoFactorEnabled: true }) })
 const owner: Principal = { kind: 'user', id: 'owner', tenantId: 't1', role: 'owner' }
-const policy: StoredTrialPolicy = { days: 14, onExpiry: 'free', freePlanId: 'free-1', freePlanName: 'Gratis', updatedAt: new Date(0), updatedBy: 'migration' }
+const policy: StoredTrialPolicy = { days: 14, onExpiry: 'free', freePlanId: 'free-1', freePlanName: 'Gratis', freePlanIsFree: true, updatedAt: new Date(0), updatedBy: 'migration' }
 
 function setup(over: Partial<TrialStore> = {}, failEnqueueFor?: string) {
   const calls: unknown[][] = []
@@ -32,9 +32,9 @@ function setup(over: Partial<TrialStore> = {}, failEnqueueFor?: string) {
       return 'ok'
     },
     endingTrials: async () => [
-      { tenantId: 't1', businessName: 'Ana', endsAt: new Date(now.getTime() + 2 * DAY), ownerEmail: 'ana@example.test', timeZone: 'America/Guayaquil' },
-      { tenantId: 't2', businessName: 'Sin dueño', endsAt: new Date(now.getTime() + DAY / 2), ownerEmail: null, timeZone: null },
-      { tenantId: 't3', businessName: 'Lejos', endsAt: new Date(now.getTime() + 6.5 * DAY), ownerEmail: 'lejos@example.test', timeZone: null },
+      { tenantId: 't1', businessName: 'Ana', endsAt: new Date(now.getTime() + 2 * DAY), ownerEmail: 'ana@example.test', timeZone: 'America/Guayaquil', preTrialPlanName: null },
+      { tenantId: 't2', businessName: 'Sin dueño', endsAt: new Date(now.getTime() + DAY / 2), ownerEmail: null, timeZone: null, preTrialPlanName: null },
+      { tenantId: 't3', businessName: 'Lejos', endsAt: new Date(now.getTime() + 6.5 * DAY), ownerEmail: 'lejos@example.test', timeZone: null, preTrialPlanName: 'Socio' },
     ],
     expiredTrials: async () => [
       { tenantId: 't4', endsAt: new Date(now.getTime() - DAY) },
@@ -99,6 +99,9 @@ test('a run queues each due notice once, to the owner, then ends expired trials 
     ],
   )
   assert.match(queued[0]![1].subject, /Ana termina en 2 días/)
+  // Each notice names the plan the business will really be on: its own free plan when it had one.
+  assert.match(queued[0]![1].text, /pasará al plan Gratis/)
+  assert.match(queued[1]![1].text, /pasará al plan Socio/)
   assert.deepEqual(calls.map((c) => [c[0], c[1], c[3]]), [
     ['expire', 't4', { onExpiry: 'free', freePlanId: 'free-1' }],
     ['expire', 't5', { onExpiry: 'free', freePlanId: 'free-1' }],
@@ -125,4 +128,23 @@ test('one failing business does not stop the run: it is counted, reported, and t
     ['queue down', { tenantId: 't1', step: 'notice' }],
     ['deadlock', { tenantId: 't4', step: 'expiry' }],
   ])
+})
+
+test('the notice promises read-only when the free plan costs money now, or the policy blocks', async () => {
+  for (const p of [{ ...policy, freePlanIsFree: false }, { ...policy, onExpiry: 'block' as const, freePlanId: null }]) {
+    const { trials, queued } = setup({ getPolicy: async () => p })
+    await trials.run(null, now)
+    assert.match(queued[0]![1].text, /solo lectura/)
+  }
+})
+
+test('a failed read of the ending trials skips the notices, not the expiries', async () => {
+  const { trials, calls, errors } = setup({
+    endingTrials: async () => {
+      throw new Error('db down')
+    },
+  })
+  assert.deepEqual(await trials.run(null, now), { notices: 0, movedToFree: 1, blocked: 0, failed: 1 })
+  assert.equal(calls.length, 2)
+  assert.deepEqual(errors, [['db down', { tenantId: null, step: 'notice' }]])
 })

@@ -11,6 +11,7 @@ export interface TrialPolicyRow {
   onExpiry: 'free' | 'block'
   freePlanId: string | null
   freePlanName: string | null
+  freePlanIsFree: boolean
   updatedAt: Date
   updatedBy: string
 }
@@ -30,14 +31,16 @@ export function makeTrialStore(db: Db) {
           onExpiry: trialPolicy.onExpiry,
           freePlanId: trialPolicy.freePlanId,
           freePlanName: plan.name,
+          freePlanIsFree: sql<boolean>`coalesce(${planVersion.priceCents} = 0, false)`,
           updatedAt: trialPolicy.updatedAt,
           updatedBy: sql<string>`coalesce(${user.email}, ${trialPolicy.updatedBy})`,
         })
         .from(trialPolicy)
         .leftJoin(plan, eq(plan.id, trialPolicy.freePlanId))
+        .leftJoin(planVersion, eq(planVersion.id, plan.currentVersionId))
         .leftJoin(user, eq(user.id, trialPolicy.updatedBy))
       // Seeded by the migration; the defaults stand in only for a database that lost the row.
-      return row ?? { days: 14, onExpiry: 'block', freePlanId: null, freePlanName: null, updatedAt: new Date(0), updatedBy: 'default' }
+      return row ?? { days: 14, onExpiry: 'block', freePlanId: null, freePlanName: null, freePlanIsFree: false, updatedAt: new Date(0), updatedBy: 'default' }
     },
 
     async setPolicy(input: { days: number; onExpiry: 'free' | 'block'; freePlanId: string | null; actorId: string }): Promise<'ok' | 'plan_not_found' | 'plan_not_free'> {
@@ -112,18 +115,27 @@ export function makeTrialStore(db: Db) {
           endsAt: tenantSubscription.trialEndsAt,
           // The oldest owner: the one who created the business, when there are several.
           ownerEmail: sql<string | null>`(select u.email from ${member} m join ${user} u on u.id = m.user_id where m.organization_id = ${tenantSubscription.organizationId} and m.role = 'owner' order by m.created_at limit 1)`,
+          preTrialPlanName: plan.name,
         })
         .from(tenantSubscription)
         .innerJoin(organization, eq(organization.id, tenantSubscription.organizationId))
+        .leftJoin(planVersion, eq(planVersion.id, tenantSubscription.preTrialPlanVersionId))
+        .leftJoin(plan, eq(plan.id, planVersion.planId))
         .where(and(eq(tenantSubscription.status, 'trial'), gt(tenantSubscription.trialEndsAt, now), lte(tenantSubscription.trialEndsAt, until)))
         .orderBy(asc(tenantSubscription.trialEndsAt))
-      // The first location's time zone, as the plan's monthly window uses: business data, read as that tenant.
-      return Promise.all(
-        rows.map(async (r) => {
-          const [zone] = await withTenant(db, r.tenantId, (tx) => tx.select({ timeZone: location.timeZone }).from(location).orderBy(asc(location.createdAt), asc(location.id)).limit(1))
-          return { ...r, endsAt: r.endsAt!, timeZone: zone?.timeZone ?? null }
-        }),
-      )
+      // The first location's time zone, as the plan's monthly window uses: business data, read as that tenant. A
+      // failed read only costs the notice its local date (the platform's zone instead), never the run.
+      const zoneOf = async (tenantId: string) => {
+        try {
+          const [zone] = await withTenant(db, tenantId, (tx) => tx.select({ timeZone: location.timeZone }).from(location).orderBy(asc(location.createdAt), asc(location.id)).limit(1))
+          return zone?.timeZone ?? null
+        } catch {
+          return null
+        }
+      }
+      const result = []
+      for (const r of rows) result.push({ ...r, endsAt: r.endsAt!, timeZone: await zoneOf(r.tenantId) })
+      return result
     },
 
     async expiredTrials(now: Date) {
@@ -156,18 +168,21 @@ export function makeTrialStore(db: Db) {
           .for('update')
         // Compared to the millisecond: the job read the end as a JS date. Staff changed it meanwhile (a plan, another trial end): that decision stands.
         if (!sub) return 'skipped' as const
-        if (action.onExpiry === 'free' && free?.current) {
+        // `free`: back to the plan it had (it cost 0, as `startTrial` requires, and a version never changes), else to the
+        // policy's free plan. A business keeps its own free plan rather than drop to the standard one.
+        const next = action.onExpiry === 'free' ? (sub.preTrial ?? free?.current ?? null) : null
+        if (next) {
           await tx
             .update(tenantSubscription)
-            .set({ planVersionId: free.current, status: 'active', trialEndsAt: null, preTrialPlanVersionId: null, updatedAt: sql`now()` })
+            .set({ planVersionId: next, status: 'active', trialEndsAt: null, preTrialPlanVersionId: null, updatedAt: sql`now()` })
             .where(eq(tenantSubscription.organizationId, tenantId))
           await tx.insert(subscriptionEvent).values({
             organizationId: tenantId,
             kind: 'assigned',
             fromPlanVersionId: sub.planVersionId,
-            toPlanVersionId: free.current,
+            toPlanVersionId: next,
             actorId: TRIAL_JOB_ACTOR,
-            reason: 'Fin de la prueba: pasa al plan gratis',
+            reason: sub.preTrial ? 'Fin de la prueba: vuelve a su plan anterior' : 'Fin de la prueba: pasa al plan gratis',
           })
           return 'moved' as const
         }

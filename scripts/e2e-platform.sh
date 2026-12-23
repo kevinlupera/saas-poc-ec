@@ -191,7 +191,8 @@ R=$(call GET /api/platform/trial-policy "$SUP"); expect "trial: soporte reads th
 FREE=$(echo "$R" | field "d['freePlanId']")
 SEEDED="{\"days\":14,\"onExpiry\":\"free\",\"freePlanId\":\"$FREE\"}"
 R=$(call PUT /api/platform/trial-policy "$SUP" "$SEEDED"); expect "trial: soporte cannot change the policy" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
-R=$(call PUT /api/platform/trial-policy "$SA" '{"days":0,"onExpiry":"block","freePlanId":null}'); expect "trial: days 1 to 90" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'days' in d['message']")"
+ZERO_DAYS='{"days":0,"onExpiry":"block","freePlanId":null}'
+R=$(call PUT /api/platform/trial-policy "$SA" "$ZERO_DAYS"); expect "trial: days 1 to 90" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'days' in d['message']")"
 PAID_FREE="{\"days\":14,\"onExpiry\":\"free\",\"freePlanId\":\"$PLAN\"}"
 R=$(call PUT /api/platform/trial-policy "$SA" "$PAID_FREE"); expect "trial: the free plan must cost 0" "409 plan_not_free" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 START="{\"planId\":\"$PLAN\",\"reason\":\"demo\"}"
@@ -212,7 +213,8 @@ $PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('millisecond
 call POST /api/platform/trials/run "$SA" > /dev/null
 R=$(call GET "/api/platform/tenants/$TRIAL" "$SUP"); expect "trial: ended on the free plan" "active gratis None True system:trials" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['plan']['code']") $(echo "$R" | field "d['trial']['endsAt']") $(echo "$R" | field "d['trial']['used']") $(echo "$R" | field "d['subscriptionHistory'][0]['actor']")"
 # With `block`, an ended trial turns read-only instead.
-expect "trial: policy set to block" 200 "$(call PUT /api/platform/trial-policy "$SA" '{"days":7,"onExpiry":"block","freePlanId":null}' | code)"
+BLOCK='{"days":7,"onExpiry":"block","freePlanId":null}'
+R=$(call PUT /api/platform/trial-policy "$SA" "$BLOCK"); expect "trial: policy set to block" 200 "$(echo "$R" | code)"
 expect "trial: second business on trial" 200 "$(call POST "/api/platform/tenants/$TRIAL2/trial" "$SA" "$START" | code)"
 $PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() - interval '1 minute') WHERE organization_id = '$TRIAL2'" > /dev/null
 call POST /api/platform/trials/run "$SA" > /dev/null

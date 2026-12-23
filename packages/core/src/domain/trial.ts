@@ -78,15 +78,22 @@ function endDate(endsAt: Date, timeZone: string | undefined) {
  * The notice to the owner (Spanish, the platform's default language). It says the time actually left, not the
  * threshold that made it due: a notice sent late, or for a short trial, must not say more days than remain.
  */
-export function trialNoticeMessage(input: { businessName: string; endsAt: Date; now: Date; onExpiry: TrialExpiryAction; freePlanName?: string; timeZone?: string }) {
+export function trialNoticeMessage(input: {
+  businessName: string
+  endsAt: Date
+  now: Date
+  /** The plan the business will be on after the trial, or null when it turns read-only. */
+  nextPlanName: string | null
+  timeZone?: string
+}) {
   const date = endDate(input.endsAt, input.timeZone)
   const left = input.endsAt.getTime() - input.now.getTime()
   // Rounded: a notice sent a few seconds after the 2-day mark still says 2 days, not 1.
   const days = Math.round(left / DAY)
   const when = left < DAY ? 'en menos de un día' : `en ${days} ${days === 1 ? 'día' : 'días'}`
   const after =
-    input.onExpiry === 'free'
-      ? `Después pasará al plan ${input.freePlanName ?? 'gratis'}, con sus límites.`
+    input.nextPlanName !== null
+      ? `Después pasará al plan ${input.nextPlanName}, con sus límites.`
       : 'Después quedará en solo lectura: tus datos se conservan, pero no podrás recibir reservas nuevas hasta elegir un plan.'
   const text = `Hola. La prueba gratis de ${input.businessName} termina el ${date}. ${after} Para seguir sin cambios, contáctanos y elige un plan.`
   return { subject: `Tu prueba de ${input.businessName} termina ${when}`, text, html: `<p>${escapeHtml(text)}</p>` }

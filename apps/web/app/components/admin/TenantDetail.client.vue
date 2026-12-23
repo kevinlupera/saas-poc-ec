@@ -21,9 +21,20 @@ const modulesVersion = ref(0)
 const statusReason = ref('')
 // Its own request state: a 409 here means another staff member changed the status first.
 const statusAction = usePlatformAction('Otra persona del equipo ya cambió el estado de este negocio. Te mostramos el estado actual.')
-// SA-08: a 409 here means the business cannot start a trial now: it had one (perhaps just started by someone else),
-// it is on a paid plan (a trial would replace it), or it is suspended.
-const trialAction = usePlatformAction('No se puede empezar la prueba: este negocio ya la tuvo, tiene un plan pagado o está suspendido. Te mostramos el estado actual.')
+// SA-08: a 409 names why the business cannot start a trial now; each reason gets its own message.
+const trialAction = usePlatformAction()
+const TRIAL_REFUSALS: Record<string, string> = {
+  trial_already_used: 'Este negocio ya tuvo su prueba. Te mostramos el estado actual.',
+  paid_plan: 'Este negocio tiene un plan pagado: la prueba lo reemplazaría. Solo se ofrece sin plan o con un plan de precio 0.',
+  tenant_suspended: 'Este negocio está suspendido: reactívalo antes de empezar una prueba.',
+}
+// A plan with a price, as far as the plan list shows it (the version it is on, when that is the current one): the API
+// refuses a trial over it, so the form is not offered. An older version shows the form; the API still decides.
+const onPaidPlan = computed(() => {
+  const current = detail.value?.plan
+  if (!current || current.outdated) return false
+  return (plans.value.find((p) => p.id === current.id)?.current.priceCents ?? 0) > 0
+})
 const trialPlanId = ref('')
 const trialReason = ref('')
 // One change at a time: the plan and status forms share `saving`, which keeps the detail open until the list is refreshed.
@@ -139,8 +150,14 @@ async function startTrial() {
   saving.value = true
   try {
     await trialAction.run(async () => {
-      const started = await $api(`/api/platform/tenants/${props.tenantId}/trial`, { method: 'POST', body: { planId: trialPlanId.value, reason: trialReason.value.trim() } })
-      endsAt = started.endsAt
+      try {
+        const started = await $api(`/api/platform/tenants/${props.tenantId}/trial`, { method: 'POST', body: { planId: trialPlanId.value, reason: trialReason.value.trim() } })
+        endsAt = started.endsAt
+      } catch (cause) {
+        const code = (cause as { data?: { data?: { code?: string } } })?.data?.data?.code
+        if (code && TRIAL_REFUSALS[code]) trialAction.error.value = TRIAL_REFUSALS[code]
+        else throw cause
+      }
     })
   } finally {
     saving.value = false
@@ -260,7 +277,7 @@ onMounted(async () => {
           {{ detail.status === 'suspended' ? 'Reactivar negocio' : 'Suspender negocio' }}
         </Button>
       </form>
-      <form v-if="props.canManage && !detail.trial.used && detail.status !== 'suspended'" class="flex flex-wrap items-end gap-3" :aria-busy="busy" @submit.prevent="startTrial">
+      <form v-if="props.canManage && !detail.trial.used && detail.status !== 'suspended' && !onPaidPlan" class="flex flex-wrap items-end gap-3" :aria-busy="busy" @submit.prevent="startTrial">
         <p class="w-full text-xs text-muted-foreground">Una prueba por negocio, solo sin plan o con un plan de precio 0. Al terminar, decide la política de prueba.</p>
         <div class="space-y-2">
           <Label for="tenant-trial-plan">Empezar prueba con el plan</Label>
