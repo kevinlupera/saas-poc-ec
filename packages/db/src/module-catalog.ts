@@ -55,14 +55,14 @@ export function makeModuleCatalog(db: Db) {
       }
     },
 
-    /** A missing description keeps the stored one. */
-    async update(key: string, input: Omit<ModuleRow, 'key' | 'description'> & { description?: string; actorId: string }): Promise<ModuleRow | 'not_found'> {
+    /** Only the fields given change; a missing one keeps the stored value. */
+    async update(key: string, input: Partial<Omit<ModuleRow, 'key'>> & { actorId: string }): Promise<ModuleRow | 'not_found'> {
       const [row] = await db
         .update(module)
         .set({
-          name: input.name,
+          ...(input.name === undefined ? {} : { name: input.name }),
           ...(input.description === undefined ? {} : { description: input.description }),
-          stage: input.stage,
+          ...(input.stage === undefined ? {} : { stage: input.stage }),
           updatedBy: input.actorId,
           updatedAt: sql`now()`,
         })
