@@ -7,6 +7,14 @@ import { TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 // SA-02: a tenant's name opens its detail; a superadmin (`canManage`) can change its plan there.
 const props = defineProps<{ canManage: boolean }>()
 const selected = ref<string | null>(null)
+
+// Back from the detail: focus returns to the tenant that was opened.
+async function close() {
+  const id = selected.value
+  selected.value = null
+  await nextTick()
+  document.querySelector<HTMLButtonElement>(`[data-tenant-id="${CSS.escape(id ?? '')}"]`)?.focus()
+}
 const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction()
 const page = ref<TenantPageView | null>(null)
@@ -56,7 +64,7 @@ onMounted(() =>
     v-if="selected"
     :tenant-id="selected"
     :can-manage="props.canManage"
-    @close="selected = null"
+    @close="close"
     @changed="goTo(current)"
   />
   <div v-show="!selected" class="space-y-6">
@@ -102,7 +110,7 @@ onMounted(() =>
           <tbody>
             <tr v-for="t in page.items" :key="t.id" class="border-b border-border align-top">
               <td class="py-2">
-                <button type="button" class="text-left font-medium text-primary hover:underline" :aria-label="`Ver detalle de ${t.name}`" @click="selected = t.id">{{ t.name }}</button>
+                <button type="button" class="text-left font-medium text-primary hover:underline" :data-tenant-id="t.id" :aria-label="`Ver detalle de ${t.name}`" @click="selected = t.id">{{ t.name }}</button>
                 <div class="text-muted-foreground">{{ t.slug }}</div>
               </td>
               <td>{{ TENANT_STATUS_LABELS[t.status] }}</td>

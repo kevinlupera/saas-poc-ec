@@ -117,6 +117,16 @@ const toSummary = (r: SummarySelect): TenantSummaryRow => ({
       : null,
 })
 
+/** An IANA zone name the runtime knows (and so Postgres, which ships the same database). */
+const knownZone = (zone: string) => {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone })
+    return /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(zone)
+  } catch {
+    return false
+  }
+}
+
 const fromVersion = alias(planVersion, 'from_version')
 const fromPlan = alias(plan, 'from_plan')
 const toVersion = alias(planVersion, 'to_version')
@@ -244,7 +254,8 @@ export function makeTenantAdmin(db: Db) {
 
       const counts = await withTenant(db, tenantId, async (tx) => {
         const [zone] = await tx.select({ timeZone: location.timeZone }).from(location).orderBy(asc(location.createdAt), asc(location.id)).limit(1)
-        const tz = zone?.timeZone ?? 'UTC'
+        // `location.time_zone` is free text: an unknown zone must not hide the whole detail, so it reads as UTC.
+        const tz = zone && knownZone(zone.timeZone) ? zone.timeZone : 'UTC'
         const monthStart = sql`(date_trunc('month', now() at time zone ${tz}) at time zone ${tz})`
         const [pros] = await tx.select({ n: count() }).from(professional)
         const [locs] = await tx.select({ n: count() }).from(location)

@@ -229,6 +229,14 @@ test('detail: a tenant without plan, location or session reads as unlimited, UTC
   assert.deepEqual(detail.subscriptionHistory, [])
 })
 
+test('detail: a location with an unknown time zone reads as UTC instead of failing', async () => {
+  const t = await org('Eta')
+  await seedAgenda(app, t, { timeZone: 'Foo/Bar' })
+  const detail = await admin.detail(t)
+  if (detail === 'not_found') throw new Error('expected the tenant')
+  assert.equal(detail.usage.timeZone, 'UTC')
+})
+
 test('detail: an unknown tenant is not_found', async () => {
   assert.equal(await admin.detail(`org-${randomUUID()}`), 'not_found')
 })

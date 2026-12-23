@@ -19,7 +19,13 @@ const plansFailed = ref(false)
 const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
 const date = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium' })
 // The month of the plan limit, named in its own time zone (the instant alone reads as the previous month east of UTC).
-const monthName = (d: TenantDetailView) => new Intl.DateTimeFormat('es-EC', { month: 'long', year: 'numeric', timeZone: d.usage.timeZone }).format(new Date(d.usage.monthStart))
+const monthName = (d: TenantDetailView) => {
+  try {
+    return new Intl.DateTimeFormat('es-EC', { month: 'long', year: 'numeric', timeZone: d.usage.timeZone }).format(new Date(d.usage.monthStart))
+  } catch {
+    return 'este mes'
+  }
+}
 
 async function load() {
   const result = await $api(`/api/platform/tenants/${props.tenantId}`)
@@ -50,7 +56,11 @@ async function changePlan() {
   }
 }
 
+// Focus moves into the detail when it opens, so keyboard and screen-reader users keep their place.
+const title = ref<HTMLElement | null>(null)
+
 onMounted(async () => {
+  title.value?.focus()
   await run(load)
   if (!props.canManage) return
   // The plan choices only serve the change form: their failure is reported there, never over the detail.
@@ -66,8 +76,9 @@ onMounted(async () => {
 <template>
   <section class="space-y-6 rounded-lg border border-border p-4" aria-labelledby="tenant-detail-title">
     <div class="flex flex-wrap items-start justify-between gap-2">
-      <h3 id="tenant-detail-title" class="text-lg font-semibold">{{ detail?.name ?? 'Negocio' }}</h3>
-      <Button variant="outline" size="sm" @click="emit('close')">Volver a la lista</Button>
+      <h3 id="tenant-detail-title" ref="title" tabindex="-1" class="text-lg font-semibold focus:outline-none">{{ detail?.name ?? 'Negocio' }}</h3>
+      <!-- Disabled while saving: closing mid-request would drop the list refresh that follows the change. -->
+      <Button variant="outline" size="sm" :disabled="pending" @click="emit('close')">Volver a la lista</Button>
     </div>
     <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
     <div v-if="pending && !detail" role="status" class="flex items-center gap-2 text-sm text-muted-foreground">
