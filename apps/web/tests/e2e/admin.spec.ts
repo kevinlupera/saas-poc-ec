@@ -203,3 +203,44 @@ test('staff list tenants and filter them; only filled filters reach the API', as
   const last = queries.at(-1)!
   expect(Object.fromEntries(last)).toEqual({ status: 'suspended', plan: plan.id, query: 'ana', page: '1' })
 })
+
+test('paging keeps the filters of the page on screen, even after the form changed', async ({ page }) => {
+  const queries: Record<string, string>[] = []
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants**', route => {
+    const query = Object.fromEntries(new URL(route.request().url()).searchParams)
+    queries.push(query)
+    return json(route, { ...tenantPage([tenant], 30), page: Number(query.page) })
+  })
+  await page.goto('/admin')
+  await page.getByLabel('Estado').selectOption('trial')
+  await page.getByRole('button', { name: 'Buscar' }).click()
+  await expect(page.getByText('Página 1 de 2')).toBeVisible()
+  // Changed but not searched: the next page still uses the applied filter.
+  await page.getByLabel('Estado').selectOption('suspended')
+  await page.getByRole('button', { name: 'Siguiente' }).click()
+  await expect(page.getByText('Página 2 de 2')).toBeVisible()
+  expect(queries.at(-1)).toEqual({ status: 'trial', page: '2' })
+})
+
+test('a page past a total that shrank moves to the new last page', async ({ page }) => {
+  const queries: string[] = []
+  let shrunk = false
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants**', route => {
+    const p = Number(new URL(route.request().url()).searchParams.get('page'))
+    queries.push(String(p))
+    if (p === 2) shrunk = true
+    // 26 tenants at first (2 pages); by the time page 2 is asked for, one left (25, 1 page).
+    const total = shrunk ? 25 : 26
+    return json(route, { ...tenantPage(p === 2 ? [] : [tenant], total), page: p })
+  })
+  await page.goto('/admin')
+  await expect(page.getByText('Página 1 de 2')).toBeVisible()
+  await page.getByRole('button', { name: 'Siguiente' }).click()
+  await expect(page.getByRole('row', { name: /Barbería Ana/ })).toBeVisible()
+  await expect(page.getByText('25 negocios')).toBeVisible()
+  expect(queries).toEqual(['1', '2', '1'])
+})

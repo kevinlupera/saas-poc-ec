@@ -51,7 +51,7 @@ onMounted(() =>
 <template>
   <div class="space-y-6">
     <form class="flex flex-wrap items-end gap-3" :aria-busy="pending" @submit.prevent="search()">
-      <div class="min-w-56 flex-1"><AuthField id="tenants-query" v-model="filters.query" label="Buscar por nombre, slug o email del dueño" :disabled="pending" /></div>
+      <div class="min-w-56 flex-1"><AuthField id="tenants-query" v-model="filters.query" label="Buscar por nombre, slug o email del dueño" maxlength="100" :disabled="pending" /></div>
       <div class="space-y-2">
         <Label for="tenants-status">Estado</Label>
         <select id="tenants-status" v-model="filters.status" class="h-10 rounded-md border border-input bg-background px-3 text-sm" :disabled="pending">
