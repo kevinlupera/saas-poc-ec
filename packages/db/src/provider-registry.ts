@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { user } from './auth-schema.ts'
 import type { Db } from './index.ts'
@@ -35,7 +34,7 @@ const hintsOf = (secrets: Record<string, string>) => Object.fromEntries(Object.e
  */
 export function makeProviderRegistry<K extends string = string>(
   db: Db,
-  box: { seal(plain: string): string; open(sealed: string): string },
+  box: { seal(plain: string): string; open(sealed: string): string; fingerprint(plain: string): string },
   /** Told when a stored provider cannot be opened (another key): it is skipped, never the cause of a failed run. */
   onUnreadable: (providerId: string) => void = () => {},
 ) {
@@ -56,15 +55,21 @@ export function makeProviderRegistry<K extends string = string>(
     const [row] = await q.select(view).from(platformProvider).leftJoin(user, eq(user.id, platformProvider.updatedBy)).where(eq(platformProvider.id, id))
     return row!
   }
-  const opened = (row: { id: string; kind: string; channel: Channel; name: string; settings: Record<string, string>; secrets: string }) => ({
-    id: row.id,
-    kind: row.kind as K,
-    channel: row.channel,
-    name: row.name,
-    settings: row.settings,
-    secrets: JSON.parse(box.open(row.secrets)) as Record<string, string>,
-    credentialsVersion: createHash('sha256').update(canonical(row.settings)).update('\n').update(row.secrets).digest('hex').slice(0, 12),
-  })
+  const opened = (row: { id: string; kind: string; channel: Channel; name: string; settings: Record<string, string>; secrets: string }) => {
+    const secrets = JSON.parse(box.open(row.secrets)) as Record<string, string>
+    // What identifies the account or server: every setting but the sender address, and the credentials. Re-entering
+    // the same credentials, or a new sender address, keeps the version, so messages pinned to it still go out.
+    const { from: _, ...identifying } = row.settings
+    return {
+      id: row.id,
+      kind: row.kind as K,
+      channel: row.channel,
+      name: row.name,
+      settings: row.settings,
+      secrets,
+      credentialsVersion: box.fingerprint(`${row.kind}\n${canonical(identifying)}\n${canonical(secrets)}`).slice(0, 12),
+    }
+  }
   const full = { id: platformProvider.id, kind: platformProvider.kind, channel: platformProvider.channel, name: platformProvider.name, settings: platformProvider.settings, secrets: platformProvider.secrets }
   const readable = async (channel: Channel, enabled: boolean) => {
     const rows = await db

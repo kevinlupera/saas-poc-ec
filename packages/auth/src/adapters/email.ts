@@ -10,13 +10,18 @@ export interface EmailMessage {
 
 export type SendEmail = (message: EmailMessage, options?: { idempotencyKey?: string }) => Promise<void>
 
+/** Errors from opening a connection: the request never went out. */
+const NEVER_CONNECTED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'])
+
 /** Well under the notification worker's lease (5 min), so a slow request never overlaps a reclaim. */
 const RESEND_TIMEOUT_MS = 30_000
 
 /**
  * Production: Resend HTTP API. One request does not justify the SDK.
  * With an idempotency key, Resend drops a repeat of the same message for 24 hours.
- * A timeout or a 409 (same key still in flight, or reused) means it may still be delivered: DeliveryUncertainError.
+ * It may still be delivered after a timeout, a 409 (same key still in flight, or reused), a 5xx or a connection lost
+ * once the request went out: DeliveryUncertainError, retried on Resend alone with the same key. Only a failure to
+ * connect, or a 4xx, is a clear failure.
  */
 export function resendSender({ apiKey, from }: { apiKey: string; from: string }): SendEmail {
   return async (message, { idempotencyKey } = {}) => {
@@ -34,10 +39,12 @@ export function resendSender({ apiKey, from }: { apiKey: string; from: string })
       })
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') throw new DeliveryUncertainError(`Resend did not answer in ${RESEND_TIMEOUT_MS / 1000}s`)
-      throw error
+      const cause = (error as { cause?: { code?: unknown } })?.cause?.code
+      if (typeof cause === 'string' && NEVER_CONNECTED.has(cause)) throw error
+      throw new DeliveryUncertainError(`Resend did not answer: the connection was lost${typeof cause === 'string' ? ` (${cause})` : ''}`)
     }
     // Status only: the body may echo the recipient.
-    if (response.status === 409) throw new DeliveryUncertainError('Resend rejected the email: HTTP 409')
+    if (response.status === 409 || response.status >= 500) throw new DeliveryUncertainError(`Resend did not confirm the email: HTTP ${response.status}`)
     if (!response.ok) throw new Error(`Resend rejected the email: HTTP ${response.status}`)
   }
 }
@@ -67,8 +74,9 @@ export function smtpSender({
 }): SendEmail {
   const tls = auth ? { auth, secure: port === 465, requireTLS: port !== 465 } : plaintext ? { secure: false, ignoreTLS: true } : { secure: port === 465 }
   return async (message) => {
-    // One connection per message, watched: whether the message itself was handed over (DATA or BDAT sent) is what
-    // tells a clear failure from an uncertain one, as nodemailer tags timeouts and cuts with "CONN" at any stage.
+    // One connection per message, watched: whether the server took the message (its 354 answer to DATA, after which
+    // the body goes out) tells a clear failure from an uncertain one, as nodemailer tags timeouts and cuts with "CONN"
+    // at any stage. With PIPELINING, DATA itself is sent along with the envelope, before any answer: not enough.
     let messageStarted = false
     const watch = () => {}
     const transport = createTransport({
@@ -81,7 +89,7 @@ export function smtpSender({
       transactionLog: true,
       logger: {
         debug: (entry: { tnx?: string }, line: unknown) => {
-          if (entry?.tnx === 'client' && /^(DATA|BDAT)\b/i.test(String(line))) messageStarted = true
+          if (entry?.tnx === 'server' && /^354\b/.test(String(line))) messageStarted = true
         },
         trace: watch,
         info: watch,
@@ -103,7 +111,7 @@ export function smtpSender({
 }
 
 /**
- * Whether an SMTP failure may still have delivered the email: only once the message itself was sent, and only if the
+ * Whether an SMTP failure may still have delivered the email: only once the server took the message (354), and only if the
  * server did not refuse it (a 4xx/5xx code). A dropped connection or a timeout after that is uncertain, so the worker
  * never hands the message to another provider (SMTP has no idempotency key). Anything before it delivered nothing.
  */

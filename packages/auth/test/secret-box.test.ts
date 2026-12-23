@@ -32,3 +32,11 @@ test('the key: the configured one, or one derived from the auth secret', () => {
   assert.deepEqual(secretsKey('', 'x'.repeat(32)), derived)
   assert.notDeepEqual(secretsKey('', 'y'.repeat(32)), derived)
 })
+
+test('a fingerprint is stable for the same text, differs by text and by key, and does not contain it', () => {
+  const box = makeSecretBox(Buffer.alloc(32, 1))
+  assert.equal(box.fingerprint('re_key'), box.fingerprint('re_key'))
+  assert.notEqual(box.fingerprint('re_key'), box.fingerprint('re_other'))
+  assert.notEqual(box.fingerprint('re_key'), makeSecretBox(Buffer.alloc(32, 2)).fingerprint('re_key'))
+  assert.equal(box.fingerprint('re_key').includes('re_key'), false)
+})

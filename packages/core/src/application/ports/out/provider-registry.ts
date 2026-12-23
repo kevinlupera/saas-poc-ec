@@ -42,6 +42,8 @@ export interface ProviderRegistry {
 export interface SecretBox {
   seal(plain: string): string
   open(sealed: string): string
+  /** A keyed fingerprint of a plain text: equal for equal texts, and reveals nothing of it. */
+  fingerprint(plain: string): string
 }
 
 /** Driven port: a test send through one provider, to an address or phone number the staff member chose. */

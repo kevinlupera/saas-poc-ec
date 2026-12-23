@@ -84,7 +84,9 @@ async function sendTest(p: ProviderView) {
   }
   await run(async () => {
     const result = await $api(`/api/platform/providers/${p.id}/test`, { method: 'POST', body: { to: testTo.value.trim() } })
-    if (result.ok) notice.value = `${p.name} aceptó la prueba. Revisa que haya llegado a ${testTo.value.trim()}.`
+    // Meta accepts a free text and only delivers it to a number that wrote to the business in the last 24 hours.
+    const whatsappNote = p.kind === 'meta_cloud' ? ' WhatsApp solo entrega esta prueba si ese número escribió al negocio en las últimas 24 horas.' : ''
+    if (result.ok) notice.value = `${p.name} aceptó la prueba. Revisa que haya llegado a ${testTo.value.trim()}.${whatsappNote}`
     else invalid.value = `${p.name} no aceptó la prueba: ${result.error ?? 'sin detalle'}.`
   })
 }

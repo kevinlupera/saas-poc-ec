@@ -52,7 +52,8 @@ function fakeResend() {
     next = 'ok'
     const body = String(init?.body)
     const key = new Headers(init?.headers).get('idempotency-key')
-    if (mode === 'down') return json(503, { name: 'internal_server_error' })
+    // Unreachable: the request never went out, a clear failure (a 5xx is uncertain: Resend may have taken it).
+    if (mode === 'down') throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })
     if (mode === 'time-out-unsent') throw timeoutError()
     const seen = key ? keys.get(key) : undefined
     if (seen && seen.body !== body) return json(409, { name: 'invalid_idempotent_request' })

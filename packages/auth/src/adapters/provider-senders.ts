@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { NotificationSender, ProviderWithSecrets } from '@saas/core'
+import { DeliveryUncertainError, type NotificationSender, type ProviderWithSecrets } from '@saas/core'
 import { emailNotificationSender } from './notification-sender.ts'
 import { resendSender, smtpSender } from './email.ts'
 
@@ -69,6 +69,7 @@ export const providerTester = {
       // SMTP goes to any host staff type: its errors say only whether a mail server answered, and with which code,
       // never the socket error, which would tell an open port from a closed one on an internal network.
       if (p.kind === 'smtp') {
+        if (error instanceof DeliveryUncertainError) return { ok: false, error: 'The SMTP server took the message but did not confirm it: check whether it arrived' }
         const code = (error as { responseCode?: unknown })?.responseCode
         return { ok: false, error: typeof code === 'number' ? `The SMTP server refused it: code ${code}` : 'The SMTP server could not be reached or did not answer as a mail server' }
       }

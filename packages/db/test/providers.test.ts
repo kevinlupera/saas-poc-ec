@@ -1,7 +1,7 @@
 // Integration test (SA-17): global providers, with their credentials sealed and their changes recorded. Needs the
 // local Postgres (`docker compose up -d`, `pnpm --filter @saas/db db:migrate`, `pnpm --filter @saas/db db:app-role`).
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import pg from 'pg'
 import { createDb, makeProviderRegistry } from '../src/index.ts'
@@ -12,7 +12,7 @@ const APP_URL = process.env.APP_DATABASE_URL ?? 'postgres://saas_app:saas_app@lo
 const owner = new pg.Client({ connectionString: OWNER_URL })
 const app = createDb(APP_URL)
 // A stand-in cipher: enough to see that only sealed values reach the table.
-const box = { seal: (plain: string) => `v1.${Buffer.from(plain).toString('base64url')}`, open: (sealed: string) => Buffer.from(sealed.slice(3), 'base64url').toString() }
+const box = { seal: (plain: string) => `v1.${Buffer.from(plain).toString('base64url')}`, open: (sealed: string) => Buffer.from(sealed.slice(3), 'base64url').toString(), fingerprint: (plain: string) => createHash('sha256').update(plain).digest('hex') }
 const registry = makeProviderRegistry(app, box)
 const run = randomUUID().slice(0, 8)
 const ids: string[] = []
@@ -114,6 +114,9 @@ test('the credentials version changes with the settings or the credentials, not 
   const v1 = await version()
   const { secrets: _, ...kept } = smtp({ name: `ver2-${run}`, priority: 9 })
   await registry.update(p.id, kept)
+  assert.equal(await version(), v1)
+  // The same credentials entered again, or another sender address: the same account, the same version.
+  await registry.update(p.id, { ...kept, settings: { ...kept.settings, from: 'other@b.test' }, secrets: smtp().secrets })
   assert.equal(await version(), v1)
   const moved = { ...kept, settings: { host: 'mail.other.test', port: '587', from: 'a@b.test' } }
   await registry.update(p.id, moved)

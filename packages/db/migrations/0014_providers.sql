@@ -38,17 +38,21 @@ CREATE TRIGGER platform_provider_event_no_truncate BEFORE TRUNCATE ON "platform_
   FOR EACH STATEMENT EXECUTE FUNCTION platform_append_only();
 --> statement-breakpoint
 -- Hand-written. Messages already being retried were tried on the configured provider, whose last answer may have been
--- uncertain: they stay pinned to it, so turning on a global provider never sends them a second time elsewhere.
+-- uncertain: those stay pinned to it, so turning on a global provider never sends them a second time elsewhere.
 -- Both tables force row-level security, which would hide every row from a migration with no tenant set: lifted for
 -- the table owner for this statement only, and forced again right after.
 ALTER TABLE "notification" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "notification_delivery" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
-UPDATE "notification" n SET "pinned_provider" = (
-  SELECT d."provider" FROM "notification_delivery" d
-  WHERE d."notification_id" = n."id"
-  ORDER BY d."attempt" DESC, d."attempted_at" DESC
-  LIMIT 1
-)
-WHERE n."status" IN ('pending', 'processing') AND n."attempts" > 0;--> statement-breakpoint
+-- Only those whose last attempt was uncertain (the configured Resend's timeout or 409): a clear refusal, like a revoked
+-- key, is free to go through the providers staff turn on.
+UPDATE "notification" n SET "pinned_provider" = last."provider"
+FROM (
+  SELECT DISTINCT ON (d."notification_id") d."notification_id", d."provider", d."error"
+  FROM "notification_delivery" d
+  ORDER BY d."notification_id", d."attempt" DESC, d."attempted_at" DESC
+) last
+WHERE last."notification_id" = n."id"
+  AND n."status" IN ('pending', 'processing') AND n."attempts" > 0
+  AND (last."error" LIKE 'Resend did not answer%' OR last."error" LIKE '%HTTP 409%');--> statement-breakpoint
 ALTER TABLE "notification" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "notification_delivery" FORCE ROW LEVEL SECURITY;

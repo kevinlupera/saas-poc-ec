@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto'
 
 /**
  * Seals secrets for storage (SA-17): AES-256-GCM with a random 96-bit IV, as `v1.<iv>.<tag>.<data>` (base64url). The
@@ -12,6 +12,10 @@ export function makeSecretBox(key: Buffer) {
       const cipher = createCipheriv('aes-256-gcm', key, iv)
       const data = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
       return ['v1', iv, cipher.getAuthTag(), data].map((part) => (typeof part === 'string' ? part : part.toString('base64url'))).join('.')
+    },
+    /** A keyed fingerprint (HMAC-SHA256, hex): the same plain text gives the same value, without revealing it. */
+    fingerprint(plain: string) {
+      return createHmac('sha256', key).update(plain, 'utf8').digest('hex')
     },
     open(sealed: string) {
       const [version, iv, tag, data] = sealed.split('.')
