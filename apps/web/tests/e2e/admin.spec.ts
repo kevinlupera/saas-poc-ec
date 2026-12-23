@@ -8,6 +8,11 @@ async function me(page: Page, body: unknown, status = 200) {
   await page.route('http://localhost:3001/api/me', route => json(route, body, status))
 }
 
+// The tenant detail also loads its modules (SA-14); tests that need them register their own route, which wins.
+test.beforeEach(async ({ page }) => {
+  await page.route('http://localhost:3001/api/platform/tenants/*/modules', route => json(route, []))
+})
+
 test('sign-in with 2FA goes to /2fa and the code completes it', async ({ page }) => {
   let signed = false
   await page.route('http://localhost:3001/api/auth/**', async route => {
@@ -349,4 +354,84 @@ test('a status change another superadmin already made shows what happened and th
   await page.getByRole('button', { name: 'Suspender negocio' }).click()
   await expect(page.getByText('Otra persona del equipo ya cambió el estado de este negocio.', { exact: false })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Reactivar negocio' })).toBeVisible()
+})
+
+const apiAccess = { key: 'api-access', name: 'Acceso por API', description: 'Claves de API', stage: 'general' }
+const waitlist = { key: 'waitlist', name: 'Lista de espera', description: '', stage: 'beta' }
+
+test('soporte reads the module catalog but cannot change it', async ({ page }) => {
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/modules', route => json(route, [apiAccess, waitlist]))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Módulos' }).click()
+  await expect(page.getByText('Beta (solo negocios con acceso)')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Nuevo módulo' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Editar' })).toHaveCount(0)
+})
+
+test('superadmin adds a beta module, then disables it for everyone', async ({ page }) => {
+  let modules = [apiAccess]
+  const bodies: unknown[] = []
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/modules', route => {
+    if (route.request().method() === 'GET') return json(route, modules)
+    const body = route.request().postDataJSON()
+    bodies.push(body)
+    modules = [...modules, body]
+    return json(route, body, 201)
+  })
+  await page.route('http://localhost:3001/api/platform/modules/waitlist', route => {
+    const body = route.request().postDataJSON()
+    bodies.push(body)
+    modules = [apiAccess, { key: 'waitlist', ...body }]
+    return json(route, { key: 'waitlist', ...body })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Módulos' }).click()
+  await page.getByRole('button', { name: 'Nuevo módulo' }).click()
+  await page.getByLabel('Clave (la que usan los planes)').fill('Lista Espera')
+  await page.getByLabel('Nombre').fill('Lista de espera')
+  await page.getByRole('button', { name: 'Agregar módulo' }).click()
+  await expect(page.getByText('La clave lleva de 2 a 40 letras minúsculas', { exact: false })).toBeVisible()
+  await page.getByLabel('Clave (la que usan los planes)').fill('waitlist')
+  await page.getByRole('button', { name: 'Agregar módulo' }).click()
+  await expect(page.getByText('Agregaste el módulo Lista de espera.')).toBeVisible()
+  await page.getByRole('listitem').filter({ hasText: 'waitlist' }).getByRole('button', { name: 'Editar' }).click()
+  await page.getByLabel('Estado').selectOption('disabled')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Guardaste el módulo Lista de espera: desactivado para todos.')).toBeVisible()
+  expect(bodies).toEqual([
+    { key: 'waitlist', name: 'Lista de espera', description: '', stage: 'beta' },
+    { name: 'Lista de espera', description: '', stage: 'disabled' },
+  ])
+})
+
+test('superadmin gives one business access to a beta module, with a reason', async ({ page }) => {
+  let body: unknown
+  const off = { ...waitlist, enabled: false, source: 'beta', override: null }
+  const on = { ...waitlist, enabled: true, source: 'override', override: { enabled: true, reason: 'Piloto', actor: 'staff@example.test', at: '2026-12-20T15:00:00.000Z' } }
+  const api = { ...apiAccess, enabled: true, source: 'plan', override: null }
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, detail))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/modules', route => json(route, [api, off]))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/modules/waitlist', route => {
+    body = route.request().postDataJSON()
+    return json(route, [api, on])
+  })
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+  await expect(page.getByText('En beta: este negocio no tiene acceso')).toBeVisible()
+  await page.getByRole('button', { name: 'Dar acceso a la beta' }).click()
+  await expect(page.getByText('Escribe el motivo del cambio de módulos.')).toBeVisible()
+  await page.getByLabel('Motivo del cambio de módulos').fill('Piloto')
+  await page.getByRole('button', { name: 'Dar acceso a la beta' }).click()
+  await expect(page.getByText('Lista de espera: activo para este negocio.')).toBeVisible()
+  await expect(page.getByText(/Activado por el equipo para este negocio\. staff@example\.test: Piloto/)).toBeVisible()
+  expect(body).toEqual({ enabled: true, reason: 'Piloto' })
 })

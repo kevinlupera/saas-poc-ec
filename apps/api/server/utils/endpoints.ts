@@ -5,6 +5,9 @@ import {
   authorizeAction,
   ForbiddenError,
   type BookAppointment,
+  type ModuleDisabledError,
+  type ModuleUseCases,
+  type TenantModule,
   type Plan,
   type PlanLimitReachedError,
   type TenantSuspendedError,
@@ -20,6 +23,13 @@ import type {
   BookAppointmentRequest,
   BookedAppointment,
   BookingConflict,
+  CreateModuleRequest,
+  EnabledModules,
+  ModuleDisabled,
+  ModuleView,
+  SetTenantModuleRequest,
+  TenantModuleView,
+  UpdateModuleRequest,
   CreatePlanRequest,
   HealthResponse,
   PlanLimitReached,
@@ -146,3 +156,33 @@ export async function reactivateTenant(tenants: TenantUseCases, principal: Princ
   await tenants.reactivate(principal, tenantId, body)
   return { tenantId, status: 'reactivated' as const }
 }
+
+/** GET /api/platform/modules: the module catalog (SA-14). Any staff member. */
+export const listModules = (modules: ModuleUseCases, principal: Principal): Promise<ModuleView[]> => modules.list(principal)
+
+/** POST /api/platform/modules: adds a module to the catalog. Superadmin. */
+export const createModule = (modules: ModuleUseCases, principal: Principal, body: CreateModuleRequest): Promise<ModuleView> =>
+  modules.create(principal, { key: body.key, name: body.name, description: body.description, stage: body.stage })
+
+/** PUT /api/platform/modules/{key}: renames a module or moves it between general, beta and disabled. Superadmin. */
+export const updateModule = (modules: ModuleUseCases, principal: Principal, key: string, body: UpdateModuleRequest): Promise<ModuleView> =>
+  modules.update(principal, key, { name: body.name, description: body.description, stage: body.stage })
+
+const tenantModuleView = (m: TenantModule): TenantModuleView => ({ ...m, override: m.override ? { ...m.override, at: m.override.at.toISOString() } : null })
+
+/** GET /api/platform/tenants/{tenantId}/modules: every module, whether it is on for the business and why. Any staff member. */
+export const tenantModules = async (modules: ModuleUseCases, principal: Principal, tenantId: string): Promise<TenantModuleView[]> =>
+  (await modules.forTenant(principal, tenantId)).map(tenantModuleView)
+
+/** PUT /api/platform/tenants/{tenantId}/modules/{key}: turns a module on (beta access) or off for one business, or back to its plan. Superadmin. */
+export const setTenantModule = async (modules: ModuleUseCases, principal: Principal, tenantId: string, key: string, body: SetTenantModuleRequest): Promise<TenantModuleView[]> =>
+  (await modules.setForTenant(principal, tenantId, key, { enabled: body.enabled ?? null, reason: body.reason })).map(tenantModuleView)
+
+/** GET /api/tenants/{tenantId}/modules: the business's enabled modules, so its panel hides the rest. Any member. */
+export const enabledModules = async (modules: Pick<ModuleUseCases, 'enabledKeys'>, principal: Principal, tenantId: string): Promise<EnabledModules> => ({
+  tenantId,
+  modules: await modules.enabledKeys(principal, tenantId),
+})
+
+/** The 403 body when a request needs a module the business does not have on (SA-14). */
+export const moduleDisabled = (e: ModuleDisabledError): ModuleDisabled => ({ code: e.code, module: e.module, message: e.message })

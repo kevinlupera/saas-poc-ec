@@ -71,6 +71,13 @@
       "when": 1797989453137,
       "tag": "0009_suspension",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797993095412,
+      "tag": "0010_modules",
+      "breakpoints": true
     }
   ]
 }

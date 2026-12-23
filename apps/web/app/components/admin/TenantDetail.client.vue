@@ -179,6 +179,8 @@ onMounted(async () => {
         </ul>
       </div>
 
+      <AdminTenantModules :tenant-id="props.tenantId" :can-manage="props.canManage" />
+
       <div class="space-y-2">
         <h4 class="font-medium">Historial de suscripción</h4>
         <ul class="space-y-1 text-sm">

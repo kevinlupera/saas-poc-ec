@@ -10,6 +10,8 @@ export const PLATFORM_ACTIONS = [
   'platform:tenants:manage',
   /** Create plans and publish new versions of them (SA-07). Every staff member can read plans with `tenants:read`. */
   'platform:plans:manage',
+  /** Add modules to the catalog and move them between general, beta and disabled (SA-14). Every staff member reads them. */
+  'platform:modules:manage',
   'platform:staff:manage',
   'platform:payments:read',
   /** Full payment data. Soporte never gets it. */

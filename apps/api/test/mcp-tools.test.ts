@@ -4,16 +4,21 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { ForbiddenError, PlanLimitReachedError, SlotTakenError, TenantSuspendedError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
 import { createMcpServer, type ToolContext } from '../server/mcp/server.ts'
-import { bookAppointment, tenantMe } from '../server/utils/endpoints.ts'
+import { bookAppointment, enabledModules, tenantMe } from '../server/utils/endpoints.ts'
 
 const member: Principal = { kind: 'agent', id: 'u1', tenantId: 't1', role: 'profesional' }
 const unusedBooking: BookAppointment = async () => {
   throw new Error('bookAppointment not expected in this test')
 }
+const unusedModules: ToolContext['modules'] = {
+  enabledKeys: async () => {
+    throw new Error('modules not expected in this test')
+  },
+}
 
 async function connect(ctx: Partial<ToolContext> & { principal: ToolContext['principal'] }) {
   const tenants: string[] = []
-  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, ...ctx })
+  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, modules: unusedModules, ...ctx })
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'test', version: '0' })
   await Promise.all([server.connect(serverSide), client.connect(clientSide)])
@@ -25,7 +30,7 @@ const text = (r: unknown) => ((r as { content: { text: string }[] }).content[0]?
 test('every tool is listed; only book_appointment writes, and it destroys nothing', async () => {
   const { client } = await connect({ principal: async () => member })
   const { tools } = await client.listTools()
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['api_status', 'book_appointment', 'me', 'tenant_me'])
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['api_status', 'book_appointment', 'me', 'tenant_me', 'tenant_modules'])
   for (const t of tools) {
     const writes = t.name === 'book_appointment'
     assert.equal(t.annotations?.readOnlyHint, !writes, t.name)
@@ -172,4 +177,24 @@ test('book_appointment: a start without a time zone is rejected before booking',
   const r = await client.callTool({ name: 'book_appointment', arguments: { ...args, startsAt: '2026-12-14 10:00' } })
   assert.equal(r.isError, true)
   assert.equal(calls.length, 0)
+})
+
+test('tenant_modules: same keys and authorization as the route', async () => {
+  const seen: unknown[][] = []
+  const modules: ToolContext['modules'] = {
+    enabledKeys: async (principal, tenantId) => {
+      seen.push([principal.id, tenantId])
+      if (tenantId !== 't1') throw new ForbiddenError('Forbidden')
+      return ['api-access']
+    },
+  }
+  const { client, tenants } = await connect({ principal: async () => member, modules })
+  const r = await client.callTool({ name: 'tenant_modules', arguments: {} })
+  assert.equal(r.isError, undefined)
+  assert.deepEqual(r.structuredContent, await enabledModules(modules, member, 't1'))
+  assert.deepEqual(r.structuredContent, { tenantId: 't1', modules: ['api-access'] })
+  assert.deepEqual(tenants, ['t1'])
+  const other = await client.callTool({ name: 'tenant_modules', arguments: { tenantId: 't2' } })
+  assert.equal(other.isError, true)
+  assert.equal(text(other), 'Forbidden')
 })

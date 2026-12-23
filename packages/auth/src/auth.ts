@@ -5,8 +5,8 @@ import { fetchClientMetadataResource } from '@better-auth/cimd/node'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { i18n, locales } from '@better-auth/i18n'
 import { mcp } from '@better-auth/mcp'
-import { authorizeAction } from '@saas/core'
-import { findFirstTenantId, findMemberRole, isTenantSuspended, markDynamicClient, type Db } from '@saas/db'
+import { authorizeAction, BUILT_IN_MODULES, makeModuleUseCases, ModuleDisabledError } from '@saas/core'
+import { findFirstTenantId, findMemberRole, isTenantSuspended, makeModuleCatalog, markDynamicClient, type Db } from '@saas/db'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
 import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugins'
@@ -156,6 +156,7 @@ function logRegistration(returned: unknown, headers: Headers | undefined, ipHead
 }
 
 export function createAuth(config: AuthConfig) {
+  const modules = makeModuleUseCases(makeModuleCatalog(config.db))
   // Awaited: Lambda freezes once the response is sent, so a detached send can be lost.
   // A failed send is logged, not thrown, so the response never reveals whether mail went out.
   // Log the failure kind only: never the URL, token or recipient.
@@ -202,20 +203,21 @@ export function createAuth(config: AuthConfig) {
       // A hook's return value replaces the endpoint's response: these must resolve to undefined.
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
-        // A suspended business gets no new API key (SA-03). Postgres refuses the insert anyway
-        // (`apikey_tenant_writable_check`); this answers 423 instead of a 500 on Better Auth's own route.
-        // Only for a member of that business: anyone else gets Better Auth's own refusal, so the
-        // suspension is not readable from outside.
+        // A suspended business gets no new API key (SA-03), nor one whose plan lacks the `api-access` module
+        // (SA-14): the same rules as POST /api/tenants/{id}/api-keys. Postgres refuses a suspended tenant's insert
+        // anyway (`apikey_tenant_writable_check`); this answers 423 instead of a 500. Only for a member of that
+        // business: anyone else gets Better Auth's own refusal, so neither is readable from outside.
         if (ctx.path === '/api-key/create') {
           const organizationId = (ctx.body as { organizationId?: unknown } | undefined)?.organizationId
           const userId = typeof organizationId === 'string' ? (await getSessionFromCtx(ctx))?.user.id : undefined
-          if (
-            typeof organizationId === 'string' &&
-            userId &&
-            (await findMemberRole(config.db, userId, organizationId)) &&
-            (await isTenantSuspended(config.db, organizationId))
-          ) {
-            throw new APIError('LOCKED', { code: 'tenant_suspended', message: 'The business is suspended: its data is read-only' })
+          if (typeof organizationId === 'string' && userId && (await findMemberRole(config.db, userId, organizationId))) {
+            if (await isTenantSuspended(config.db, organizationId)) {
+              throw new APIError('LOCKED', { code: 'tenant_suspended', message: 'The business is suspended: its data is read-only' })
+            }
+            await modules.requireEnabled(organizationId, BUILT_IN_MODULES.apiAccess).catch((e: unknown) => {
+              if (!(e instanceof ModuleDisabledError)) throw e
+              throw new APIError('FORBIDDEN', { code: e.code, message: e.message })
+            })
           }
         }
         if (!ctx.path.startsWith('/admin/')) return

@@ -60,3 +60,23 @@ export const memberRoleLabel = (role: string) => MEMBER_ROLE_LABELS[role] ?? rol
 
 /** null -> 'Ilimitado'. */
 export const limitText = (value: number | null) => (value === null ? 'Ilimitado' : String(value))
+
+/** Module stages (SA-14), as staff read them. */
+export const MODULE_STAGE_LABELS: Record<'general' | 'beta' | 'disabled', string> = {
+  general: 'General (según el plan)',
+  beta: 'Beta (solo negocios con acceso)',
+  disabled: 'Desactivado para todos',
+}
+
+/** Why a module is on or off for one business (SA-14). */
+export function moduleSourceLabel(m: { source: string; override: { enabled: boolean } | null }) {
+  if (m.source === 'override') return m.override?.enabled ? 'Activado por el equipo para este negocio' : 'Desactivado por el equipo para este negocio'
+  const labels: Record<string, string> = {
+    plan: 'Incluido en su plan',
+    no_plan: 'Sin plan asignado: tiene los módulos generales',
+    not_in_plan: 'Su plan no lo incluye',
+    beta: 'En beta: este negocio no tiene acceso',
+    disabled: 'Desactivado para todos',
+  }
+  return labels[m.source] ?? m.source
+}

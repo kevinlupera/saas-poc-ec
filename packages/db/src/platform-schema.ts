@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, foreignKey, index, integer, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core'
+import { boolean, check, foreignKey, index, integer, pgTable, primaryKey, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core'
 import { organization } from './auth-schema.ts'
 
 // Platform tables: data of the platform itself, read and written only by platform use cases (staff authorized with
@@ -152,5 +152,72 @@ export const tenantStatusEvent = pgTable(
     check('tenant_status_event_kind_check', sql`${t.kind} in ('suspended', 'reactivated')`),
     check('tenant_status_event_actor_check', sql`length(${t.actorId}) > 0`),
     check('tenant_status_event_reason_check', sql`length(btrim(${t.reason})) between 1 and 500`),
+  ],
+)
+
+/**
+ * The module catalog (SA-14). `stage` mirrors MODULE_STAGES in @saas/core: `general` follows each plan's `modules`,
+ * `beta` is on only for businesses given access, `disabled` is off for everyone.
+ */
+export const module = pgTable(
+  'module',
+  {
+    key: text('key').primaryKey(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    stage: text('stage').$type<'general' | 'beta' | 'disabled'>().notNull(),
+    updatedBy: text('updated_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('module_key_check', sql`${t.key} ~ '^[a-z0-9][a-z0-9-]{1,39}$'`),
+    check('module_name_check', sql`length(btrim(${t.name})) between 1 and 100`),
+    check('module_description_check', sql`length(${t.description}) <= 500`),
+    check('module_stage_check', sql`${t.stage} in ('general', 'beta', 'disabled')`),
+  ],
+)
+
+/** A business's override of one module (SA-14): on (beta access, or outside its plan) or off. No row follows the stage and plan. */
+export const tenantModule = pgTable(
+  'tenant_module',
+  {
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    moduleKey: text('module_key')
+      .notNull()
+      .references(() => module.key),
+    enabled: boolean('enabled').notNull(),
+    actorId: text('actor_id').notNull(),
+    reason: text('reason').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    primaryKey({ name: 'tenant_module_pk', columns: [t.organizationId, t.moduleKey] }),
+    index('tenant_module_module_idx').on(t.moduleKey),
+    check('tenant_module_actor_check', sql`length(${t.actorId}) > 0`),
+    check('tenant_module_reason_check', sql`length(btrim(${t.reason})) between 1 and 500`),
+  ],
+)
+
+/** History of a business's module overrides: who set or removed (`enabled` null) one, when and why. Append-only (trigger). */
+export const tenantModuleEvent = pgTable(
+  'tenant_module_event',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: text('organization_id').notNull(),
+    moduleKey: text('module_key')
+      .notNull()
+      .references(() => module.key),
+    enabled: boolean('enabled'),
+    actorId: text('actor_id').notNull(),
+    reason: text('reason').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    index('tenant_module_event_organization_idx').on(t.organizationId, t.at),
+    check('tenant_module_event_actor_check', sql`length(${t.actorId}) > 0`),
+    check('tenant_module_event_reason_check', sql`length(btrim(${t.reason})) between 1 and 500`),
   ],
 )
