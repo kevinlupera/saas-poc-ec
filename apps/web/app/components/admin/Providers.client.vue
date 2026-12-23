@@ -14,7 +14,7 @@ const loaded = ref(false)
 const notice = ref('')
 const invalid = ref('')
 // One form at a time: a new provider (`kind` chosen) or a change to one (its id).
-const editing = ref<{ id: string | null } | null>(null)
+const editing = ref<{ id: string | null; kind?: ProviderKindView } | null>(null)
 const form = reactive({ kind: 'smtp' as ProviderKindView, name: '', priority: '1', enabled: false, settings: {} as Record<string, string>, secrets: {} as Record<string, string>, replaceSecrets: true })
 const testing = ref<string | null>(null)
 const testTo = ref('')
@@ -38,7 +38,7 @@ function startEdit(p: ProviderView) {
   Object.assign(form, { kind: p.kind, name: p.name, priority: String(p.priority), enabled: p.enabled, settings: { ...p.settings }, secrets: {}, replaceSecrets: false })
   notice.value = ''
   invalid.value = ''
-  editing.value = { id: p.id }
+  editing.value = { id: p.id, kind: p.kind }
 }
 
 async function save() {
@@ -56,7 +56,8 @@ async function save() {
   const secrets = Object.fromEntries(spec.secrets.map((f) => [f.key, form.secrets[f.key] ?? '']).filter(([, v]) => v))
   const id = editing.value.id
   // On a change, "replace" with every field empty keeps the stored credentials: removing them is not a slip of a tick.
-  const sendSecrets = form.replaceSecrets && (!id || Object.keys(secrets).length > 0)
+  // A kind change always sends them (an SMTP provider may have none), as the API asks for new ones.
+  const sendSecrets = form.replaceSecrets && (!id || form.kind !== editing.value.kind || Object.keys(secrets).length > 0)
   const body = { kind: form.kind, name: form.name.trim(), settings, priority, enabled: form.enabled, ...(sendSecrets ? { secrets } : {}) }
   let done = false
   await run(async () => {

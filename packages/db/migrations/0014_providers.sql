@@ -56,13 +56,14 @@ FROM (
   ORDER BY d."notification_id", d."attempt" DESC, d."attempted_at" DESC
 ) maybe
 WHERE maybe."notification_id" = n."id" AND n."status" IN ('pending', 'processing') AND n."attempts" > 0;--> statement-breakpoint
--- A message an old worker may be sending right now: if that attempt never records its result, the next claim pins it
--- to the provider it was going through, as the new worker would have noted: its last provider, or on a first attempt
--- the production mail config (Resend; a database that sends through SMTP sees such a message fail, not sent twice).
+-- A message whose old worker died mid-attempt (its lease already ran out, so it will never record a result): the next
+-- claim pins it to the provider it was going through, as the new worker would have noted: its last provider, or on a
+-- first attempt the production mail config (Resend; a database that sends through SMTP sees it fail, not sent twice).
+-- A worker still inside its lease records its own result, which old code would not clear: those are left alone.
 UPDATE "notification" n SET "sending_provider" = coalesce(
   (SELECT d."provider" FROM "notification_delivery" d WHERE d."notification_id" = n."id" ORDER BY d."attempt" DESC, d."attempted_at" DESC LIMIT 1),
   'resend'
 )
-WHERE n."status" = 'processing' AND n."pinned_provider" IS NULL;--> statement-breakpoint
+WHERE n."status" = 'processing' AND n."pinned_provider" IS NULL AND n."locked_until" <= now();--> statement-breakpoint
 ALTER TABLE "notification" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "notification_delivery" FORCE ROW LEVEL SECURITY;

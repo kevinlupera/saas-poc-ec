@@ -26,8 +26,8 @@ messages never go to the new account or server: like a provider whose credential
 retries rather than arrive twice. The worker also notes the provider it is about to try (`notification.sending_provider`, cleared when the attempt is
 recorded): if the worker dies mid-send, the next claim pins the message to that provider, so a crash never moves a
 message to another one either. Messages already being retried when this shipped were pinned to the provider of
-their latest attempt that may have delivered (anything but a Resend 4xx other than 409), and messages being sent at
-that moment were marked as sending through their last provider, or Resend on a first attempt. The server's own mail config is pinned by name only (`resend` or `smtp`):
+their latest attempt that may have delivered (anything but a Resend 4xx other than 409), and messages whose worker
+had died mid-attempt (lease run out) were marked as sending through their last provider, or Resend on a first attempt. The server's own mail config is pinned by name only (`resend` or `smtp`):
 while messages are pinned to it, change `NITRO_RESEND_API_KEY` only to a key of the same Resend account. When the
 provider list cannot be read, the run sends nothing and the queue waits for the next one. With one provider enabled, or none, the guarantee above holds.
 
