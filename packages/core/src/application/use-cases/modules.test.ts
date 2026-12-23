@@ -116,3 +116,11 @@ test('update without a description keeps the stored one', async () => {
     ['update', 'waitlist', { name: 'Lista', description: '', stage: 'disabled', actorId: 'id-superadmin' }],
   ])
 })
+
+test('update changes only the fields given: a description change never touches the stage (a module disabled meanwhile stays disabled)', async () => {
+  const { modules, calls } = setup()
+  await modules.update(staff('superadmin'), 'waitlist', { description: 'Avisa si se libera un turno' })
+  assert.deepEqual(calls, [['update', 'waitlist', { description: 'Avisa si se libera un turno', actorId: 'id-superadmin' }]])
+  await assert.rejects(modules.update(staff('superadmin'), 'waitlist', {}), /nothing to change/)
+  await assert.rejects(modules.update(staff('superadmin'), 'waitlist', { stage: 'on' }), /stage must be/)
+})

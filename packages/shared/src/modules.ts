@@ -13,7 +13,8 @@ export const CreateModuleRequestSchema = z.object({ key: z.string(), name: z.str
 export type CreateModuleRequest = z.infer<typeof CreateModuleRequestSchema>
 
 /** PUT /api/platform/modules/{key} body. A missing description keeps the stored one. */
-export const UpdateModuleRequestSchema = z.object({ name: z.string(), description: z.string().optional(), stage: ModuleStageSchema })
+/** Only the fields that change: a missing one keeps the stored value (so a stale form never undoes another change). */
+export const UpdateModuleRequestSchema = z.object({ name: z.string().optional(), description: z.string().optional(), stage: ModuleStageSchema.optional() })
 export type UpdateModuleRequest = z.infer<typeof UpdateModuleRequestSchema>
 
 /** Why a module is on or off for one business. */
