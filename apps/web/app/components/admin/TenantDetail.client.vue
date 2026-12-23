@@ -17,6 +17,8 @@ const notice = ref('')
 const invalid = ref('')
 const plansFailed = ref(false)
 const statusReason = ref('')
+// Its own request state: a 409 here means another staff member changed the status first.
+const statusAction = usePlatformAction('Otra persona del equipo ya cambió el estado de este negocio. Te mostramos el estado actual.')
 // Saving a plan change (not the first load): closing then would drop the list refresh that follows the change.
 const saving = ref(false)
 const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
@@ -73,17 +75,22 @@ async function changeStatus(action: 'suspension' | 'reactivation') {
     invalid.value = action === 'suspension' ? 'Escribe el motivo de la suspensión.' : 'Escribe el motivo de la reactivación.'
     return
   }
+  statusAction.error.value = ''
   let done = false
   saving.value = true
   try {
-    await run(async () => {
+    await statusAction.run(async () => {
       await $api(`/api/platform/tenants/${props.tenantId}/${action}`, { method: 'POST', body: { reason: statusReason.value.trim() } })
       done = true
     })
   } finally {
     saving.value = false
   }
-  if (!done) return
+  if (!done) {
+    // Show the status as it is now (e.g. after a 409), so the button offers what is still possible.
+    await load().catch(() => {})
+    return
+  }
   notice.value =
     action === 'suspension'
       ? 'Negocio suspendido: queda en solo lectura y sus datos se conservan.'
@@ -188,10 +195,11 @@ onMounted(async () => {
         <div class="min-w-56 flex-1">
           <AuthField id="tenant-status-reason" v-model="statusReason" :label="detail.status === 'suspended' ? 'Motivo de la reactivación' : 'Motivo de la suspensión'" maxlength="500" :disabled="pending" />
         </div>
-        <Button type="submit" :variant="detail.status === 'suspended' ? 'default' : 'destructive'" :disabled="pending">
+        <Button type="submit" :variant="detail.status === 'suspended' ? 'default' : 'destructive'" :disabled="pending || statusAction.pending.value">
           {{ detail.status === 'suspended' ? 'Reactivar negocio' : 'Suspender negocio' }}
         </Button>
       </form>
+      <AuthMessage v-if="statusAction.error.value" error>{{ statusAction.error.value }}</AuthMessage>
       <AuthMessage v-if="props.canManage && plansFailed" error>No pudimos cargar los planes para cambiarlo. Recarga la página.</AuthMessage>
       <AuthMessage v-if="notice">{{ notice }}</AuthMessage>
       <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>

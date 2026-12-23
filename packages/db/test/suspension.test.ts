@@ -137,6 +137,46 @@ test('a write in flight finishes before the suspension; no write slips in after 
   await assert.rejects(withTenant(app, t, (tx) => tx.insert(schema.location).values({ tenantId: t, name: 'Late' })), suspended)
 })
 
+test('a suspended tenant at its plan limit reads as suspended, not over the limit', async () => {
+  const t = await tenant()
+  const agenda = await seedAgenda(app, t)
+  const planId = (await owner.query("INSERT INTO plan (code, name) VALUES ($1, 'Tiny') RETURNING id", [`tiny-${randomUUID().slice(0, 8)}`])).rows[0].id
+  const version = (await owner.query("INSERT INTO plan_version (plan_id, version, price_cents, currency, max_locations, whatsapp_credits, sms_credits, modules, created_by) VALUES ($1, 1, 0, 'USD', 1, 0, 0, '{}', 'test') RETURNING id", [planId])).rows[0].id
+  await owner.query('UPDATE plan SET current_version_id = $1 WHERE id = $2', [version, planId])
+  await owner.query('INSERT INTO tenant_subscription (organization_id, plan_version_id) VALUES ($1, $2)', [t, version])
+  await admin.suspend(t, { actorId: 's', reason: 'abuse' })
+  await assert.rejects(withTenant(app, t, (tx) => tx.insert(schema.location).values({ tenantId: t, name: 'Over' })), suspended)
+  assert.ok(agenda.locationId)
+  await owner.query('BEGIN')
+  await owner.query('SET LOCAL session_replication_role = replica')
+  await owner.query('DELETE FROM tenant_subscription WHERE organization_id = $1', [t])
+  await owner.query('DELETE FROM plan_version WHERE plan_id = $1', [planId])
+  await owner.query('DELETE FROM plan WHERE id = $1', [planId])
+  await owner.query('COMMIT')
+})
+
+test('removing a user linked to a professional of a suspended tenant still works; nothing else changes', async () => {
+  const t = await tenant()
+  const userId = `u-${randomUUID()}`
+  await owner.query('INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES ($1, $2, $3, true, now(), now())', [userId, 'P', `${userId}@example.test`])
+  const agenda = await seedAgenda(app, t, { userId })
+  await admin.suspend(t, { actorId: 's', reason: 'abuse' })
+  await owner.query('DELETE FROM "user" WHERE id = $1', [userId])
+  const pro = await withTenant(app, t, (tx) => tx.select({ userId: schema.professional.userId, name: schema.professional.name }).from(schema.professional).where(eq(schema.professional.id, agenda.professionalId)))
+  assert.deepEqual(pro, [{ userId: null, name: 'Ana' }])
+  // Any other change to the professional is still refused.
+  await assert.rejects(withTenant(app, t, (tx) => tx.update(schema.professional).set({ name: 'Other', userId: null }).where(eq(schema.professional.id, agenda.professionalId))), suspended)
+})
+
+test('a suspended tenant gets no new API key, by any endpoint', async () => {
+  const t = await tenant()
+  await admin.suspend(t, { actorId: 's', reason: 'abuse' })
+  await assert.rejects(
+    owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'default', $2, $3, now(), now())", [randomUUID(), randomUUID(), t]),
+    (e: unknown) => (e as { code?: string; constraint?: string }).code === '23514' && (e as { constraint?: string }).constraint === 'tenant_suspended',
+  )
+})
+
 test('unknown tenants are reported', async () => {
   assert.equal(await admin.suspend(`org-${randomUUID()}`, { actorId: 's', reason: 'r' }), 'not_found')
   assert.equal(await admin.reactivate(`org-${randomUUID()}`, { actorId: 's', reason: 'r' }), 'not_found')

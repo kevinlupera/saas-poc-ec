@@ -22,10 +22,21 @@ CREATE TRIGGER tenant_status_event_no_truncate BEFORE TRUNCATE ON "tenant_status
 -- The organization row is locked FOR SHARE first; suspending takes it FOR NO KEY UPDATE, so a write either commits
 -- before the suspension or waits for it and then sees it (READ COMMITTED reads after the lock). Notification tables are
 -- left out: messages already queued keep their delivery state. The error is `23514` with constraint `tenant_suspended`.
+-- One exception: removing a user sets `professional.user_id` to NULL (ON DELETE SET NULL), and a suspension must not
+-- block deleting a user, so an UPDATE whose only change is that is allowed.
+-- Trigger names start with `<table>_0_` on purpose: Postgres fires BEFORE triggers in name order, and the suspension
+-- must answer before the plan limits (`<table>_plan_limit`), so a suspended tenant at its limit reads as suspended.
 CREATE OR REPLACE FUNCTION tenant_writable_check() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   tenant text := CASE WHEN TG_OP = 'DELETE' THEN OLD.tenant_id ELSE NEW.tenant_id END;
 BEGIN
+  -- Through jsonb: OLD and NEW of other tables have no user_id field, and PL/pgSQL does not short-circuit field access.
+  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'professional' THEN
+    IF to_jsonb(OLD) ->> 'user_id' IS NOT NULL AND to_jsonb(NEW) ->> 'user_id' IS NULL
+       AND to_jsonb(NEW) - 'user_id' = to_jsonb(OLD) - 'user_id' THEN
+      RETURN NEW;
+    END IF;
+  END IF;
   PERFORM 1 FROM organization WHERE id = tenant FOR SHARE;
   IF EXISTS (SELECT 1 FROM tenant_account WHERE organization_id = tenant AND suspended_at IS NOT NULL) THEN
     RAISE EXCEPTION 'tenant % is suspended', tenant USING ERRCODE = 'check_violation', CONSTRAINT = 'tenant_suspended';
@@ -34,16 +45,31 @@ BEGIN
 END
 $$;
 --> statement-breakpoint
-CREATE TRIGGER location_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "location" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
+CREATE TRIGGER location_0_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "location" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
 --> statement-breakpoint
-CREATE TRIGGER schedule_rule_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "schedule_rule" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
+CREATE TRIGGER schedule_rule_0_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "schedule_rule" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
 --> statement-breakpoint
-CREATE TRIGGER professional_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "professional" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
+CREATE TRIGGER professional_0_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "professional" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
 --> statement-breakpoint
-CREATE TRIGGER professional_hours_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "professional_hours" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
+CREATE TRIGGER professional_hours_0_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "professional_hours" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
 --> statement-breakpoint
-CREATE TRIGGER service_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "service" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
+CREATE TRIGGER service_0_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "service" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
 --> statement-breakpoint
-CREATE TRIGGER appointment_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "appointment" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
+CREATE TRIGGER appointment_0_tenant_writable BEFORE INSERT OR UPDATE OR DELETE ON "appointment" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
 --> statement-breakpoint
-CREATE TRIGGER appointment_status_change_tenant_writable BEFORE INSERT ON "appointment_status_change" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
+CREATE TRIGGER appointment_status_change_0_tenant_writable BEFORE INSERT ON "appointment_status_change" FOR EACH ROW EXECUTE FUNCTION tenant_writable_check();
+--> statement-breakpoint
+-- API keys are Better Auth rows (`reference_id` = organization), outside the business tables: a suspended tenant gets
+-- no new key through any endpoint. Updates are left alone, because verifying a key updates its usage counters and a
+-- suspended tenant keeps reading.
+CREATE OR REPLACE FUNCTION apikey_tenant_writable_check() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM 1 FROM organization WHERE id = NEW.reference_id FOR SHARE;
+  IF EXISTS (SELECT 1 FROM tenant_account WHERE organization_id = NEW.reference_id AND suspended_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'tenant % is suspended', NEW.reference_id USING ERRCODE = 'check_violation', CONSTRAINT = 'tenant_suspended';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER apikey_0_tenant_writable BEFORE INSERT ON "apikey" FOR EACH ROW EXECUTE FUNCTION apikey_tenant_writable_check();

@@ -332,3 +332,21 @@ test('superadmin suspends a tenant with a reason, then sees the audit', async ({
   await expect(page.getByText(/suspendido \(staff@example.test\): Impago/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Reactivar negocio' })).toBeVisible()
 })
+
+test('a status change another superadmin already made shows what happened and the current status', async ({ page }) => {
+  let current = detail
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, current))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/suspension', route => {
+    current = { ...detail, status: 'suspended' }
+    return json(route, { statusCode: 409, data: { code: 'already_suspended' } }, 409)
+  })
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+  await page.getByLabel('Motivo de la suspensión').fill('Impago')
+  await page.getByRole('button', { name: 'Suspender negocio' }).click()
+  await expect(page.getByText('Otra persona del equipo ya cambió el estado de este negocio.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Reactivar negocio' })).toBeVisible()
+})
