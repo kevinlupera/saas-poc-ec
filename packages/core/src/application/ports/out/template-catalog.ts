@@ -23,5 +23,6 @@ export interface TemplateCatalog {
   /** Creates a template with its first version, or `'key_taken'`. */
   create(input: { key: string; name: string; content: TemplateContent; actorId: string }): Promise<Template | 'key_taken'>
   /** Publishes the next version and makes it current. Businesses keep the version they were created from. */
-  publishVersion(templateId: string, input: { name: string; content: TemplateContent; actorId: string }): Promise<Template | 'not_found'>
+  /** `stale` when the current version is no longer `baseVersionId`, the one the editor started from. */
+  publishVersion(templateId: string, input: { name: string; content: TemplateContent; baseVersionId: string; actorId: string }): Promise<Template | 'not_found' | 'stale'>
 }

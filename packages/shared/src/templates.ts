@@ -52,5 +52,6 @@ export const CreateTemplateRequestSchema = z.object({ key: z.string(), name: z.s
 export type CreateTemplateRequest = z.infer<typeof CreateTemplateRequestSchema>
 
 /** PUT /api/platform/templates/{templateId} body: publishes the next version. */
-export const PublishTemplateVersionRequestSchema = z.object({ name: z.string(), content: z.unknown() })
+/** `baseVersionId`: the version the editor opened; publishing is refused if another was published since. */
+export const PublishTemplateVersionRequestSchema = z.object({ name: z.string(), content: z.unknown(), baseVersionId: z.string() })
 export type PublishTemplateVersionRequest = z.infer<typeof PublishTemplateVersionRequestSchema>

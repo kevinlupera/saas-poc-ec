@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { resolvePlatformAccess } from '../../domain/platform.ts'
 import type { Principal } from '../../domain/principal.ts'
 import { barberia } from '../../domain/template.fixture.ts'
-import { InvalidTemplateError, TemplateKeyTakenError, TemplateNotFoundError, type Template } from '../../domain/template.ts'
+import { InvalidTemplateError, TemplateKeyTakenError, TemplateNotFoundError, TemplateVersionConflictError, type Template } from '../../domain/template.ts'
 import { ForbiddenError, TwoFactorRequiredError } from '../errors.ts'
 import type { TemplateCatalog } from '../ports/out/template-catalog.ts'
 import { makeTemplateUseCases } from './templates.ts'
@@ -43,7 +43,7 @@ test('only superadmin creates or publishes, before anything reaches the catalog'
   const { templates, calls } = setup()
   for (const p of [staff('soporte'), staff('finanzas'), owner]) {
     await assert.rejects(templates.create(p, { key: 'spa', name: 'Spa', content: barberia }), ForbiddenError)
-    await assert.rejects(templates.publishVersion(p, 'tp1', { name: 'Spa', content: barberia }), ForbiddenError)
+    await assert.rejects(templates.publishVersion(p, 'tp1', { name: 'Spa', content: barberia, baseVersionId: 'v1' }), ForbiddenError)
   }
   assert.deepEqual(calls, [])
 })
@@ -58,10 +58,16 @@ test('create validates and records the actor; a taken key is a distinct error', 
 
 test('modules must be in the catalog; publishing an unknown template is reported', async () => {
   const { templates, calls } = setup()
-  await templates.publishVersion(staff('superadmin'), 'tp1', { name: 'Barbería', content: { ...barberia, modules: ['waitlist'] } })
-  const err = await templates.publishVersion(staff('superadmin'), 'tp1', { name: 'Barbería', content: { ...barberia, modules: ['fichas'] } }).catch((e: unknown) => e)
+  await templates.publishVersion(staff('superadmin'), 'tp1', { name: 'Barbería', content: { ...barberia, modules: ['waitlist'] }, baseVersionId: 'v1' })
+  const err = await templates.publishVersion(staff('superadmin'), 'tp1', { name: 'Barbería', content: { ...barberia, modules: ['fichas'] }, baseVersionId: 'v1' }).catch((e: unknown) => e)
   assert.ok(err instanceof InvalidTemplateError)
   assert.match(err.message, /fichas/)
   assert.equal(calls.length, 1)
-  await assert.rejects(setup({ publishVersion: async () => 'not_found' }).templates.publishVersion(staff('superadmin'), 'nope', { name: 'B', content: barberia }), TemplateNotFoundError)
+  await assert.rejects(setup({ publishVersion: async () => 'not_found' }).templates.publishVersion(staff('superadmin'), 'nope', { name: 'B', content: barberia, baseVersionId: 'v1' }), TemplateNotFoundError)
+})
+
+test('publishing needs the version it starts from; a version published meanwhile is refused, not overwritten', async () => {
+  const { templates } = setup({ publishVersion: async () => 'stale' })
+  await assert.rejects(templates.publishVersion(staff('superadmin'), 'tp1', { name: 'B', content: barberia, baseVersionId: 'v1' }), TemplateVersionConflictError)
+  await assert.rejects(setup().templates.publishVersion(staff('superadmin'), 'tp1', { name: 'B', content: barberia, baseVersionId: undefined }), /baseVersionId is required/)
 })

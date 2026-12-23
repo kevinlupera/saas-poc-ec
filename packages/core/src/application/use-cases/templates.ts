@@ -3,6 +3,7 @@ import {
   InvalidTemplateError,
   TemplateKeyTakenError,
   TemplateNotFoundError,
+  TemplateVersionConflictError,
   validateTemplateContent,
   validateTemplateIdentity,
   type Template,
@@ -47,11 +48,14 @@ export function makeTemplateUseCases(catalog: TemplateCatalog, modules: Pick<Mod
       return created
     },
 
-    async publishVersion(principal: Principal, templateId: string, input: { name: unknown; content: unknown }): Promise<Template> {
+    /** Publishes from `baseVersionId`, the version the editor opened: if another was published since, it refuses. */
+    async publishVersion(principal: Principal, templateId: string, input: { name: unknown; content: unknown; baseVersionId: unknown }): Promise<Template> {
       authorizePlatformAction(principal, 'platform:templates:manage')
       const { name } = validateTemplateIdentity({ key: 'unchanged', name: input.name })
-      const published = await catalog.publishVersion(templateId, { name, content: await checked(input.content), actorId: principal.id })
+      if (typeof input.baseVersionId !== 'string' || !input.baseVersionId) throw new InvalidTemplateError('baseVersionId is required: the version the change starts from')
+      const published = await catalog.publishVersion(templateId, { name, content: await checked(input.content), baseVersionId: input.baseVersionId, actorId: principal.id })
       if (published === 'not_found') throw new TemplateNotFoundError('Unknown template')
+      if (published === 'stale') throw new TemplateVersionConflictError()
       return published
     },
   }

@@ -54,8 +54,8 @@ export function makeModuleUseCases(catalog: ModuleCatalog) {
       return created
     },
 
-    /** A missing description keeps the stored one. */
-    async update(principal: Principal, key: string, input: { name: unknown; description?: unknown; stage: unknown }): Promise<Module> {
+    /** Only the fields given change; a missing one keeps the stored value. */
+    async update(principal: Principal, key: string, input: { name?: unknown; description?: unknown; stage?: unknown }): Promise<Module> {
       authorizePlatformAction(principal, 'platform:modules:manage')
       const updated = await catalog.update(key, { ...validateModuleUpdate(input), actorId: principal.id })
       if (updated === 'not_found') throw new ModuleNotFoundError('Unknown module')

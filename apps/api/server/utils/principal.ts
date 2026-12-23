@@ -7,6 +7,7 @@ import {
   InvalidModuleError,
   InvalidTemplateError,
   TemplateKeyTakenError,
+  TemplateVersionConflictError,
   TemplateNotFoundError,
   ModuleDisabledError,
   ModuleKeyTakenError,
@@ -46,6 +47,7 @@ function toHttp(e: unknown): never {
   if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError || e instanceof ModuleNotFoundError || e instanceof TemplateNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof PlanCodeTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'plan_code_taken' } })
   if (e instanceof TemplateKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'template_key_taken' } })
+  if (e instanceof TemplateVersionConflictError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof ModuleKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'module_key_taken' } })
   // A module that is off for the business (SA-14): which one, so a client can tell it from a missing permission.
   if (e instanceof ModuleDisabledError) throw createError({ statusCode: 403, statusMessage: 'Forbidden', data: moduleDisabled(e) })

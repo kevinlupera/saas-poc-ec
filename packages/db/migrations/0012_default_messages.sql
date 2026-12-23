@@ -36,11 +36,11 @@ CREATE TRIGGER default_message_event_no_truncate BEFORE TRUNCATE ON "default_mes
 INSERT INTO "default_message" ("kind", "locale", "subject", "body", "updated_by") VALUES
   ('confirmation', 'es', 'Tu cita está confirmada', 'Hola {cliente}, tu cita de {servicio} con {profesional} quedó confirmada para el {fecha} a las {hora}. Si necesitas cambiarla o cancelarla, hazlo aquí: {link_gestion}', 'migration'),
   ('reminder', 'es', 'Recordatorio de tu cita', 'Hola {cliente}, te recordamos tu cita de {servicio} con {profesional} el {fecha} a las {hora}. Si no puedes asistir, avísanos aquí: {link_gestion}', 'migration'),
-  ('cancellation', 'es', 'Tu cita fue cancelada', 'Hola {cliente}, tu cita de {servicio} del {fecha} a las {hora} fue cancelada. Puedes reservar otra cuando quieras: {link_gestion}', 'migration'),
+  ('cancellation', 'es', 'Tu cita fue cancelada', 'Hola {cliente}, tu cita de {servicio} del {fecha} a las {hora} fue cancelada.', 'migration'),
   ('rescheduled', 'es', 'Tu cita cambió de horario', 'Hola {cliente}, tu cita de {servicio} con {profesional} ahora es el {fecha} a las {hora}. Si este horario no te sirve, cámbialo aquí: {link_gestion}', 'migration'),
   ('confirmation', 'en', 'Your appointment is confirmed', 'Hi {cliente}, your {servicio} appointment with {profesional} is confirmed for {fecha} at {hora}. To change or cancel it, go here: {link_gestion}', 'migration'),
   ('reminder', 'en', 'Appointment reminder', 'Hi {cliente}, this is a reminder of your {servicio} appointment with {profesional} on {fecha} at {hora}. If you can''t make it, let us know here: {link_gestion}', 'migration'),
-  ('cancellation', 'en', 'Your appointment was cancelled', 'Hi {cliente}, your {servicio} appointment on {fecha} at {hora} was cancelled. You can book another one any time: {link_gestion}', 'migration'),
+  ('cancellation', 'en', 'Your appointment was cancelled', 'Hi {cliente}, your {servicio} appointment on {fecha} at {hora} was cancelled.', 'migration'),
   ('rescheduled', 'en', 'Your appointment was moved', 'Hi {cliente}, your {servicio} appointment with {profesional} is now on {fecha} at {hora}. If this time doesn''t work for you, change it here: {link_gestion}', 'migration');
 --> statement-breakpoint
 INSERT INTO "default_message_event" ("kind", "locale", "subject", "body", "actor_id")
