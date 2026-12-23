@@ -18,8 +18,8 @@ import {
   enrolledUser,
   ownRoleChange,
   isStaffUser,
+  isTrustedDeviceRecord,
   roleChangeTarget,
-  signedInUser,
   staffSessionAllowed,
   twoFactorFlagWrite,
 } from './adapters/platform-staff.ts'
@@ -257,9 +257,6 @@ export function createAuth(config: AuthConfig) {
           await ctx.context.internalAdapter.deleteUserSessions(target)
           await forgetTrustedDevices(target)
         }
-        // Read again: a role change during this request must not leave a device trusted for new staff.
-        const signedIn = signedInUser(ctx.path, ctx.context.returned)
-        if (signedIn && isStaffUser(await ctx.context.internalAdapter.findUserById(signedIn))) await forgetTrustedDevices(signedIn)
         if (ctx.path !== '/oauth2/register') return
         logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
         const clientId = (ctx.context.returned as { client_id?: unknown } | undefined)?.client_id
@@ -268,6 +265,16 @@ export function createAuth(config: AuthConfig) {
       }),
     },
     databaseHooks: {
+      // Staff never keep a trusted device. Checked once the record exists (after hooks run after the commit),
+      // reading the user then: a promotion during the sign-in either deletes the record itself or is seen here.
+      verification: {
+        create: {
+          after: async (row, ctx) => {
+            if (!ctx || !isTrustedDeviceRecord(row) || !isStaffUser(await ctx.context.internalAdapter.findUserById(String(row.value)))) return
+            await ctx.context.adapter.delete({ model: 'verification', where: [{ field: 'id', value: row.id }] })
+          },
+        },
+      },
       user: {
         update: {
           after: async (user, ctx) => {
@@ -282,8 +289,15 @@ export function createAuth(config: AuthConfig) {
           before: async (session, ctx) => {
             const user = await ctx?.context.internalAdapter.findUserById(session.userId)
             // false aborts the sign-in (see `staffSessionAllowed`); so does an unknown user (no endpoint context).
-            if (!staffSessionAllowed(user, ctx?.path)) return false
+            if (!staffSessionAllowed(user, ctx?.path, ctx?.context.session?.user)) return false
             return { data: { ...session, activeOrganizationId: await findFirstTenantId(config.db, session.userId) } }
+          },
+          // Checked again once the session exists: a promotion between the check above and the insert would
+          // otherwise leave a staff session that never passed 2FA (its sign-out ran before this session existed).
+          after: async (session, ctx) => {
+            if (!ctx) return
+            const user = await ctx.context.internalAdapter.findUserById(session.userId)
+            if (!staffSessionAllowed(user, ctx.path, ctx.context.session?.user)) await ctx.context.internalAdapter.deleteSession(session.token)
           },
         },
       },

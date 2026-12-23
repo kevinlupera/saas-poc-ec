@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Auth } from '../src/auth.ts'
 import { betterAuthIdentity } from '../src/adapters/identity-provider.ts'
 import { APIError } from 'better-auth/api'
-import { adminEndpointAllowed, enrolledUser, isStaffUser, ownRoleChange, roleChangeTarget, signedInUser, staffSessionAllowed, twoFactorFlagWrite } from '../src/adapters/platform-staff.ts'
+import { adminEndpointAllowed, enrolledUser, isStaffUser, isTrustedDeviceRecord, ownRoleChange, roleChangeTarget, staffSessionAllowed, twoFactorFlagWrite } from '../src/adapters/platform-staff.ts'
 
 const staff = { role: 'superadmin', twoFactorEnabled: true }
 const staffWithout2fa = { role: 'superadmin', twoFactorEnabled: false }
@@ -13,8 +13,12 @@ test('staff with 2FA only get a session through the password + second factor flo
   assert.equal(staffSessionAllowed(staff, '/sign-in/email'), true)
   assert.equal(staffSessionAllowed(staff, '/two-factor/verify-totp'), true)
   assert.equal(staffSessionAllowed(staff, '/two-factor/verify-backup-code'), true)
-  // A password change that signs out the other sessions replaces the caller's own, which passed 2FA.
-  assert.equal(staffSessionAllowed(staff, '/change-password'), true)
+  // A password change that signs out the other sessions replaces the caller's own: only a staff session with 2FA.
+  assert.equal(staffSessionAllowed(staff, '/change-password', staff), true)
+  assert.equal(staffSessionAllowed(staff, '/change-password', member), false)
+  assert.equal(staffSessionAllowed(staff, '/change-password', staffWithout2fa), false)
+  assert.equal(staffSessionAllowed(staff, '/change-password'), false)
+  assert.equal(staffSessionAllowed(member, '/change-password', member), true)
   // Google (and any other path) would skip the second factor.
   assert.equal(staffSessionAllowed(staff, '/callback/google'), false)
   assert.equal(staffSessionAllowed(staff, '/sign-in/social'), false)
@@ -107,15 +111,10 @@ test('admin endpoints cannot write the 2FA flag (it would skip or undo TOTP enro
 })
 
 test('staff never keep a trusted device: a successful second factor names whose devices to forget', () => {
-  // Who may have stored or renewed a trusted device; the hook reads that user again before deciding.
-  assert.equal(signedInUser('/two-factor/verify-totp', { token: 't', user: { id: 's1', ...staff } }), 's1')
-  assert.equal(signedInUser('/two-factor/verify-backup-code', { user: { id: 's1', ...staff } }), 's1')
-  assert.equal(signedInUser('/two-factor/verify-otp', { user: { id: 'u1', ...member } }), 'u1')
-  // A trusted device renews itself on the credential sign-in.
-  assert.equal(signedInUser('/sign-in/email', { token: 't', user: { id: 's1', ...staff } }), 's1')
-  assert.equal(signedInUser('/sign-in/email', { twoFactorRedirect: true }), undefined)
-  assert.equal(signedInUser('/two-factor/verify-totp', new APIError('UNAUTHORIZED')), undefined)
-  assert.equal(signedInUser('/two-factor/enable', { user: { id: 's1', ...staff } }), undefined)
+  // The records the hook checks: Better Auth's trusted devices only.
+  assert.equal(isTrustedDeviceRecord({ identifier: 'trust-device-abc' }), true)
+  assert.equal(isTrustedDeviceRecord({ identifier: 'reset-password:abc' }), false)
+  assert.equal(isTrustedDeviceRecord(null), false)
   // Staff by the fresh read, 2FA or not (enrollment may still read false); tenant users keep "trust this device".
   assert.equal(isStaffUser(staff), true)
   assert.equal(isStaffUser(staffWithout2fa), true)

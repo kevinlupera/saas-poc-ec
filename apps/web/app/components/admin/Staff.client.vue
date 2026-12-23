@@ -23,13 +23,14 @@ async function load() {
   staff.value = result.data.users as StaffUser[]
 }
 
-async function applyRole(userId: string, next: StaffRole) {
+async function applyRole(userId: string, next: StaffRole, done?: () => void) {
   const result = await auth.admin.setRole({ userId, role: next })
   if (result.error) {
     // Show the stored role again, not the one the API refused.
     await load().catch(() => {})
     throw result.error
   }
+  done?.()
   // The API signs the user out: the new role applies from their next sign-in.
   notice.value = 'Rol actualizado. La persona debe iniciar sesión de nuevo.'
   await load()
@@ -56,9 +57,8 @@ async function add() {
       notice.value = `${user.email} ya es del equipo (${user.role}). Cambia su rol en la tabla.`
       return
     }
-    await applyRole(user.id, role.value)
-    // Cleared only once the change went through, so a refused one keeps what was typed.
-    email.value = ''
+    // Cleared once the change went through (even if the list then fails to reload); a refused one keeps it.
+    await applyRole(user.id, role.value, () => (email.value = ''))
   })
 }
 

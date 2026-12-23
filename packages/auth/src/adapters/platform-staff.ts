@@ -15,11 +15,13 @@ const isStaff = (user: StaffUser) => {
  * or from the `/two-factor/*` verification; a missing path fails closed for them. An unknown user (no
  * endpoint context to look it up, a server-side call, or no row) fails closed for everyone.
  */
-export function staffSessionAllowed(user: StaffUser, path: string | undefined): boolean {
+export function staffSessionAllowed(user: StaffUser, path: string | undefined, caller?: StaffUser): boolean {
   if (!user) return false
   if (!access(user).platformRole) return true
-  // `/change-password` with `revokeOtherSessions` replaces the caller's own session, which already passed 2FA.
-  return path === '/sign-in/email' || path === '/change-password' || (path?.startsWith('/two-factor/') ?? false)
+  // `/change-password` with `revokeOtherSessions` replaces the caller's own session: only when that session was
+  // already a staff session with 2FA (`caller`, the user the request began with), never one made staff meanwhile.
+  if (path === '/change-password') return access(caller).platformRole !== undefined
+  return path === '/sign-in/email' || (path?.startsWith('/two-factor/') ?? false)
 }
 
 /** Better Auth's `/admin/*` endpoints check roles, not 2FA: staff need a verified second factor first. */
@@ -80,18 +82,12 @@ export function enrolledUser(path: string | undefined, updated: { id?: unknown; 
   return typeof updated.id === 'string' ? updated.id : undefined
 }
 
-/**
- * User who may have just stored or renewed a trusted device: a successful `/two-factor/verify-*`, or a
- * `/sign-in/email` (a trusted device renews itself there). "Trust this device" skips TOTP for 30 days and
- * survives password reset, role change and sign-out, so staff never keep one. The caller reads the user
- * again (`isStaffUser`) before deleting: the user in the response was read when the request began, and a
- * role change during it would otherwise leave the device trusted.
- */
-export function signedInUser(path: string, returned: unknown): string | undefined {
-  if (returned instanceof Error || !(path.startsWith('/two-factor/verify-') || path === '/sign-in/email')) return undefined
-  const user = (returned as { user?: { id?: unknown } } | null | undefined)?.user
-  return typeof user?.id === 'string' ? user.id : undefined
-}
-
 /** Holds a platform role, with or without 2FA (for a user read fresh from the database). */
 export const isStaffUser = (user: StaffUser) => isStaff(user)
+
+/**
+ * A trusted-device record (Better Auth's `trust-device-*` verification rows, whose value is the user id),
+ * stored on a `/two-factor/verify-*` with "trust this device" or renewed on a `/sign-in/email`.
+ */
+export const isTrustedDeviceRecord = (row: { identifier?: unknown } | null | undefined) =>
+  typeof row?.identifier === 'string' && row.identifier.startsWith('trust-device-')
