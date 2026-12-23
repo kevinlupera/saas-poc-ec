@@ -28,9 +28,9 @@ export interface BusinessProvisioning {
 
 /**
  * What became of the owner's email: `sent` (the mail service took it), `failed` (it did not go: the link could not be
- * made, the mail service could not be reached, or it refused the email; staff send it again) or `uncertain` (the sender says it may still be delivered, e.g. a timeout; a new link email
- * voids the earlier link, so staff ask the owner first). Which errors are uncertain is the sender's call
- * (`DeliveryUncertainError`).
+ * made, the mail service could not be reached, or it refused the email; staff send it again) or `uncertain` (the
+ * sender says it may still be delivered, e.g. a timeout; a new link email voids the earlier link, so staff ask the
+ * owner first). Which errors are uncertain is the sender's call (`DeliveryUncertainError`).
  */
 export type OwnerEmailResult = 'sent' | 'failed' | 'uncertain'
 

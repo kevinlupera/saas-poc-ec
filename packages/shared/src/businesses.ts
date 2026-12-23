@@ -17,7 +17,8 @@ export type CreateBusinessRequest = z.infer<typeof CreateBusinessRequestSchema>
 
 /**
  * What became of the owner's email; the business exists either way. `failed`: it did not go (no link, the mail
- * service could not be reached or refused it); staff send it again. `uncertain`: it may still arrive; a new link email voids the earlier link.
+ * service could not be reached or refused it); staff send it again. `uncertain`: it may still arrive; a new link
+ * email voids the earlier link.
  */
 export const OwnerEmailResultSchema = z.enum(['sent', 'failed', 'uncertain'])
 export const CreatedBusinessSchema = z.object({ tenantId: z.string(), ownerEmail: z.string(), ownerHasPassword: z.boolean(), email: OwnerEmailResultSchema })
