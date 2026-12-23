@@ -26,12 +26,19 @@ export interface BusinessProvisioning {
   firstOwner(tenantId: string): Promise<{ owner: BusinessOwner | null; businessName: string } | 'tenant_not_found'>
 }
 
+/**
+ * What became of the owner's email: `sent` (the mail service took it), `failed` (it surely did not go: staff send it
+ * again) or `uncertain` (the mail service did not confirm, e.g. a timeout: it may still arrive, and sending it again
+ * voids the earlier link).
+ */
+export type OwnerEmailResult = 'sent' | 'failed' | 'uncertain'
+
 /** Driven port: the owner's email (SA-05). */
 export interface OwnerInvitations {
   /**
    * A link to set a password when the owner has none (it works for days, then the owner can ask for a reset), or a
-   * note to sign in when the account already has one. Never throws: a failed link or send is logged and answers
-   * false, so staff are told to send it again (the business already exists).
+   * note to sign in when the account already has one. Never throws (the business already exists): a failed link or
+   * send is logged and answered as `failed` or `uncertain`, so staff are told.
    */
-  invite(input: { owner: BusinessOwner; businessName: string; /** True right after staff created the business; false when sent again. */ justCreated: boolean }): Promise<boolean>
+  invite(input: { owner: BusinessOwner; businessName: string; /** True right after staff created the business; false when sent again. */ justCreated: boolean }): Promise<OwnerEmailResult>
 }

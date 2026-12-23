@@ -10,10 +10,13 @@ const props = defineProps<{ canManage: boolean }>()
 const selected = ref<string | null>(null)
 const creating = ref(false)
 const createdNotice = ref('')
+// The creation's note reports a failure when the owner's email did not surely go.
+const createdNoticeIsError = ref(false)
 
-async function created(tenantId: string, notice: string) {
+async function created(tenantId: string, notice: string, emailFailed: boolean) {
   creating.value = false
   createdNotice.value = notice
+  createdNoticeIsError.value = emailFailed
   selected.value = tenantId
   // The list behind the detail shows the new business too.
   await run(() => load(applied.value, 1))
@@ -79,8 +82,9 @@ onMounted(() =>
     :can-manage="props.canManage"
     @close="createdNotice = ''; close()"
     @changed="goTo(current)"
+    @invited="createdNotice = ''"
   />
-  <AuthMessage v-if="selected && createdNotice">{{ createdNotice }}</AuthMessage>
+  <AuthMessage v-if="selected && createdNotice" :error="createdNoticeIsError">{{ createdNotice }}</AuthMessage>
   <div v-show="!selected" class="space-y-6">
     <div v-if="props.canManage && !creating"><Button :disabled="pending" @click="creating = true; createdNotice = ''">Nuevo negocio</Button></div>
     <AdminNewBusiness v-if="creating" :plans="plans" @created="created" @cancel="creating = false" />
