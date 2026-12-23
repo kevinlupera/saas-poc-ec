@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'updateModule',
     summary: 'Change a module',
     description:
-      'Superadmin only, with a verified second factor. Renames a module (a missing `description` keeps the stored one) or moves it between `general` (by plan), `beta` (only businesses given access) and `disabled` (off for everyone, at once).',
+      'Superadmin only, with a verified second factor. Renames a module or moves it between `general` (by plan), `beta` (only businesses given access) and `disabled` (off for everyone, at once). Send only the fields that change: a missing one keeps the stored value, so a form opened earlier never undoes a change made meanwhile.',
     security: [{ sessionCookie: [] }],
     parameters: [{ in: 'path', name: 'key', required: true, schema: { type: 'string' } }],
     requestBody: {
@@ -13,7 +13,6 @@ defineRouteMeta({
         'application/json': {
           schema: {
             type: 'object',
-            required: ['name', 'stage'],
             properties: { name: { type: 'string' }, description: { type: 'string' }, stage: { type: 'string', enum: ['general', 'beta', 'disabled'] } },
           },
         },

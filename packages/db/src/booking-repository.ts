@@ -158,15 +158,11 @@ export function makeBookingRepository(db: Db) {
     async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit' | 'suspended'> {
       try {
         return await withTenant(db, row.tenantId, async (tx) => {
-          // A tenant with a monthly booking limit: take the plan-limit lock (`plan_limit_check`, SA-07) before touching
-          // any row, so a concurrent booking that holds it never waits on a hold this transaction cancels (deadlock).
-          // Advisory locks are re-entrant, so the trigger taking it again later is a no-op. Known rare case: staff give
-          // the tenant its first booking limit between this query and the insert; the trigger then takes the lock late,
-          // a deadlock with a concurrent booking is possible, and it reads as 'taken' (a retry books).
-          await tx.execute(sql`
-            select pg_advisory_xact_lock(hashtextextended('plan_limit:bookings:' || ${row.tenantId}, 0))
-              from tenant_subscription s join plan_version pv on pv.id = s.plan_version_id
-             where s.organization_id = ${row.tenantId} and pv.max_bookings_per_month is not null`)
+          // Take the plan-limit lock (`plan_limit_check`, SA-07) before touching any row, whatever the tenant's plan, so
+          // a concurrent booking that holds it never waits on a hold this transaction cancels (a deadlock that would
+          // read as a false 'taken'). Always, as staff can give the tenant a booking limit while this one runs; one
+          // advisory lock per tenant is cheap. Re-entrant: the trigger taking it again later is a no-op.
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('plan_limit:bookings:' || ${row.tenantId}, 0))`)
           const expired = await tx
             .update(appointment)
             .set({ status: 'cancelled' })

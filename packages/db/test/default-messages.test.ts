@@ -19,7 +19,9 @@ test('every kind has a default in Spanish and English, each with every variable 
     for (const locale of ['es', 'en']) {
       const m = list.find((x) => x.kind === kind && x.locale === locale)
       assert.ok(m, `${kind} ${locale}`)
-      for (const variable of ['{cliente}', '{servicio}', '{fecha}', '{hora}', '{link_gestion}']) assert.ok(m.body.includes(variable), `${kind} ${locale} ${variable}`)
+      for (const variable of ['{cliente}', '{servicio}', '{fecha}', '{hora}']) assert.ok(m.body.includes(variable), `${kind} ${locale} ${variable}`)
+      // {link_gestion} manages that one appointment: a cancelled one has nothing left to manage, so its text has none.
+      assert.equal(m.body.includes('{link_gestion}'), kind !== 'cancellation', `${kind} ${locale} {link_gestion}`)
     }
   }
 })

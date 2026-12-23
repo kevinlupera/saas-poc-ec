@@ -51,7 +51,16 @@ async function save(body: { key: string; name: string; content: TemplateContentV
   await run(async () => {
     let id: string
     if (editing.value === 'open' && open.value) {
-      const t = await $api(`/api/platform/templates/${open.value.id}`, { method: 'PUT', body: { name: body.name, content: body.content } })
+      const baseVersionId = open.value.current.id
+      const t = await $api(`/api/platform/templates/${open.value.id}`, { method: 'PUT', body: { name: body.name, content: body.content, baseVersionId } }).catch((cause: unknown) => {
+        // Someone published since this version was opened: say so here, and keep the editor open with the change.
+        if ((cause as { status?: number })?.status === 409) {
+          invalid.value = 'Otra persona publicó una versión nueva mientras editabas. Copia tu cambio, recarga la plantilla y vuelve a aplicarlo.'
+          return null
+        }
+        throw cause
+      })
+      if (!t) return
       notice.value = `Publicaste la versión ${t.current.version} de ${t.name}. Los negocios ya creados mantienen la suya.`
       id = t.id
     } else {
