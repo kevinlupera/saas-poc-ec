@@ -28,14 +28,13 @@ ALTER TABLE "tenant_account" ADD COLUMN "template_version_id" uuid;--> statement
 ALTER TABLE "vertical_template" ADD CONSTRAINT "vertical_template_current_version_fk" FOREIGN KEY ("id","current_version_id") REFERENCES "public"."vertical_template_version"("template_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "vertical_template_version" ADD CONSTRAINT "vertical_template_version_template_id_vertical_template_id_fk" FOREIGN KEY ("template_id") REFERENCES "public"."vertical_template"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "tenant_account" ADD CONSTRAINT "tenant_account_template_version_id_vertical_template_version_id_fk" FOREIGN KEY ("template_version_id") REFERENCES "public"."vertical_template_version"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "tenant_account_template_version_idx" ON "tenant_account" USING btree ("template_version_id");--> statement-breakpoint
 -- Hand-written. Businesses created from a version keep it: versions never change (like plan versions).
 CREATE TRIGGER vertical_template_version_immutable BEFORE UPDATE OR DELETE ON "vertical_template_version"
   FOR EACH ROW EXECUTE FUNCTION platform_append_only();
 --> statement-breakpoint
 CREATE TRIGGER vertical_template_version_no_truncate BEFORE TRUNCATE ON "vertical_template_version"
   FOR EACH STATEMENT EXECUTE FUNCTION platform_append_only();
---> statement-breakpoint
-CREATE INDEX "tenant_account_template_version_idx" ON "tenant_account" USING btree ("template_version_id");
 --> statement-breakpoint
 -- The two MVP templates (docs/historias-de-usuario-2.md §2 and §8), version 1. Staff edit them from the console.
 DO $$

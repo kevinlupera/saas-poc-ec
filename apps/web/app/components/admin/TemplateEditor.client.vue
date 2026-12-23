@@ -4,7 +4,7 @@ import { fieldsToText, MESSAGE_KIND_LABELS, parseFields, parseHours, parseServic
 
 // SA-13 basic editor: creates a template, or publishes a new version of one (`template` given). The preview shows
 // the booking page a new business would get. The API checks everything again and names the field it refuses.
-const props = defineProps<{ template?: TemplateView; modules: ModuleView[]; pending: boolean }>()
+const props = defineProps<{ template?: TemplateView; modules: ModuleView[]; modulesFailed?: boolean; pending: boolean }>()
 const emit = defineEmits<{ submit: [body: { key: string; name: string; content: TemplateContentView }]; cancel: [] }>()
 
 const empty: TemplateContentView = {
@@ -46,6 +46,11 @@ const form = reactive({
   messages: Object.fromEntries(kinds.map((k) => [k, start.messages[k] ?? ''])) as Record<(typeof kinds)[number], string>,
 })
 const invalid = ref('')
+// Keys the template has that the loaded catalog does not list (or the catalog failed): still shown, so they can be removed.
+const moduleChoices = computed(() => [
+  ...props.modules.map((m) => ({ key: m.key, name: m.name })),
+  ...form.modules.filter((k) => !props.modules.some((m) => m.key === k)).map((k) => ({ key: k, name: k })),
+])
 
 const parsed = computed(() => {
   const services = parseServices(form.services)
@@ -143,10 +148,11 @@ function submit() {
       <fieldset class="space-y-2">
         <legend class="font-medium">Módulos con los que empieza</legend>
         <p class="text-sm text-muted-foreground">Dentro de lo que permita el plan del negocio.</p>
-        <label v-for="m in modules" :key="m.key" class="flex items-center gap-2 text-sm">
+        <AuthMessage v-if="modulesFailed" error>No pudimos cargar el catálogo de módulos. Recarga la página para elegirlos; los que ya tiene la plantilla siguen abajo.</AuthMessage>
+        <label v-for="m in moduleChoices" :key="m.key" class="flex items-center gap-2 text-sm">
           <input v-model="form.modules" type="checkbox" :value="m.key" :disabled="pending" /> {{ m.name }} <span class="text-muted-foreground">{{ m.key }}</span>
         </label>
-        <p v-if="!modules.length" class="text-sm text-muted-foreground">El catálogo de módulos está vacío.</p>
+        <p v-if="!moduleChoices.length && !modulesFailed" class="text-sm text-muted-foreground">El catálogo de módulos está vacío.</p>
       </fieldset>
 
       <fieldset class="space-y-2">

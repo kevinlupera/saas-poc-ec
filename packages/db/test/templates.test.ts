@@ -33,13 +33,16 @@ after(async () => {
   await app.$client.end()
 })
 
-test('the MVP launches with barbería and consultorio, each at version 1', async () => {
+test('the MVP launches with barbería and consultorio, each from a version 1 seeded by the migration', async () => {
   const list = await catalog.list()
   for (const key of ['barberia', 'consultorio']) {
     const t = list.find((x) => x.key === key)
     assert.ok(t, key)
-    assert.equal(t.current.version, 1)
-    assert.equal(typeof t.current.content.terminology, 'object')
+    // Staff may have published newer versions on this database: version 1 stays, as the migration wrote it.
+    const detail = await catalog.get(t.id)
+    assert.ok(detail !== 'not_found')
+    assert.deepEqual(detail.versions.at(-1)?.version, 1)
+    assert.equal(detail.versions.at(-1)?.actor, 'migration')
   }
 })
 

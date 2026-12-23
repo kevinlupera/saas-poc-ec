@@ -1,5 +1,5 @@
 {
-  "id": "fa32572a-1650-43b4-a7a0-51beb891b27b",
+  "id": "8eda9d85-74c7-42d9-8724-fac423c0bf13",
   "prevId": "ddaeeb5e-3102-44d7-a0ce-a24a72ebbc68",
   "version": "7",
   "dialect": "postgresql",
@@ -4428,6 +4428,21 @@
           "columns": [
             {
               "expression": "vertical",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "tenant_account_template_version_idx": {
+          "name": "tenant_account_template_version_idx",
+          "columns": [
+            {
+              "expression": "template_version_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

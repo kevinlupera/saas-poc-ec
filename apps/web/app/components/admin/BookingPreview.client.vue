@@ -39,8 +39,8 @@ const reminders = computed(() => props.content.policies.reminderHoursBefore.map(
       </ul>
     </div>
     <ul class="space-y-1 text-muted-foreground">
-      <li v-if="content.policies.minNoticeMin">Reserva con al menos {{ minutesText(content.policies.minNoticeMin) }} de anticipación.</li>
-      <li>Puedes cancelar hasta {{ content.policies.cancellationNoticeHours }} {{ content.policies.cancellationNoticeHours === 1 ? 'hora' : 'horas' }} antes.</li>
+      <li v-if="Number.isFinite(content.policies.minNoticeMin) && content.policies.minNoticeMin">Reserva con al menos {{ minutesText(content.policies.minNoticeMin) }} de anticipación.</li>
+      <li v-if="Number.isFinite(content.policies.cancellationNoticeHours)">Puedes cancelar hasta {{ content.policies.cancellationNoticeHours }} {{ content.policies.cancellationNoticeHours === 1 ? 'hora' : 'horas' }} antes.</li>
       <li v-if="content.policies.manualApproval">El negocio confirma cada {{ t.appointment.singular.toLowerCase() }} antes de que quede reservada.</li>
       <li v-if="reminders">Te recordamos tu {{ t.appointment.singular.toLowerCase() }} {{ reminders }} antes.</li>
     </ul>

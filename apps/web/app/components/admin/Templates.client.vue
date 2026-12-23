@@ -11,6 +11,8 @@ const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction('Ya existe una plantilla para ese tipo de negocio.', { showRefusal: true })
 const templates = ref<TemplateView[]>([])
 const modules = ref<ModuleView[]>([])
+// The catalog failed to load: the editor says so, and still shows the template's own module keys.
+const modulesFailed = ref(false)
 const loaded = ref(false)
 const notice = ref('')
 const invalid = ref('')
@@ -26,8 +28,10 @@ async function load() {
   try {
     const catalog = await $api('/api/platform/modules')
     modules.value = catalog
+    modulesFailed.value = false
   } catch {
     modules.value = []
+    modulesFailed.value = true
   }
 }
 
@@ -72,11 +76,12 @@ onMounted(() => run(load))
 
 <template>
   <div class="space-y-6">
-    <div v-if="props.canManage && editing !== 'new'"><Button :disabled="pending" @click="editing = 'new'">Nueva plantilla</Button></div>
+    <!-- One editor at a time: opening another template or a new one would drop what was typed. -->
+    <div v-if="props.canManage && editing !== 'new'"><Button :disabled="pending || editing !== null" @click="editing = 'new'">Nueva plantilla</Button></div>
     <AuthMessage v-if="notice">{{ notice }}</AuthMessage>
     <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
     <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
-    <AdminTemplateEditor v-if="editing === 'new'" :modules="modules" :pending="pending" @submit="save" @cancel="editing = null" />
+    <AdminTemplateEditor v-if="editing === 'new'" :modules="modules" :modules-failed="modulesFailed" :pending="pending" @submit="save" @cancel="editing = null" />
     <div v-if="pending && !loaded" role="status" class="flex items-center gap-2 text-sm text-muted-foreground">
       <LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" /> Cargando plantillas…
     </div>
@@ -88,7 +93,7 @@ onMounted(() => run(load))
             {{ t.businesses.current }} {{ t.businesses.current === 1 ? 'negocio' : 'negocios' }} en esta versión<template v-if="t.businesses.outdated">, {{ t.businesses.outdated }} en versiones anteriores</template>
           </p>
         </div>
-        <Button variant="outline" size="sm" :disabled="pending" :aria-label="`Ver plantilla ${t.name}`" @click="show(t.id)">Ver</Button>
+        <Button variant="outline" size="sm" :disabled="pending || editing !== null" :aria-label="`Ver plantilla ${t.name}`" @click="show(t.id)">Ver</Button>
       </li>
       <li v-if="loaded && !templates.length" class="p-4 text-sm text-muted-foreground">Aún no hay plantillas.</li>
     </ul>
@@ -98,7 +103,7 @@ onMounted(() => run(load))
         <h3 class="text-lg font-semibold">{{ open.name }} <span class="text-sm font-normal text-muted-foreground">versión {{ open.current.version }}</span></h3>
         <Button v-if="props.canManage && editing !== 'open'" variant="outline" size="sm" :disabled="pending" @click="editing = 'open'">Editar (nueva versión)</Button>
       </header>
-      <AdminTemplateEditor v-if="editing === 'open'" :key="open.current.id" :template="open" :modules="modules" :pending="pending" @submit="save" @cancel="editing = null" />
+      <AdminTemplateEditor v-if="editing === 'open'" :key="open.current.id" :template="open" :modules="modules" :modules-failed="modulesFailed" :pending="pending" @submit="save" @cancel="editing = null" />
       <AdminBookingPreview v-else class="max-w-md" :content="open.current.content" :business-name="open.name" />
       <div class="space-y-1">
         <h4 class="font-medium">Versiones</h4>

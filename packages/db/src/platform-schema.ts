@@ -106,7 +106,11 @@ export const tenantAccount = pgTable(
     suspendedAt: timestamp('suspended_at', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('tenant_account_vertical_idx').on(t.vertical), check('tenant_account_vertical_check', sql`${t.vertical} ~ '^[a-z0-9][a-z0-9-]{1,39}$'`)],
+  (t) => [
+    index('tenant_account_vertical_idx').on(t.vertical),
+    index('tenant_account_template_version_idx').on(t.templateVersionId),
+    check('tenant_account_vertical_check', sql`${t.vertical} ~ '^[a-z0-9][a-z0-9-]{1,39}$'`),
+  ],
 )
 
 /** History of a tenant's subscription: who moved it to which plan version, when and why. Append-only (trigger). */

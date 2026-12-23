@@ -28,3 +28,11 @@ test('lines that cannot be read are named; Spanish words map to the API values',
   assert.deepEqual(parseHours('24, 2'), [24, 2])
   assert.ok(Number.isNaN(parseHours('24, dos')[1]))
 })
+
+test('a refused template save quotes the field the API names; other screens keep the generic text', async () => {
+  const { platformErrorMessage } = await import('../app/utils/platform.ts')
+  const refused = { status: 400, data: { message: 'services[0].durationMin must be a whole number from 5 to 1440' } }
+  assert.match(platformErrorMessage(refused, undefined, true), /services\[0\]\.durationMin/)
+  assert.equal(platformErrorMessage(refused), 'Revisa los datos: hay un campo vacío o fuera de rango.')
+  assert.equal(platformErrorMessage({ status: 400 }, undefined, true), 'Revisa los datos: hay un campo vacío o fuera de rango.')
+})
