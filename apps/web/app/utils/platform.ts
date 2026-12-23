@@ -1,11 +1,16 @@
 // Platform admin (/admin) helpers. The API owns every rule; these only shape text for staff.
 
-type ApiFailure = { status?: number; statusCode?: number; data?: { data?: { code?: string } } }
+type ApiFailure = { status?: number; statusCode?: number; data?: { message?: unknown; data?: { code?: string } } }
 
-/** Spanish message for a failed platform API call (ofetch FetchError). */
-export function platformErrorMessage(cause: unknown, conflict = 'Ya existe un registro con esos datos.') {
+/**
+ * Spanish message for a failed platform API call (ofetch FetchError). With `showRefusal`, a 400 also quotes the API's
+ * own message, which names the field: for forms with many fields (templates), where the generic text gives no hint.
+ */
+export function platformErrorMessage(cause: unknown, conflict = 'Ya existe un registro con esos datos.', showRefusal = false) {
   const failure = cause && typeof cause === 'object' ? (cause as ApiFailure) : undefined
   const status = failure?.status ?? failure?.statusCode
+  const refusal = typeof failure?.data?.message === 'string' ? failure.data.message : ''
+  if (status === 400 && showRefusal && refusal) return `Revisa los datos. La plataforma lo rechazó con este detalle: ${refusal}`
   if (status === 400) return 'Revisa los datos: hay un campo vacío o fuera de rango.'
   if (status === 401) return 'Tu sesión terminó. Inicia sesión de nuevo.'
   if (status === 403) return 'Tu rol no permite esta acción.'
@@ -15,7 +20,7 @@ export function platformErrorMessage(cause: unknown, conflict = 'Ya existe un re
 }
 
 /** Request lifecycle for platform screens: one action at a time, a Spanish error. */
-export function usePlatformAction(conflict?: string) {
+export function usePlatformAction(conflict?: string, options: { showRefusal?: boolean } = {}) {
   const pending = ref(false)
   const error = ref('')
   async function run(action: () => Promise<void>) {
@@ -25,7 +30,7 @@ export function usePlatformAction(conflict?: string) {
     try {
       await action()
     } catch (cause) {
-      error.value = platformErrorMessage(cause, conflict)
+      error.value = platformErrorMessage(cause, conflict, options.showRefusal)
     } finally {
       pending.value = false
     }
@@ -54,5 +59,38 @@ export function formatMoney(minor: number, currency: string) {
 /** Tenant status (SA-01) as staff call it. */
 export const TENANT_STATUS_LABELS = { trial: 'En prueba', active: 'Activo', past_due: 'Moroso', suspended: 'Suspendido' } as const
 
+/** A tenant member's role (core ROLES) as staff call it; an unknown role shows as stored. */
+const MEMBER_ROLE_LABELS: Record<string, string> = { owner: 'Dueño', admin: 'Administrador', recepcion: 'Recepción', profesional: 'Profesional' }
+export const memberRoleLabel = (role: string) => MEMBER_ROLE_LABELS[role] ?? role
+
 /** null -> 'Ilimitado'. */
 export const limitText = (value: number | null) => (value === null ? 'Ilimitado' : String(value))
+
+/** Module stages (SA-14), as staff read them. */
+export const MODULE_STAGE_LABELS: Record<'general' | 'beta' | 'disabled', string> = {
+  general: 'General (según el plan)',
+  beta: 'Beta (solo negocios con acceso)',
+  disabled: 'Desactivado para todos',
+}
+
+/** Why a module is on or off for one business (SA-14). */
+export function moduleSourceLabel(m: { source: string; override: { enabled: boolean } | null }) {
+  if (m.source === 'override') return m.override?.enabled ? 'Activado por el equipo para este negocio' : 'Desactivado por el equipo para este negocio'
+  const labels: Record<string, string> = {
+    plan: 'Incluido en su plan',
+    no_plan: 'Sin plan asignado: tiene los módulos generales',
+    not_in_plan: 'Su plan no lo incluye',
+    beta: 'En beta: este negocio no tiene acceso',
+    disabled: 'Desactivado para todos',
+  }
+  return labels[m.source] ?? m.source
+}
+
+/**
+ * SA-05: what to do about an owner's email the mail service did not confirm. Sending again is harmless for an owner
+ * with a password (a note to sign in); for one without, a new link voids the one that may still arrive.
+ */
+export const ownerEmailUncertainAdvice = (ownerHasPassword: boolean) =>
+  ownerHasPassword
+    ? 'Si no le llega, envíalo de nuevo: solo le indica cómo iniciar sesión.'
+    : 'Pregúntale antes de enviarlo de nuevo, porque un email nuevo anula el enlace anterior.'

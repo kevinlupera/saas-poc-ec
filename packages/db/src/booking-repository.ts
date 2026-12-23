@@ -2,6 +2,7 @@ import { and, asc, eq, gt, lt, lte, notInArray, sql } from 'drizzle-orm'
 import type { Db } from './index.ts'
 import { appointment, appointmentStatusChange, type AppointmentStatusValue } from './appointment-schema.ts'
 import { location, professional, professionalHours, scheduleRule, service } from './scheduling-schema.ts'
+import { tenantAccount } from './platform-schema.ts'
 import { withTenant } from './tenant.ts'
 
 const MINUTE = 60_000
@@ -22,6 +23,8 @@ export interface BookingContextRow {
     appointments: { start: Date; end: Date; status: AppointmentStatusValue; bufferBeforeMin: number; bufferAfterMin: number; holdExpiresAt?: Date }[]
   }
   service: { id: string; durationMin: number; bufferBeforeMin: number; bufferAfterMin: number }
+  /** `tenant_account.suspended_at` is set (SA-03). The insert is refused by Postgres anyway; this answers early. */
+  suspended: boolean
 }
 
 export type BookingContextResult = ({ found: true } & BookingContextRow) | { found: false; missing: 'professional' | 'service' }
@@ -139,6 +142,7 @@ export function makeBookingRepository(db: Db) {
             })),
           },
           service: svc,
+          suspended: (await tx.select({ at: tenantAccount.suspendedAt }).from(tenantAccount).where(eq(tenantAccount.organizationId, tenantId)))[0]?.at != null,
         }
       })
     },
@@ -148,9 +152,10 @@ export function makeBookingRepository(db: Db) {
      * (SQLSTATE 23P01, or 40P01 when two conflicting inserts deadlock: a concurrent booking won). In the same transaction, holds of the professional that overlap
      * and expired at or before `now` are cancelled first, each with a history row: the constraint cannot read the
      * clock, so an expired hold would block otherwise. If the insert fails, those cancellations roll back too.
-     * `'plan_limit'` when the tenant's plan allows no more appointments this month.
+     * `'plan_limit'` when the tenant's plan allows no more appointments this month. `'suspended'` when the tenant is
+     * suspended.
      */
-    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit'> {
+    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit' | 'suspended'> {
       try {
         return await withTenant(db, row.tenantId, async (tx) => {
           // Take the plan-limit lock (`plan_limit_check`, SA-07) before touching any row, whatever the tenant's plan, so
@@ -197,6 +202,8 @@ export function makeBookingRepository(db: Db) {
         if (code === '23P01' || code === '40P01') return 'taken'
         // The tenant's plan allows no more appointments this month (`appointment_plan_limit` trigger, SA-07).
         if (code === '23514' && constraintOf(e) === 'plan_limit_bookings') return 'plan_limit'
+        // Staff suspended the tenant: its data is read-only (`tenant_writable_check` trigger, SA-03).
+        if (code === '23514' && constraintOf(e) === 'tenant_suspended') return 'suspended'
         throw e
       }
     },

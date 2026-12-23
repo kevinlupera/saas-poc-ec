@@ -4,6 +4,33 @@ import { LoaderCircle } from 'lucide-vue-next'
 import { TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 
 // SA-01: every staff member lists tenants. Filters combine; the search covers name, slug and owner email.
+// SA-02: a tenant's name opens its detail; a superadmin (`canManage`) can change its plan there.
+// SA-05: a superadmin also creates a business here; the new business's detail opens once it exists.
+const props = defineProps<{ canManage: boolean }>()
+const selected = ref<string | null>(null)
+const creating = ref(false)
+const createdNotice = ref('')
+// The creation's note reports a failure when the owner's email did not surely go.
+const createdNoticeIsError = ref(false)
+
+async function created(tenantId: string, notice: string, emailFailed: boolean) {
+  creating.value = false
+  createdNotice.value = notice
+  createdNoticeIsError.value = emailFailed
+  selected.value = tenantId
+  // The list behind the detail shows the new business too.
+  await run(() => load(applied.value, 1))
+}
+
+// Back from the detail: focus returns to the tenant that was opened, or to the search field when a refresh after a
+// change dropped it from the filtered list.
+async function close() {
+  const id = selected.value
+  selected.value = null
+  await nextTick()
+  const row = document.querySelector<HTMLButtonElement>(`[data-tenant-id="${CSS.escape(id ?? '')}"]`)
+  ;(row ?? document.getElementById('tenants-query'))?.focus()
+}
 const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction()
 const page = ref<TenantPageView | null>(null)
@@ -49,7 +76,18 @@ onMounted(() =>
 </script>
 
 <template>
-  <div class="space-y-6">
+  <AdminTenantDetail
+    v-if="selected"
+    :tenant-id="selected"
+    :can-manage="props.canManage"
+    @close="createdNotice = ''; close()"
+    @changed="goTo(current)"
+    @invited="createdNotice = ''"
+  />
+  <AuthMessage v-if="selected && createdNotice" :error="createdNoticeIsError">{{ createdNotice }}</AuthMessage>
+  <div v-show="!selected" class="space-y-6">
+    <div v-if="props.canManage && !creating"><Button :disabled="pending" @click="creating = true; createdNotice = ''">Nuevo negocio</Button></div>
+    <AdminNewBusiness v-if="creating" :plans="plans" @created="created" @cancel="creating = false" />
     <form class="flex flex-wrap items-end gap-3" :aria-busy="pending" @submit.prevent="search()">
       <div class="min-w-56 flex-1"><AuthField id="tenants-query" v-model="filters.query" label="Buscar por nombre, slug o email del dueño" maxlength="100" :disabled="pending" /></div>
       <div class="space-y-2">
@@ -91,7 +129,10 @@ onMounted(() =>
           </thead>
           <tbody>
             <tr v-for="t in page.items" :key="t.id" class="border-b border-border align-top">
-              <td class="py-2"><div class="font-medium">{{ t.name }}</div><div class="text-muted-foreground">{{ t.slug }}</div></td>
+              <td class="py-2">
+                <button type="button" class="text-left font-medium text-primary hover:underline" :data-tenant-id="t.id" :aria-label="`Ver detalle de ${t.name}`" @click="selected = t.id">{{ t.name }}</button>
+                <div class="text-muted-foreground">{{ t.slug }}</div>
+              </td>
               <td>{{ TENANT_STATUS_LABELS[t.status] }}</td>
               <td>
                 <template v-if="t.plan">{{ t.plan.name }} v{{ t.plan.version }}<div v-if="t.plan.outdated" class="text-xs text-muted-foreground">Versión anterior</div></template>

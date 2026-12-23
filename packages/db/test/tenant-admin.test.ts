@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import pg from 'pg'
 import { createDb, makePlanCatalog, makeTenantAdmin, type TenantListFilterRow } from '../src/index.ts'
+import { cleanupTenants, seedAgenda } from './fixtures.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
 const APP_URL = process.env.APP_DATABASE_URL ?? 'postgres://saas_app:saas_app@localhost:5433/saas'
@@ -81,12 +82,14 @@ before(async () => {
   await catalog.assignPlan(alpha, p.id, { actorId: 's', reason: 'r' })
   await catalog.assignPlan(beta, b.id, { actorId: 's', reason: 'r' })
   await catalog.assignPlan(gamma, p.id, { actorId: 's', reason: 'r' })
-  await owner.query("UPDATE tenant_subscription SET status = 'trial' WHERE organization_id = $1", [beta])
+  await owner.query("UPDATE tenant_subscription SET status = 'trial', trial_ends_at = now() + interval '7 days' WHERE organization_id = $1", [beta])
   // Pro gets a new version: Alpha and Gamma stay on version 1, now outdated.
   await catalog.publishVersion(p.id, { name: 'Pro', terms: { ...terms, priceCents: 100 }, actorId: 's' })
 })
 
 after(async () => {
+  await cleanupTenants(owner, orgs)
+  await owner.query('DELETE FROM session WHERE user_id = ANY($1)', [users])
   await owner.query('BEGIN')
   await owner.query('SET LOCAL session_replication_role = replica')
   await owner.query('DELETE FROM subscription_event WHERE organization_id = ANY($1)', [orgs])
@@ -155,4 +158,98 @@ test('pages: size and offset, the total counts every match', async () => {
   assert.equal(second.total, 4)
   assert.equal(new Set([...first.items, ...second.items].map((t) => t.id)).size, 4)
   assert.deepEqual((await list({ pageSize: 3, page: 9 })).items, [])
+})
+
+test('detail: usage against the plan limits, staff, last access and plan history', async () => {
+  const staffId = await addUser(`staff-${run}@example.test`)
+  const t = await org('Epsilon', { owners: [`eve-${run}@example.test`], members: [`fred-${run}@example.test`] })
+  const limited = await catalog.create({ code: `lim-${run}`, name: 'Limited', terms: { ...terms, maxProfessionals: 3, maxBookingsPerMonth: 10 }, actorId: staffId })
+  if (limited === 'code_taken') throw new Error('plan code collides')
+  plans.push(limited.id)
+  await catalog.assignPlan(t, basic.id, { actorId: 'system:test', reason: 'trial start' })
+  await catalog.assignPlan(t, limited.id, { actorId: staffId, reason: 'upgrade' })
+  const agenda = await seedAgenda(app, t)
+  await seedAgenda(app, t)
+  const at = new Date(Date.UTC(2027, 0, 4, 15))
+  await owner.query(
+    `INSERT INTO appointment (tenant_id, location_id, professional_id, service_id, status, starts_at, ends_at, occupied_from, occupied_to, created_by, created_at)
+     VALUES ($1, $2, $3, $4, 'cancelled', $5, $6, $5, $6, 'test', now()), ($1, $2, $3, $4, 'confirmed', $5, $6, $5, $6, 'test', now() - interval '70 days')`,
+    [t, agenda.locationId, agenda.professionalId, agenda.serviceId, at, new Date(at.getTime() + 1_800_000)],
+  )
+  const ownerId = (await owner.query('SELECT user_id FROM member WHERE organization_id = $1 ORDER BY created_at LIMIT 1', [t])).rows[0].user_id
+  const addSession = (userId: string, updatedAgo: string, activeOrg: string | null, impersonatedBy: string | null = null) =>
+    owner.query(
+      `INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id, active_organization_id, impersonated_by)
+       VALUES ($1, (now() at time zone 'utc') + interval '1 day', $2, (now() at time zone 'utc') - interval '2 days', (now() at time zone 'utc') - $3::interval, $4, $5, $6)`,
+      [`s-${randomUUID()}`, randomUUID(), updatedAgo, userId, activeOrg, impersonatedBy],
+    )
+  // The owner an hour ago, with another tenant active: still this tenant's team.
+  await addSession(ownerId, '1 hour', `org-${randomUUID()}`)
+  // Staff impersonating the owner a minute ago, and a non-member: neither counts.
+  await addSession(ownerId, '1 minute', t, staffId)
+  await addSession(staffId, '30 seconds', t)
+
+  const detail = await admin.detail(t)
+  assert.notEqual(detail, 'not_found')
+  if (detail === 'not_found') return
+  assert.equal(detail.id, t)
+  assert.equal(detail.plan?.code, `lim-${run}`)
+  // Two of each seeded; this month's appointments count, cancelled included, last quarter's do not.
+  assert.deepEqual(detail.usage.professionals, { used: 2, limit: 3 })
+  assert.deepEqual(detail.usage.locations, { used: 2, limit: null })
+  assert.deepEqual(detail.usage.bookingsThisMonth, { used: 1, limit: 10 })
+  assert.ok(detail.usage.monthStart.getTime() <= Date.now())
+  assert.equal(detail.usage.timeZone, 'America/Guayaquil')
+  assert.deepEqual(
+    detail.staff.map((m) => [m.email.replace(run, 'RUN'), m.role]),
+    [
+      ['eve-RUN@example.test', 'owner'],
+      ['fred-RUN@example.test', 'admin'],
+    ],
+  )
+  assert.ok(detail.lastAccessAt && Math.abs(detail.lastAccessAt.getTime() - (Date.now() - 3_600_000)) < 120_000)
+  assert.deepEqual(
+    detail.subscriptionHistory.map((h) => [h.kind, h.from && h.from.planCode.replace(run, 'RUN'), h.to.planCode.replace(run, 'RUN'), h.actor.replace(run, 'RUN'), h.reason]),
+    [
+      ['assigned', 'basic-RUN', 'lim-RUN', 'staff-RUN@example.test', 'upgrade'],
+      ['assigned', null, 'basic-RUN', 'system:test', 'trial start'],
+    ],
+  )
+})
+
+test('detail: a tenant without plan, location or session reads as unlimited, UTC month, no access', async () => {
+  const t = await org('Zeta')
+  const detail = await admin.detail(t)
+  if (detail === 'not_found') throw new Error('expected the tenant')
+  assert.deepEqual(detail.usage.bookingsThisMonth, { used: 0, limit: null })
+  assert.equal(detail.usage.monthStart.getUTCDate(), 1)
+  assert.equal(detail.usage.monthStart.getUTCHours(), 0)
+  assert.equal(detail.usage.timeZone, 'UTC')
+  assert.equal(detail.lastAccessAt, null)
+  assert.deepEqual(detail.subscriptionHistory, [])
+})
+
+test('detail: a location with an unknown time zone reads as UTC instead of failing', async () => {
+  const t = await org('Eta')
+  await seedAgenda(app, t, { timeZone: 'Foo/Bar' })
+  const detail = await admin.detail(t)
+  if (detail === 'not_found') throw new Error('expected the tenant')
+  assert.equal(detail.usage.timeZone, 'UTC')
+  // Postgres resolves names in any case, like the plan limit trigger: kept as stored.
+  const lower = await org('Iota')
+  await seedAgenda(app, lower, { timeZone: 'america/guayaquil' })
+  const lowered = await admin.detail(lower)
+  if (lowered === 'not_found') throw new Error('expected the tenant')
+  assert.equal(lowered.usage.timeZone, 'america/guayaquil')
+  assert.equal(lowered.usage.monthStart.getUTCHours(), 5)
+  // A name Postgres knows is kept, whatever its shape.
+  const u = await org('Theta')
+  await seedAgenda(app, u, { timeZone: 'Etc/GMT+5' })
+  const known = await admin.detail(u)
+  if (known === 'not_found') throw new Error('expected the tenant')
+  assert.equal(known.usage.timeZone, 'Etc/GMT+5')
+})
+
+test('detail: an unknown tenant is not_found', async () => {
+  assert.equal(await admin.detail(`org-${randomUUID()}`), 'not_found')
 })

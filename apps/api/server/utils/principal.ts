@@ -1,18 +1,41 @@
 import {
+  BUILT_IN_MODULES,
   BookingTargetNotFoundError,
   ForbiddenError,
   InvalidBookingRequestError,
+  InvalidMessageError,
+  InvalidModuleError,
+  InvalidTemplateError,
+  TemplateKeyTakenError,
+  TemplateVersionConflictError,
+  TemplateNotFoundError,
+  ModuleDisabledError,
+  ModuleKeyTakenError,
+  ModuleNotFoundError,
   InvalidPlanError,
+  InvalidTenantChangeError,
   InvalidTenantFilterError,
   PlanCodeTakenError,
   PlanNotFoundError,
   TenantNotFoundError,
+  TenantStatusConflictError,
+  InvalidTrialPolicyError,
+  PlanNotFreeError,
+  TrialNotAllowedError,
+  InvalidBusinessError,
+  BusinessSlugTakenError,
+  OwnerNotFoundError,
+  OwnerUnverifiedError,
+  InvalidProviderError,
+  ProviderNotFoundError,
+  ProviderNotTestableError,
   UnauthenticatedError,
   type Action,
   type Principal,
 } from '@saas/core'
 import { createError, type H3Event } from 'h3'
 import { getContainer } from './container'
+import { moduleDisabled } from './endpoints'
 
 /** Maps core errors to HTTP. Anything else is a real failure and keeps bubbling up. */
 function toHttp(e: unknown): never {
@@ -22,18 +45,36 @@ function toHttp(e: unknown): never {
   if (e instanceof BookingTargetNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof InvalidBookingRequestError) throw createError({ statusCode: 400, statusMessage: 'Bad request' })
   // Platform (staff) errors: only staff reach them, after authorization, so naming the problem leaks nothing.
-  if (e instanceof InvalidPlanError || e instanceof InvalidTenantFilterError) throw createError({ statusCode: 400, statusMessage: 'Bad request', message: e.message })
-  if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+  if (e instanceof InvalidPlanError || e instanceof InvalidTenantFilterError || e instanceof InvalidTenantChangeError || e instanceof InvalidModuleError || e instanceof InvalidTemplateError || e instanceof InvalidMessageError || e instanceof InvalidTrialPolicyError || e instanceof InvalidBusinessError || e instanceof InvalidProviderError)
+    throw createError({ statusCode: 400, statusMessage: 'Bad request', message: e.message })
+  if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError || e instanceof ModuleNotFoundError || e instanceof TemplateNotFoundError || e instanceof ProviderNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof PlanCodeTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'plan_code_taken' } })
+  if (e instanceof TemplateKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'template_key_taken' } })
+  if (e instanceof TemplateVersionConflictError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
+  if (e instanceof ModuleKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'module_key_taken' } })
+  // A module that is off for the business (SA-14): which one, so a client can tell it from a missing permission.
+  if (e instanceof ModuleDisabledError) throw createError({ statusCode: 403, statusMessage: 'Forbidden', data: moduleDisabled(e) })
+  if (e instanceof TenantStatusConflictError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: e.code } })
+  if (e instanceof PlanNotFreeError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: 'plan_not_free' } })
+  if (e instanceof ProviderNotTestableError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
+  if (e instanceof OwnerUnverifiedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
+  if (e instanceof BusinessSlugTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
+  if (e instanceof OwnerNotFoundError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: 'no_owner' } })
+  // A suspended business is 409 here, not 423: staff are not the tenant writing, the trial is refused for its state.
+  if (e instanceof TrialNotAllowedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   throw e
 }
 
 /** Resolve the caller (session cookie or tenant API key) or answer 401. */
 export async function requirePrincipal(event: H3Event, rawConfig: unknown) {
   try {
-    const principal = await getContainer(rawConfig).authenticate(event.headers)
+    const container = getContainer(rawConfig)
+    const principal = await container.authenticate(event.headers)
     event.context.principalId = principal.id
     event.context.principalKind = principal.kind
+    // An API key works only while its business has the `api-access` module (SA-14): turning it off, by plan, by
+    // override or for everyone, stops existing keys too, not only new ones.
+    if (principal.kind === 'apiKey' && principal.tenantId) await container.modules.requireEnabled(principal.tenantId, BUILT_IN_MODULES.apiAccess)
     return principal
   } catch (e) {
     return toHttp(e)

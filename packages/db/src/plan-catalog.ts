@@ -155,17 +155,19 @@ export function makePlanCatalog(db: Db) {
         const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
         if (!org) return 'tenant_not_found' as const
         const [before] = await tx
-          .select({ planVersionId: tenantSubscription.planVersionId })
+          .select({ planVersionId: tenantSubscription.planVersionId, status: tenantSubscription.status })
           .from(tenantSubscription)
           .where(eq(tenantSubscription.organizationId, tenantId))
           // Also waits for a migration in flight that moves this tenant, so `from` is what it really leaves.
           .for('update')
-        // Already there: nothing changes and nothing is recorded.
-        if (before?.planVersionId === target.current) return 'ok' as const
+        // Already there: nothing changes and nothing is recorded. Except a trial: staff putting a business on a plan
+        // ends its trial (SA-08), even on the plan it was trying, so it does not expire later.
+        if (before?.planVersionId === target.current && before.status !== 'trial') return 'ok' as const
+        const endsTrial = before?.status === 'trial' ? { status: 'active' as const, trialEndsAt: null, preTrialPlanVersionId: null } : {}
         await tx
           .insert(tenantSubscription)
           .values({ organizationId: tenantId, planVersionId: target.current })
-          .onConflictDoUpdate({ target: tenantSubscription.organizationId, set: { planVersionId: target.current, updatedAt: sql`now()` } })
+          .onConflictDoUpdate({ target: tenantSubscription.organizationId, set: { planVersionId: target.current, ...endsTrial, updatedAt: sql`now()` } })
         await tx.insert(subscriptionEvent).values({
           organizationId: tenantId,
           kind: 'assigned',

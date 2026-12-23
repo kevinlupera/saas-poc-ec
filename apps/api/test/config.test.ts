@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseConfig } from '../server/utils/container.ts'
 
+const KEY = Buffer.alloc(32, 7).toString('base64')
+
 const base = {
   authSecret: 'x'.repeat(32),
   databaseUrl: 'postgres://u:p@localhost:5433/db',
@@ -36,7 +38,7 @@ test('SMTP host and port come from config (env strings included)', () => {
 
 test('a Resend key selects Resend in any environment', () => {
   const mail = { kind: 'resend', apiKey: 're_secret', from: 'CitasSaaS <no-reply@example.com>' }
-  const raw = { ...base, resendApiKey: 're_secret', emailFrom: mail.from, clientIpHeader: 'x-client-ip' }
+  const raw = { ...base, resendApiKey: 're_secret', emailFrom: mail.from, clientIpHeader: 'x-client-ip', providerSecretsKey: KEY }
   assert.deepEqual(parseConfig(raw, dev).mail, mail)
   assert.deepEqual(parseConfig(raw, prod).mail, mail)
 })
@@ -70,7 +72,7 @@ test('the MCP resource is served by the API itself (same origin)', () => {
 })
 
 test('open client registration (NITRO_OAUTH_DCR_ENABLED): on outside production, off in production unless set', () => {
-  const withProd = { ...base, resendApiKey: 're_x', emailFrom: 'a@b.co', clientIpHeader: 'x-client-ip' }
+  const withProd = { ...base, resendApiKey: 're_x', emailFrom: 'a@b.co', clientIpHeader: 'x-client-ip', providerSecretsKey: KEY }
   assert.equal(parseConfig({ ...base, oauthDcrEnabled: '' }, dev).oauthDcrEnabled, true)
   assert.equal(parseConfig(base, dev).oauthDcrEnabled, true)
   assert.equal(parseConfig(withProd, prod).oauthDcrEnabled, false)
@@ -80,7 +82,7 @@ test('open client registration (NITRO_OAUTH_DCR_ENABLED): on outside production,
 })
 
 test('client IP header (NITRO_CLIENT_IP_HEADER): x-forwarded-for outside production, required in production', () => {
-  const withProd = { ...base, resendApiKey: 're_x', emailFrom: 'a@b.co' }
+  const withProd = { ...base, resendApiKey: 're_x', emailFrom: 'a@b.co', providerSecretsKey: KEY }
   assert.equal(parseConfig(base, dev).clientIpHeader, 'x-forwarded-for')
   assert.equal(parseConfig({ ...base, clientIpHeader: '' }, dev).clientIpHeader, 'x-forwarded-for')
   failsWith(withProd, prod, ['clientIpHeader'])
@@ -89,4 +91,13 @@ test('client IP header (NITRO_CLIENT_IP_HEADER): x-forwarded-for outside product
 
 test('an invalid API URL fails as config, naming the key', () => {
   failsWith({ ...base, authBaseUrl: 'not a url' }, dev, ['authBaseUrl'])
+})
+
+test('production needs a 32-byte key for the global providers\' credentials (SA-17); elsewhere it may be unset', () => {
+  const p = { ...base, resendApiKey: 're_x', emailFrom: 'a@b.co', clientIpHeader: 'x-client-ip' }
+  failsWith(p, prod, ['providerSecretsKey'])
+  failsWith({ ...p, providerSecretsKey: Buffer.alloc(16).toString('base64') }, prod, ['providerSecretsKey'])
+  failsWith({ ...base, providerSecretsKey: 'short' }, dev, ['providerSecretsKey'])
+  assert.equal(parseConfig({ ...p, providerSecretsKey: KEY }, prod).providerSecretsKey, KEY)
+  assert.equal(parseConfig(base, dev).providerSecretsKey, '')
 })

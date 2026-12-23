@@ -46,7 +46,7 @@ defineRouteMeta({
       },
       400: { description: 'Invalid body' },
       401: { description: 'No valid credentials' },
-      403: { description: 'Not a member of this tenant, no agenda permission, or own agenda only and another professional' },
+      403: { description: 'Not a member of this tenant, no agenda permission, or own agenda only and another professional. An API key whose business lost the `api-access` module gets `data: { code: \'module_disabled\', module, message }` (SA-14).' },
       402: {
         description: "`plan_limit_reached`: the tenant's plan allows no more appointments this month (`limit`: `maxBookingsPerMonth`)",
         content: {
@@ -64,6 +64,14 @@ defineRouteMeta({
         },
       },
       404: { description: 'The professional or the service does not exist in this tenant' },
+      423: {
+        description: '`tenant_suspended`: staff suspended the business; its data is read-only until it is reactivated',
+        content: {
+          'application/json': {
+            schema: { type: 'object', required: ['code', 'message'], properties: { code: { type: 'string', enum: ['tenant_suspended'] }, message: { type: 'string' } } },
+          },
+        },
+      },
       409: {
         description: '`slot_taken`: another booking took the time just now. `slot_unavailable`: the time is not offered. Both list up to three alternatives.',
         content: {
@@ -91,10 +99,10 @@ defineRouteMeta({
   },
 })
 
-import { PlanLimitReachedError, SlotTakenError, SlotUnavailableError } from '@saas/core'
+import { PlanLimitReachedError, SlotTakenError, SlotUnavailableError, TenantSuspendedError } from '@saas/core'
 import { BookAppointmentRequestSchema } from '@saas/shared'
 import { getContainer } from '../../../utils/container'
-import { bookAppointment, bookingConflict, planLimitReached } from '../../../utils/endpoints'
+import { bookAppointment, bookingConflict, planLimitReached, tenantSuspended } from '../../../utils/endpoints'
 import { asHttpAsync, requirePrincipal } from '../../../utils/principal'
 
 /** Books an appointment. Authorization happens in the shared `bookAppointment`, like the MCP tool. */
@@ -110,6 +118,11 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201)
     return booked
   } catch (e) {
+    // The tenant is suspended (SA-03): read-only until staff reactivate it.
+    if (e instanceof TenantSuspendedError) {
+      setResponseStatus(event, 423)
+      return tenantSuspended(e)
+    }
     // Same top-level shape as the 409: which limit, so the panel can offer an upgrade (SA-07).
     if (e instanceof PlanLimitReachedError) {
       setResponseStatus(event, 402)
