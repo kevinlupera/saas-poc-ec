@@ -56,11 +56,11 @@ function toHttp(e: unknown): never {
   if (e instanceof ModuleDisabledError) throw createError({ statusCode: 403, statusMessage: 'Forbidden', data: moduleDisabled(e) })
   if (e instanceof TenantStatusConflictError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: e.code } })
   if (e instanceof PlanNotFreeError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: 'plan_not_free' } })
-  // A suspended business is 409 here, not 423: staff are not the tenant writing, the trial is refused for its state.
   if (e instanceof ProviderNotTestableError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof OwnerUnverifiedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof BusinessSlugTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof OwnerNotFoundError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: 'no_owner' } })
+  // A suspended business is 409 here, not 423: staff are not the tenant writing, the trial is refused for its state.
   if (e instanceof TrialNotAllowedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   throw e
 }

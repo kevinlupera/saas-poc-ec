@@ -47,6 +47,7 @@ async function resendInvitation() {
   trialAction.error.value = ''
   await inviteAction.run(async () => {
     const sent = await $api(`/api/platform/tenants/${props.tenantId}/owner-invitation`, { method: 'POST' })
+    if (!sent.emailSent) return void (inviteAction.error.value = `No pudimos enviar el email a ${sent.ownerEmail}. Inténtalo de nuevo en un momento.`)
     notice.value = sent.ownerHasPassword
       ? `Enviamos a ${sent.ownerEmail} un email para iniciar sesión: ya tiene contraseña.`
       : `Enviamos a ${sent.ownerEmail} un nuevo enlace para crear su contraseña (vence en 7 días).`

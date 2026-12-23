@@ -30,7 +30,8 @@ export interface BusinessProvisioning {
 export interface OwnerInvitations {
   /**
    * A link to set a password when the owner has none (it works for days, then the owner can ask for a reset), or a
-   * note to sign in when the account already has one. Never throws for a failed send: it is logged.
+   * note to sign in when the account already has one. Never throws: a failed link or send is logged and answers
+   * false, so staff are told to send it again (the business already exists).
    */
-  invite(input: { owner: BusinessOwner; businessName: string; /** True right after staff created the business; false when sent again. */ justCreated: boolean }): Promise<void>
+  invite(input: { owner: BusinessOwner; businessName: string; /** True right after staff created the business; false when sent again. */ justCreated: boolean }): Promise<boolean>
 }
