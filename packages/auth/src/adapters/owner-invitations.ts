@@ -49,15 +49,22 @@ export function makeOwnerInvitations(auth: { $context: Promise<AuthContextLike> 
   return {
     async invite({ owner, businessName }: { owner: { userId: string; email: string; hasPassword: boolean }; businessName: string }) {
       if (owner.hasPassword) return void (await send(ownerAccessEmail(owner.email, businessName, options.webOrigin)))
-      const ctx = await auth.$context
-      const token = randomBytes(24).toString('base64url')
-      const now = options.now?.() ?? new Date()
-      await ctx.internalAdapter.createVerificationValue({
-        value: owner.userId,
-        identifier: `reset-password:${token}`,
-        expiresAt: new Date(now.getTime() + OWNER_INVITATION_DAYS * 86_400_000),
-      })
-      const link = `${ctx.baseURL}/reset-password/${token}?callbackURL=${encodeURIComponent(`${options.webOrigin}/restablecer-contrasena`)}`
+      let link: string
+      try {
+        const ctx = await auth.$context
+        const token = randomBytes(24).toString('base64url')
+        const now = options.now?.() ?? new Date()
+        await ctx.internalAdapter.createVerificationValue({
+          value: owner.userId,
+          identifier: `reset-password:${token}`,
+          expiresAt: new Date(now.getTime() + OWNER_INVITATION_DAYS * 86_400_000),
+        })
+        link = `${ctx.baseURL}/reset-password/${token}?callbackURL=${encodeURIComponent(`${options.webOrigin}/restablecer-contrasena`)}`
+      } catch (error) {
+        // The business already exists: a failed link must not read as a failed creation. Logged; staff send it again.
+        console.error(JSON.stringify({ level: 'error', msg: 'owner invitation link failed', error: error instanceof Error ? error.name : 'unknown' }))
+        return
+      }
       await send(ownerInvitationEmail(owner.email, businessName, link))
     },
   }

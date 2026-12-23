@@ -101,3 +101,16 @@ test('an existing account, matched without case, becomes the owner; its password
   assert.deepEqual(await businesses.firstOwner(r.tenantId), { owner: r.owner, businessName: `Barbería ${run}` })
   assert.equal(await businesses.firstOwner(`org-${randomUUID()}`), 'tenant_not_found')
 })
+
+test('an existing account nobody verified loses its password and sessions: only the mailed link lets anyone in', async () => {
+  const userId = `u-${randomUUID()}`
+  await owner.query('INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES ($1, $2, $3, false, now(), now())', [userId, 'Eve', `eve-${run}@example.test`])
+  await owner.query("INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES ($1, $2, 'credential', $2, 'hash', now(), now())", [`a-${randomUUID()}`, userId])
+  await owner.query("INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id) VALUES ($1, now() + interval '1 day', $1, now(), now(), $2)", [`s-${randomUUID()}`, userId])
+  const r = created(await businesses.create(input({ slug: `biz4-${run}`, ownerEmail: `eve-${run}@example.test` })))
+  assert.deepEqual([r.owner.userId, r.owner.hasPassword], [userId, false])
+  const q = async (text: string) => (await owner.query(text, [userId])).rows
+  assert.deepEqual(await q('SELECT count(*)::int AS n FROM account WHERE user_id = $1'), [{ n: 0 }])
+  assert.deepEqual(await q('SELECT count(*)::int AS n FROM session WHERE user_id = $1'), [{ n: 0 }])
+  assert.deepEqual(await q('SELECT email_verified FROM "user" WHERE id = $1'), [{ email_verified: true }])
+})
