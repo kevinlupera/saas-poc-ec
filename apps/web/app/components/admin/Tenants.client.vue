@@ -10,18 +10,22 @@ const page = ref<TenantPageView | null>(null)
 const plans = ref<PlanView[]>([])
 const filters = reactive({ status: '' as '' | TenantStatusView, plan: '', vertical: '', query: '' })
 const current = ref(1)
+// The filters of the page on screen: paging keeps them, even if the form was changed without searching again.
+const applied = ref<Record<string, string>>({})
 const pages = computed(() => (page.value ? Math.max(1, Math.ceil(page.value.total / page.value.pageSize)) : 1))
 const dateFormat = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium' })
 
-async function load(to = 1) {
-  // Only filled filters go to the API: an empty one would read as a filter for empty text.
-  const query = Object.fromEntries(Object.entries({ ...filters, page: String(to) }).filter(([, v]) => v !== ''))
-  const result = await $api('/api/platform/tenants', { query })
+async function load(chosen: Record<string, string>, to: number) {
+  const result = await $api('/api/platform/tenants', { query: { ...chosen, page: String(to) } })
   page.value = result
+  applied.value = chosen
   current.value = to
 }
 
-const search = (to = 1) => run(() => load(to))
+// Only filled filters go to the API: an empty one would read as a filter for empty text.
+const filled = () => Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== '')) as Record<string, string>
+const search = () => run(() => load(filled(), 1))
+const goTo = (to: number) => run(() => load(applied.value, to))
 
 function clear() {
   Object.assign(filters, { status: '', plan: '', vertical: '', query: '' })
@@ -33,7 +37,7 @@ onMounted(() =>
     // The plan filter lists every plan; the tenant list does not depend on it loading.
     const list = await $api('/api/platform/plans').catch(() => [])
     plans.value = list
-    await load()
+    await load({}, 1)
   }),
 )
 </script>
@@ -96,9 +100,9 @@ onMounted(() =>
         </table>
       </div>
       <nav v-if="pages > 1" class="flex items-center gap-3" aria-label="Páginas">
-        <Button variant="outline" size="sm" :disabled="pending || current <= 1" @click="search(current - 1)">Anterior</Button>
+        <Button variant="outline" size="sm" :disabled="pending || current <= 1" @click="goTo(current - 1)">Anterior</Button>
         <span class="text-sm">Página {{ current }} de {{ pages }}</span>
-        <Button variant="outline" size="sm" :disabled="pending || current >= pages" @click="search(current + 1)">Siguiente</Button>
+        <Button variant="outline" size="sm" :disabled="pending || current >= pages" @click="goTo(current + 1)">Siguiente</Button>
       </nav>
     </template>
   </div>
