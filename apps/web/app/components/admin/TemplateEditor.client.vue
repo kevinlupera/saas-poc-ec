@@ -22,6 +22,14 @@ const empty: TemplateContentView = {
 }
 const start = props.template?.current.content ?? empty
 const prefix = props.template ? `template-${props.template.id}` : 'template-new'
+const policyFields = [
+  { key: 'minNoticeMin', label: 'Anticipación mínima (minutos)' },
+  { key: 'maxAdvanceDays', label: 'Reservas hasta (días)' },
+  { key: 'slotIntervalMin', label: 'Intervalo de horarios (minutos)' },
+  { key: 'cancellationNoticeHours', label: 'Cancelación hasta (horas antes)' },
+  { key: 'noShowAfterMin', label: 'No asistió tras (minutos)' },
+] as const
+type PolicyNumber = (typeof policyFields)[number]['key']
 const terms = Object.keys(TERM_LABELS) as (keyof typeof TERM_LABELS)[]
 const kinds = Object.keys(MESSAGE_KIND_LABELS) as (keyof typeof MESSAGE_KIND_LABELS)[]
 const form = reactive({
@@ -30,7 +38,10 @@ const form = reactive({
   terminology: structuredClone(toRaw(start.terminology)),
   services: servicesToText(start.services),
   fields: fieldsToText(start.fields),
-  policies: { ...start.policies, reminders: start.policies.reminderHoursBefore.join(', ') },
+  // Typed as text and read as numbers when parsed, so an emptied box stays empty while staff type.
+  policies: Object.fromEntries(policyFields.map((f) => [f.key, String(start.policies[f.key])])) as Record<PolicyNumber, string>,
+  manualApproval: start.policies.manualApproval,
+  reminders: start.policies.reminderHoursBefore.join(', '),
   modules: [...start.modules],
   messages: Object.fromEntries(kinds.map((k) => [k, start.messages[k] ?? ''])) as Record<(typeof kinds)[number], string>,
 })
@@ -39,17 +50,23 @@ const invalid = ref('')
 const parsed = computed(() => {
   const services = parseServices(form.services)
   const fields = parseFields(form.fields)
-  const reminders = parseHours(form.policies.reminders)
-  const { reminders: _reminders, ...policies } = form.policies
+  const reminders = parseHours(form.reminders)
+  const numbers = Object.fromEntries(policyFields.map((f) => [f.key, /^\d+$/.test(form.policies[f.key].trim()) ? Number(form.policies[f.key].trim()) : Number.NaN])) as Record<PolicyNumber, number>
   const content: TemplateContentView = {
     terminology: form.terminology,
     services: services.services,
     fields: fields.fields,
-    policies: { ...policies, reminderHoursBefore: reminders.filter((h) => !Number.isNaN(h)) },
+    policies: { ...numbers, manualApproval: form.manualApproval, reminderHoursBefore: reminders.filter((h) => !Number.isNaN(h)) },
     modules: form.modules,
     messages: Object.fromEntries(kinds.filter((k) => form.messages[k].trim()).map((k) => [k, form.messages[k].trim()])),
   }
-  return { content, serviceErrors: services.errors, fieldErrors: fields.errors, badReminders: reminders.some((h) => Number.isNaN(h)) }
+  return {
+    content,
+    serviceErrors: services.errors,
+    fieldErrors: fields.errors,
+    badReminders: reminders.some((h) => Number.isNaN(h)),
+    badPolicies: policyFields.filter((f) => Number.isNaN(numbers[f.key])).map((f) => f.label),
+  }
 })
 
 function submit() {
@@ -71,8 +88,8 @@ function submit() {
     invalid.value = `Revisa los campos (${p.fieldErrors.join(', ')}): clave | etiqueta | cliente, servicio o cita | tipo | sí o no | opciones de una lista.`
     return
   }
-  if (policyFields.some((f) => Number.isNaN(form.policies[f.key]))) {
-    invalid.value = 'Las políticas son números enteros.'
+  if (p.badPolicies.length) {
+    invalid.value = `Escribe un número entero en: ${p.badPolicies.join(', ')}.`
     return
   }
   if (p.badReminders) {
@@ -82,20 +99,6 @@ function submit() {
   emit('submit', { key: form.key, name: form.name.trim(), content: p.content })
 }
 
-const numberField = (key: 'minNoticeMin' | 'maxAdvanceDays' | 'slotIntervalMin' | 'cancellationNoticeHours' | 'noShowAfterMin') => ({
-  get: () => String(form.policies[key]),
-  set: (v: string) => {
-    form.policies[key] = /^\d+$/.test(v.trim()) ? Number(v.trim()) : Number.NaN
-  },
-})
-const policyFields = [
-  { key: 'minNoticeMin', label: 'Anticipación mínima (minutos)' },
-  { key: 'maxAdvanceDays', label: 'Reservas hasta (días)' },
-  { key: 'slotIntervalMin', label: 'Intervalo de horarios (minutos)' },
-  { key: 'cancellationNoticeHours', label: 'Cancelación hasta (horas antes)' },
-  { key: 'noShowAfterMin', label: 'No asistió tras (minutos)' },
-] as const
-const policyModels = Object.fromEntries(policyFields.map((f) => [f.key, computed(numberField(f.key))]))
 </script>
 
 <template>
@@ -116,14 +119,14 @@ const policyModels = Object.fromEntries(policyFields.map((f) => [f.key, computed
 
       <div class="space-y-2">
         <Label :for="`${prefix}-services`">Servicios de ejemplo</Label>
-        <p :id="`${prefix}-services-hint`" class="text-sm text-muted-foreground">Uno por línea: nombre | minutos | precio en dólares (opcional).</p>
+        <p :id="`${prefix}-services-hint`" class="text-sm text-muted-foreground">Uno por línea: nombre | minutos | precio en dólares (opcional). Para escribir una barra en un nombre, usa \|.</p>
         <textarea :id="`${prefix}-services`" v-model="form.services" rows="4" :aria-describedby="`${prefix}-services-hint`" class="w-full rounded-md border border-input bg-background p-2 font-mono text-sm" :disabled="pending" />
       </div>
 
       <div class="space-y-2">
         <Label :for="`${prefix}-fields`">Campos personalizados</Label>
         <p :id="`${prefix}-fields-hint`" class="text-sm text-muted-foreground">
-          Uno por línea: clave | etiqueta | cliente, servicio o cita | texto, número, fecha, lista, archivo o consentimiento | obligatorio (sí o no) | opciones de una lista, separadas por comas.
+          Uno por línea: clave | etiqueta | cliente, servicio o cita | texto, número, fecha, lista, archivo o consentimiento | obligatorio (sí o no) | opciones de una lista, separadas por comas. Para escribir una barra o una coma dentro de un texto, usa \| o \,.
         </p>
         <textarea :id="`${prefix}-fields`" v-model="form.fields" rows="4" :aria-describedby="`${prefix}-fields-hint`" class="w-full rounded-md border border-input bg-background p-2 font-mono text-sm" :disabled="pending" />
       </div>
@@ -131,10 +134,10 @@ const policyModels = Object.fromEntries(policyFields.map((f) => [f.key, computed
       <fieldset class="space-y-2">
         <legend class="font-medium">Políticas</legend>
         <div class="grid gap-3 sm:grid-cols-2">
-          <AuthField v-for="f in policyFields" :id="`${prefix}-${f.key}`" :key="f.key" v-model="policyModels[f.key]!.value" :label="f.label" inputmode="numeric" :disabled="pending" />
-          <AuthField :id="`${prefix}-reminders`" v-model="form.policies.reminders" label="Recordatorios (horas antes, separadas por comas)" :disabled="pending" />
+          <AuthField v-for="f in policyFields" :id="`${prefix}-${f.key}`" :key="f.key" v-model="form.policies[f.key]" :label="f.label" inputmode="numeric" :disabled="pending" />
+          <AuthField :id="`${prefix}-reminders`" v-model="form.reminders" label="Recordatorios (horas antes, separadas por comas)" :disabled="pending" />
         </div>
-        <label class="flex items-center gap-2 text-sm"><input v-model="form.policies.manualApproval" type="checkbox" :disabled="pending" /> El negocio aprueba cada reserva</label>
+        <label class="flex items-center gap-2 text-sm"><input v-model="form.manualApproval" type="checkbox" :disabled="pending" /> El negocio aprueba cada reserva</label>
       </fieldset>
 
       <fieldset class="space-y-2">

@@ -10,11 +10,31 @@ export const FIELD_TYPE_LABELS: Record<Field['type'], string> = { text: 'texto',
 export const MESSAGE_KIND_LABELS = { confirmation: 'Confirmación', reminder: 'Recordatorio', cancellation: 'Cancelación', rescheduled: 'Cambio de horario' } as const
 export const TERM_LABELS = { professional: 'Profesional', client: 'Cliente', appointment: 'Cita', service: 'Servicio' } as const
 
+// A `|` (between columns) or `,` (between options) inside a value is written with a backslash: `\|`, `\,` (and `\\`).
+const escape = (v: string) => v.replace(/[\\|,]/g, (c) => `\\${c}`)
+const unescape = (v: string) => v.replace(/\\(.)/g, '$1').trim()
+/** Splits on `separator` where it is not escaped, keeping the escapes in each part. */
+function splitRaw(line: string, separator: string) {
+  const parts: string[] = []
+  let current = ''
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!
+    if (c === '\\' && i + 1 < line.length) current += c + line[++i]
+    else if (c === separator) {
+      parts.push(current)
+      current = ''
+    } else current += c
+  }
+  parts.push(current)
+  return parts
+}
+const columns = (line: string) => splitRaw(line, '|')
+
 const byLabel = <T extends string>(labels: Record<T, string>, value: string) => (Object.keys(labels) as T[]).find((k) => labels[k] === value.trim().toLowerCase() || k === value.trim())
 
 /** "Corte | 30 | 8.00" per line: name, minutes and an optional price in the currency's main unit. */
 export function servicesToText(services: Service[]) {
-  return services.map((s) => [s.name, s.durationMin, s.priceCents === null ? '' : (s.priceCents / 100).toFixed(2)].join(' | ').replace(/ \| $/, '')).join('\n')
+  return services.map((s) => [escape(s.name), s.durationMin, ...(s.priceCents === null ? [] : [(s.priceCents / 100).toFixed(2)])].join(' | ')).join('\n')
 }
 
 /** Parses services; `errors` names each line that cannot be read. */
@@ -23,7 +43,7 @@ export function parseServices(text: string): { services: Service[]; errors: stri
   const errors: string[] = []
   text.split('\n').forEach((line, i) => {
     if (!line.trim()) return
-    const [name = '', minutes = '', price = ''] = line.split('|').map((p) => p.trim())
+    const [name = '', minutes = '', price = ''] = columns(line).map(unescape)
     const durationMin = /^\d+$/.test(minutes) ? Number(minutes) : Number.NaN
     const cents = price === '' ? null : /^\d+([.,]\d{1,2})?$/.test(price) ? Math.round(Number(price.replace(',', '.')) * 100) : Number.NaN
     if (!name || Number.isNaN(durationMin) || (cents !== null && Number.isNaN(cents))) errors.push(`línea ${i + 1}`)
@@ -35,7 +55,9 @@ export function parseServices(text: string): { services: Service[]; errors: stri
 /** "clave | Etiqueta | cliente | lista | sí | Opción 1, Opción 2" per line. */
 export function fieldsToText(fields: Field[]) {
   return fields
-    .map((f) => [f.key, f.label, FIELD_ENTITY_LABELS[f.entity], FIELD_TYPE_LABELS[f.type], f.required ? 'sí' : 'no', ...(f.options?.length ? [f.options.join(', ')] : [])].join(' | '))
+    .map((f) =>
+      [f.key, escape(f.label), FIELD_ENTITY_LABELS[f.entity], FIELD_TYPE_LABELS[f.type], f.required ? 'sí' : 'no', ...(f.options?.length ? [f.options.map(escape).join(', ')] : [])].join(' | '),
+    )
     .join('\n')
 }
 
@@ -44,7 +66,10 @@ export function parseFields(text: string): { fields: Field[]; errors: string[] }
   const errors: string[] = []
   text.split('\n').forEach((line, i) => {
     if (!line.trim()) return
-    const [key = '', label = '', entity = '', type = '', required = '', options = ''] = line.split('|').map((p) => p.trim())
+    const raw = columns(line)
+    const [key = '', label = '', entity = '', type = '', required = ''] = raw.map(unescape)
+    // Options keep their escapes until they are split on commas.
+    const options = raw[5] ?? ''
     const e = byLabel(FIELD_ENTITY_LABELS, entity)
     const t = byLabel(FIELD_TYPE_LABELS, type)
     const r = ['sí', 'si', 'no'].includes(required.toLowerCase()) ? required.toLowerCase() !== 'no' : undefined
@@ -53,7 +78,7 @@ export function parseFields(text: string): { fields: Field[]; errors: string[] }
       return
     }
     const field: Field = { key, label, entity: e, type: t, required: r }
-    if (t === 'list') field.options = options.split(',').map((o) => o.trim()).filter(Boolean)
+    if (t === 'list') field.options = splitRaw(options, ',').map(unescape).filter(Boolean)
     fields.push(field)
   })
   return { fields, errors }

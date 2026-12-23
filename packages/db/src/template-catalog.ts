@@ -10,15 +10,15 @@ import type { Tx } from './tenant.ts'
  */
 export type TemplateContentRow = Record<string, unknown>
 
-export interface TemplateRow {
+export interface TemplateRow<C = TemplateContentRow> {
   id: string
   key: string
   name: string
-  current: { id: string; version: number; content: TemplateContentRow; createdAt: Date }
+  current: { id: string; version: number; content: C; createdAt: Date }
   businesses: { current: number; outdated: number }
 }
 
-export interface TemplateDetailRow extends TemplateRow {
+export interface TemplateDetailRow<C = TemplateContentRow> extends TemplateRow<C> {
   versions: { id: string; version: number; createdAt: Date; actor: string }[]
 }
 
@@ -32,7 +32,7 @@ const sqlState = (e: unknown): string | undefined => {
 const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
 
 /** Templates with their current version and how many businesses were created from it or from an older one. */
-async function loadTemplates(q: Db | Tx, templateId?: string): Promise<TemplateRow[]> {
+async function loadTemplates<C>(q: Db | Tx, templateId?: string): Promise<TemplateRow<C>[]> {
   const rows = await q
     .select({
       id: verticalTemplate.id,
@@ -59,20 +59,23 @@ async function loadTemplates(q: Db | Tx, templateId?: string): Promise<TemplateR
     const mine = counts.filter((c) => c.templateId === id)
     const current = mine.find((c) => c.versionId === versionId)?.n ?? 0
     const outdated = mine.filter((c) => c.versionId !== versionId).reduce((sum, c) => sum + c.n, 0)
-    return { id, key, name, current: { id: versionId, version, content: content as TemplateContentRow, createdAt }, businesses: { current, outdated } }
+    return { id, key, name, current: { id: versionId, version, content: content as C, createdAt }, businesses: { current, outdated } }
   })
 }
 
-/** Driven adapter for the core `TemplateCatalog` port (SA-13). Platform tables only, so it uses the bare `db`. */
-export function makeTemplateCatalog(db: Db) {
+/**
+ * Driven adapter for the core `TemplateCatalog` port (SA-13). Platform tables only, so it uses the bare `db`.
+ * `C` is the content type: the caller (core) checks content before it is stored, and it is read back as stored.
+ */
+export function makeTemplateCatalog<C = TemplateContentRow>(db: Db) {
   return {
-    list: () => loadTemplates(db),
+    list: () => loadTemplates<C>(db),
 
-    async get(templateId: string): Promise<TemplateDetailRow | 'not_found'> {
+    async get(templateId: string): Promise<TemplateDetailRow<C> | 'not_found'> {
       if (!isUuid(templateId)) return 'not_found'
       return db.transaction(
         async (tx) => {
-          const [template] = await loadTemplates(tx, templateId)
+          const [template] = await loadTemplates<C>(tx, templateId)
           if (!template) return 'not_found' as const
           const versions = await tx
             .select({
@@ -91,7 +94,7 @@ export function makeTemplateCatalog(db: Db) {
       )
     },
 
-    async create(input: { key: string; name: string; content: TemplateContentRow; actorId: string }): Promise<TemplateRow | 'key_taken'> {
+    async create(input: { key: string; name: string; content: C; actorId: string }): Promise<TemplateRow<C> | 'key_taken'> {
       try {
         return await db.transaction(async (tx) => {
           const [created] = await tx.insert(verticalTemplate).values({ key: input.key, name: input.name }).returning({ id: verticalTemplate.id })
@@ -100,7 +103,7 @@ export function makeTemplateCatalog(db: Db) {
             .values({ templateId: created!.id, version: 1, content: input.content, createdBy: input.actorId })
             .returning({ id: verticalTemplateVersion.id })
           await tx.update(verticalTemplate).set({ currentVersionId: v!.id }).where(eq(verticalTemplate.id, created!.id))
-          return (await loadTemplates(tx, created!.id))[0]!
+          return (await loadTemplates<C>(tx, created!.id))[0]!
         })
       } catch (e) {
         if (sqlState(e) === '23505') return 'key_taken'
@@ -108,7 +111,7 @@ export function makeTemplateCatalog(db: Db) {
       }
     },
 
-    async publishVersion(templateId: string, input: { name: string; content: TemplateContentRow; actorId: string }): Promise<TemplateRow | 'not_found'> {
+    async publishVersion(templateId: string, input: { name: string; content: C; actorId: string }): Promise<TemplateRow<C> | 'not_found'> {
       if (!isUuid(templateId)) return 'not_found'
       return db.transaction(async (tx) => {
         // Locked: two edits at once get consecutive versions instead of one failing on the unique (template_id, version).
@@ -125,7 +128,7 @@ export function makeTemplateCatalog(db: Db) {
           .values({ templateId, version: (last?.version ?? 0) + 1, content: input.content, createdBy: input.actorId })
           .returning({ id: verticalTemplateVersion.id })
         await tx.update(verticalTemplate).set({ name: input.name, currentVersionId: v!.id, updatedAt: sql`now()` }).where(eq(verticalTemplate.id, templateId))
-        return (await loadTemplates(tx, templateId))[0]!
+        return (await loadTemplates<C>(tx, templateId))[0]!
       })
     },
   }

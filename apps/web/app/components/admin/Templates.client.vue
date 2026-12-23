@@ -7,7 +7,8 @@ import { usePlatformAction } from '../../utils/platform'
 // them or publishes a version. Businesses already created keep their version. The API enforces the same rules.
 const props = defineProps<{ canManage: boolean }>()
 const { $api } = useNuxtApp()
-const { pending, error, run } = usePlatformAction('Ya existe una plantilla para ese tipo de negocio.')
+// The API names the field it refuses: shown as is, since the editor has many fields.
+const { pending, error, run } = usePlatformAction('Ya existe una plantilla para ese tipo de negocio.', { showRefusal: true })
 const templates = ref<TemplateView[]>([])
 const modules = ref<ModuleView[]>([])
 const loaded = ref(false)

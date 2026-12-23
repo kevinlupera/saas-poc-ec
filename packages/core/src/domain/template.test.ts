@@ -11,14 +11,14 @@ test('a valid template passes, trimmed; modules sorted and unique; reminders lar
       services: [{ name: ' Corte ', durationMin: 30, priceCents: null }],
       modules: ['waitlist', 'api-access', 'waitlist'],
       policies: { ...barberia.policies, reminderHoursBefore: [2, 24, 2] },
-      messages: { reminder: ' Hola {cliente} ' },
+      messages: { reminder: ' Hola {cliente}, {servicio} {fecha} {hora} {profesional} {link_gestion} ' },
     }),
   )
   assert.equal(content.services[0]!.name, 'Corte')
   assert.equal(content.services[0]!.priceCents, null)
   assert.deepEqual(content.modules, ['api-access', 'waitlist'])
   assert.deepEqual(content.policies.reminderHoursBefore, [24, 2])
-  assert.deepEqual(content.messages, { reminder: 'Hola {cliente}' })
+  assert.deepEqual(content.messages, { reminder: 'Hola {cliente}, {servicio} {fecha} {hora} {profesional} {link_gestion}' })
 })
 
 test('each part is checked and the message names the field', () => {
@@ -36,6 +36,7 @@ test('each part is checked and the message names the field', () => {
     [{ modules: ['Bad Key'] }, /modules/],
     [{ messages: { birthday: 'x' } }, /unknown kind birthday/],
     [{ messages: { reminder: '' } }, /messages\.reminder/],
+    [{ messages: { reminder: 'Hola {nombre}, a las {hora}' } }, /messages\.reminder: unknown variable \{nombre\}/],
   ]
   for (const [over, message] of cases) assert.throws(() => validateTemplateContent(without(over)), (e: unknown) => e instanceof InvalidTemplateError && message.test(e.message), String(message))
   assert.throws(() => validateTemplateContent(null), InvalidTemplateError)

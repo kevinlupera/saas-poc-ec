@@ -54,6 +54,8 @@ export interface TemplatePolicies {
 /** Messages to clients, by moment. SA-15 gives the platform defaults; a template may word them for its vertical. */
 export const MESSAGE_KINDS = ['confirmation', 'reminder', 'cancellation', 'rescheduled'] as const
 export type MessageKind = (typeof MESSAGE_KINDS)[number]
+/** Variables a message can use (SA-15), written as `{cliente}`. Any other `{...}` would reach clients as typed. */
+export const MESSAGE_VARIABLES = ['cliente', 'servicio', 'fecha', 'hora', 'profesional', 'link_gestion'] as const
 
 export interface TemplateContent {
   terminology: Terminology
@@ -187,7 +189,10 @@ export function validateTemplateContent(input: unknown): TemplateContent {
   const messages: TemplateContent['messages'] = {}
   for (const [kind, value] of Object.entries(input.messages)) {
     if (!MESSAGE_KINDS.includes(kind as MessageKind)) throw new InvalidTemplateError(`messages: unknown kind ${kind}; use ${MESSAGE_KINDS.join(', ')}`)
-    messages[kind as MessageKind] = text(value, `messages.${kind}`, LIMITS.message)
+    const message = text(value, `messages.${kind}`, LIMITS.message)
+    const unknown = [...message.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!).filter((v) => !(MESSAGE_VARIABLES as readonly string[]).includes(v))
+    if (unknown.length) throw new InvalidTemplateError(`messages.${kind}: unknown variable {${unknown[0]}}; use ${MESSAGE_VARIABLES.map((v) => `{${v}}`).join(', ')}`)
+    messages[kind as MessageKind] = message
   }
 
   return { terminology, services, fields, policies, modules: [...new Set(modules)].sort(), messages }

@@ -2,7 +2,7 @@
 // Config arrives as `unknown` (Nitro runtimeConfig) and is validated here, so this file
 // has no Nitro auto-imports and typechecks the same from api and web.
 import { betterAuthIdentity, createAuth, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
-import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeTemplateUseCases, type TemplateCatalog, makeTenantUseCases } from '@saas/core'
+import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeTemplateUseCases, makeTenantUseCases, type TemplateContent } from '@saas/core'
 import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin } from '@saas/db'
 import { z } from 'zod'
 
@@ -97,11 +97,8 @@ function build(rawConfig: unknown) {
     plans: makePlanUseCases(makePlanCatalog(db), makeModuleCatalog(db)),
     /** SA-01 onward: tenants as platform staff see them. */
     tenants: makeTenantUseCases(makeTenantAdmin(db)),
-    /**
-     * SA-13: vertical templates. Cast: the adapter returns content as stored, which core checked before storing it
-     * (db does not depend on core's types).
-     */
-    templates: makeTemplateUseCases(makeTemplateCatalog(db) as unknown as TemplateCatalog, makeModuleCatalog(db)),
+    /** SA-13: vertical templates. Content is typed as core's: core checks it before storing, and it is read back as stored. */
+    templates: makeTemplateUseCases(makeTemplateCatalog<TemplateContent>(db), makeModuleCatalog(db)),
     /** SA-14: the module catalog and which modules each business has on. */
     modules: makeModuleUseCases(makeModuleCatalog(db)),
     /** SA-03: for writes outside the tables Postgres guards (API keys are Better Auth rows). */
