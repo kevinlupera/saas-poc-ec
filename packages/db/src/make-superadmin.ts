@@ -14,8 +14,10 @@ await client.connect()
 try {
   const { rowCount } = await client.query(`UPDATE "user" SET role = 'superadmin' WHERE email = $1 AND email_verified`, [email.toLowerCase()])
   if (!rowCount) throw new Error('No verified account with that email')
-  // A role change applies from the next sign-in, like `/admin/set-role`.
+  // A role change applies from the next sign-in, like `/admin/set-role`, which also forgets the devices the user
+  // trusted: one trusted before the promotion would skip TOTP for 30 days (Better Auth's `trust-device-*` rows).
   await client.query(`DELETE FROM session WHERE user_id = (SELECT id FROM "user" WHERE email = $1)`, [email.toLowerCase()])
+  await client.query(`DELETE FROM verification WHERE value = (SELECT id FROM "user" WHERE email = $1) AND identifier LIKE 'trust-device-%'`, [email.toLowerCase()])
   console.log('superadmin set; sign in again and enroll 2FA')
 } finally {
   await client.end()

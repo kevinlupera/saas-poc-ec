@@ -43,9 +43,10 @@ async function add() {
     return
   }
   await run(async () => {
-    const found = await auth.admin.listUsers({ query: { searchField: 'email', searchOperator: 'contains', searchValue: email.value.trim().toLowerCase(), limit: 5 } })
+    // Exact match on the server: a "contains" search with a limit could leave the account out behind longer emails.
+    const found = await auth.admin.listUsers({ query: { filterField: 'email', filterOperator: 'eq', filterValue: email.value.trim().toLowerCase(), limit: 1 } })
     if (found.error) throw found.error
-    const user = (found.data.users as StaffUser[]).find((u) => u.email === email.value.trim().toLowerCase())
+    const user = (found.data.users as StaffUser[])[0]
     if (!user) {
       notice.value = 'No hay una cuenta con ese email. La persona debe registrarse y verificar su email primero.'
       return

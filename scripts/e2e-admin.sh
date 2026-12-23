@@ -74,10 +74,29 @@ expect "staff 2FA with trustDevice completes sign-in" 200 "$(echo "$R" | status)
 T=$(echo "$R" | cookies)
 R=$(post sign-in/email "{\"email\":\"$ADMIN\",\"password\":\"$PW\"}" "$T")
 expect "staff trusted device still asks for 2FA" True "$(echo "$R" | field "d.get('twoFactorRedirect')")"
+# A device a user trusted before db:superadmin promoted them stops skipping the second factor.
+PROMOTED="promoted$S@t.co"
+U=$(verified_signup "$PROMOTED")
+R=$(post two-factor/enable "{\"password\":\"$PW\"}" "$U")
+USECRET=$(echo "$R" | field "__import__('urllib.parse').parse.parse_qs(__import__('urllib.parse').parse.urlparse(d['totpURI']).query)['secret'][0]")
+post two-factor/verify-totp "{\"code\":\"$(totp "$USECRET")\"}" "$U" > /dev/null
+P=$(signin "$PROMOTED" | cookies)
+T=$(post two-factor/verify-totp "{\"code\":\"$(totp "$USECRET" 1)\",\"trustDevice\":true}" "$P" | cookies)
+R=$(post sign-in/email "{\"email\":\"$PROMOTED\",\"password\":\"$PW\"}" "$T")
+expect "a user's trusted device skips 2FA (before promotion)" None "$(echo "$R" | field "d.get('twoFactorRedirect')")"
+# A sign-in through a trusted device renews its cookie: keep the new one.
+T=$(echo "$R" | cookies)
+superadmin "$PROMOTED"
+R=$(post sign-in/email "{\"email\":\"$PROMOTED\",\"password\":\"$PW\"}" "$T")
+expect "db:superadmin forgets the devices the user trusted" True "$(echo "$R" | field "d.get('twoFactorRedirect')")"
 
 # Staff management with Better Auth's admin endpoints.
 SC=$(verified_signup "$STAFF")
 SID=$(get /api/me "$SC" | field "d['id']")
+# "Añadir al equipo" looks the account up by exact email, so a longer email that contains it is never taken instead.
+verified_signup "x$STAFF" > /dev/null
+R=$(get "/api/auth/admin/list-users?filterField=email&filterOperator=eq&filterValue=$STAFF&limit=1" "$C")
+expect "staff lookup by exact email" "200 1 $SID" "$(echo "$R" | status) $(echo "$R" | field "d['total']") $(echo "$R" | field "d['users'][0]['id']")"
 R=$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"owner\"}" "$C")
 expect "unknown role rejected" "400 YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
 ME=$(get /api/me "$C" | field "d['id']")

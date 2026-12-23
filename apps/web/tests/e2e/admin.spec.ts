@@ -91,6 +91,31 @@ test('superadmin lists staff and changes a role', async ({ page }) => {
   await expect(page.getByLabel('Rol de help@example.test')).toHaveValue('finanzas')
 })
 
+test('adding staff looks the account up by its exact email', async ({ page }) => {
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  let lookup: URLSearchParams | undefined
+  let roleBody: unknown
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.get('filterField') === 'email') {
+      lookup = query
+      return json(route, { users: [{ ...user, id: 'staff-3', email: 'ana@x.com', role: 'user' }], total: 1 })
+    }
+    return json(route, { users: [user], total: 1 })
+  })
+  await page.route('http://localhost:3001/api/auth/admin/set-role', route => {
+    roleBody = route.request().postDataJSON()
+    return json(route, { user: { ...user, id: 'staff-3', role: 'soporte' } })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Equipo' }).click()
+  await page.getByLabel('Email de una cuenta existente').fill(' Ana@x.com ')
+  await page.getByRole('button', { name: 'Añadir al equipo' }).click()
+  await expect(page.getByText('Rol actualizado', { exact: false })).toBeVisible()
+  expect([lookup?.get('filterOperator'), lookup?.get('filterValue'), lookup?.get('searchValue')]).toEqual(['eq', 'ana@x.com', null])
+  expect(roleBody).toEqual({ userId: 'staff-3', role: 'soporte' })
+})
+
 test('a backup code completes the 2FA step when the authenticator is lost', async ({ page }) => {
   let signed = false
   await page.route('http://localhost:3001/api/auth/**', async route => {
