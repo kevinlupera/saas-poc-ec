@@ -131,7 +131,7 @@ function submit() {
       <div class="space-y-2">
         <Label :for="`${prefix}-fields`">Campos personalizados</Label>
         <p :id="`${prefix}-fields-hint`" class="text-sm text-muted-foreground">
-          Uno por línea: clave | etiqueta | cliente, servicio o cita | texto, número, fecha, lista, archivo o consentimiento | obligatorio (sí o no) | opciones de una lista, separadas por comas. Para escribir una barra o una coma dentro de un texto, usa \| o \,.
+          Uno por línea: clave | etiqueta | cliente, servicio o cita | texto, número, fecha, lista, archivo o consentimiento | obligatorio (sí o no) | opciones de una lista, separadas por comas. Para escribir una barra dentro de un texto, usa \|; para una coma dentro de una opción, \,.
         </p>
         <textarea :id="`${prefix}-fields`" v-model="form.fields" rows="4" :aria-describedby="`${prefix}-fields-hint`" class="w-full rounded-md border border-input bg-background p-2 font-mono text-sm" :disabled="pending" />
       </div>

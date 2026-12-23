@@ -66,6 +66,8 @@ async function save(body: { key: string; name: string; content: TemplateContentV
       const detail = await $api(`/api/platform/templates/${id}`)
       open.value = detail
     } catch {
+      // Closed rather than left on the version before the save: editing that copy would undo the change.
+      open.value = null
       invalid.value = 'El cambio se guardó, pero no pudimos recargar las plantillas. Recarga la página para verlas al día.'
     }
   })

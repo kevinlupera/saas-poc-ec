@@ -10,16 +10,18 @@ export const FIELD_TYPE_LABELS: Record<Field['type'], string> = { text: 'texto',
 export const MESSAGE_KIND_LABELS = { confirmation: 'Confirmación', reminder: 'Recordatorio', cancellation: 'Cancelación', rescheduled: 'Cambio de horario' } as const
 export const TERM_LABELS = { professional: 'Profesional', client: 'Cliente', appointment: 'Cita', service: 'Servicio' } as const
 
-// A `|` (between columns) or `,` (between options) inside a value is written with a backslash: `\|`, `\,` (and `\\`).
-const escape = (v: string) => v.replace(/[\\|,]/g, (c) => `\\${c}`)
-const unescape = (v: string) => v.replace(/\\(.)/g, '$1').trim()
+// A `|` (between columns) or a `,` (between options) inside a value is written `\|` or `\,`. Any other backslash
+// is kept as typed.
+const ESCAPED = /\\([|,])/g
+const escape = (v: string, separators: '|' | '|,') => v.replace(separators === '|' ? /\|/g : /[|,]/g, (c) => `\\${c}`)
+const unescape = (v: string) => v.replace(ESCAPED, '$1').trim()
 /** Splits on `separator` where it is not escaped, keeping the escapes in each part. */
 function splitRaw(line: string, separator: string) {
   const parts: string[] = []
   let current = ''
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!
-    if (c === '\\' && i + 1 < line.length) current += c + line[++i]
+    if (c === '\\' && (line[i + 1] === '|' || line[i + 1] === ',')) current += c + line[++i]
     else if (c === separator) {
       parts.push(current)
       current = ''
@@ -34,7 +36,7 @@ const byLabel = <T extends string>(labels: Record<T, string>, value: string) => 
 
 /** "Corte | 30 | 8.00" per line: name, minutes and an optional price in the currency's main unit. */
 export function servicesToText(services: Service[]) {
-  return services.map((s) => [escape(s.name), s.durationMin, ...(s.priceCents === null ? [] : [(s.priceCents / 100).toFixed(2)])].join(' | ')).join('\n')
+  return services.map((s) => [escape(s.name, '|'), s.durationMin, ...(s.priceCents === null ? [] : [(s.priceCents / 100).toFixed(2)])].join(' | ')).join('\n')
 }
 
 /** Parses services; `errors` names each line that cannot be read. */
@@ -43,10 +45,12 @@ export function parseServices(text: string): { services: Service[]; errors: stri
   const errors: string[] = []
   text.split('\n').forEach((line, i) => {
     if (!line.trim()) return
-    const [name = '', minutes = '', price = ''] = columns(line).map(unescape)
+    const raw = columns(line)
+    const [name = '', minutes = '', price = ''] = raw.map(unescape)
     const durationMin = /^\d+$/.test(minutes) ? Number(minutes) : Number.NaN
     const cents = price === '' ? null : /^\d+([.,]\d{1,2})?$/.test(price) ? Math.round(Number(price.replace(',', '.')) * 100) : Number.NaN
-    if (!name || Number.isNaN(durationMin) || (cents !== null && Number.isNaN(cents))) errors.push(`línea ${i + 1}`)
+    // More columns than expected: something typed would be dropped, so the line is refused instead.
+    if (raw.length > 3 || !name || Number.isNaN(durationMin) || (cents !== null && Number.isNaN(cents))) errors.push(`línea ${i + 1}`)
     else services.push({ name, durationMin, priceCents: cents })
   })
   return { services, errors }
@@ -56,7 +60,7 @@ export function parseServices(text: string): { services: Service[]; errors: stri
 export function fieldsToText(fields: Field[]) {
   return fields
     .map((f) =>
-      [f.key, escape(f.label), FIELD_ENTITY_LABELS[f.entity], FIELD_TYPE_LABELS[f.type], f.required ? 'sí' : 'no', ...(f.options?.length ? [f.options.map(escape).join(', ')] : [])].join(' | '),
+      [f.key, escape(f.label, '|'), FIELD_ENTITY_LABELS[f.entity], FIELD_TYPE_LABELS[f.type], f.required ? 'sí' : 'no', ...(f.options?.length ? [f.options.map((o) => escape(o, '|,')).join(', ')] : [])].join(' | '),
     )
     .join('\n')
 }
@@ -73,7 +77,7 @@ export function parseFields(text: string): { fields: Field[]; errors: string[] }
     const e = byLabel(FIELD_ENTITY_LABELS, entity)
     const t = byLabel(FIELD_TYPE_LABELS, type)
     const r = ['sí', 'si', 'no'].includes(required.toLowerCase()) ? required.toLowerCase() !== 'no' : undefined
-    if (!key || !label || !e || !t || r === undefined) {
+    if (raw.length > 6 || !key || !label || !e || !t || r === undefined) {
       errors.push(`línea ${i + 1}`)
       return
     }

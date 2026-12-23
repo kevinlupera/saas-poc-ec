@@ -4,7 +4,7 @@ import { fieldsToText, parseFields, parseHours, parseServices, servicesToText } 
 
 test('fields survive the editor unchanged, separators inside a label or option included', () => {
   const fields = [
-    { key: 'seguro', label: 'Seguro | tipo', entity: 'client', type: 'list', required: true, options: ['Privado, con copago', 'IESS', 'a\\b'] },
+    { key: 'seguro', label: 'Seguro | tipo, plan', entity: 'client', type: 'list', required: true, options: ['Privado, con copago', 'IESS', 'a\\b | c'] },
     { key: 'notas', label: 'Notas', entity: 'appointment', type: 'text', required: false },
   ]
   assert.deepEqual(parseFields(fieldsToText(fields)), { fields, errors: [] })
@@ -12,10 +12,11 @@ test('fields survive the editor unchanged, separators inside a label or option i
 
 test('services survive the editor unchanged; a price is optional', () => {
   const services = [
-    { name: 'Corte | barba', durationMin: 30, priceCents: 800 },
+    { name: 'Corte | barba, cejas', durationMin: 30, priceCents: 800 },
+    { name: 'Corte\\Barba', durationMin: 25, priceCents: 700 },
     { name: 'Consulta', durationMin: 20, priceCents: null },
   ]
-  assert.equal(servicesToText(services), 'Corte \\| barba | 30 | 8.00\nConsulta | 20')
+  assert.equal(servicesToText(services), 'Corte \\| barba, cejas | 30 | 8.00\nCorte\\Barba | 25 | 7.00\nConsulta | 20')
   assert.deepEqual(parseServices(servicesToText(services)), { services, errors: [] })
 })
 
@@ -25,6 +26,9 @@ test('lines that cannot be read are named; Spanish words map to the API values',
   const { fields, errors } = parseFields('cedula | Cédula | cliente | texto | sí\nx | y | mascota | texto | no')
   assert.deepEqual(fields, [{ key: 'cedula', label: 'Cédula', entity: 'client', type: 'text', required: true }])
   assert.deepEqual(errors, ['línea 2'])
+  // Extra columns would drop what was typed: the line is refused.
+  assert.deepEqual(parseFields('seguro | Seguro | cliente | lista | no | Privado | IESS').errors, ['línea 1'])
+  assert.deepEqual(parseServices('Corte | 30 | 8 | 10').errors, ['línea 1'])
   assert.deepEqual(parseHours('24, 2'), [24, 2])
   assert.ok(Number.isNaN(parseHours('24, dos')[1]))
 })
