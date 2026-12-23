@@ -92,8 +92,9 @@ const fieldsOf = (value: unknown, allowed: readonly string[], required: readonly
 }
 
 /**
- * Checks a provider. `secrets` is required when creating; on an update it may be left out to keep the stored ones
- * (then `kind` cannot change, so the stored ones still fit). Throws `InvalidProviderError`.
+ * Checks a provider. `secrets` is required when creating; on an update it may be left out to keep the stored ones,
+ * unless the change needs them again (`providerNeedsNewSecrets`: the kind, or where they are sent, checked by the
+ * registry against the stored row). Throws `InvalidProviderError`.
  */
 export function validateProvider(input: Record<string, unknown>, mode: 'create' | 'update'): ProviderInput {
   const kind = input.kind as ProviderKind

@@ -14,7 +14,7 @@ const loaded = ref(false)
 const notice = ref('')
 const invalid = ref('')
 // One form at a time: a new provider (`kind` chosen) or a change to one (its id).
-const editing = ref<{ id: string | null; kind?: ProviderKindView; settings?: Record<string, string> } | null>(null)
+const editing = ref<{ id: string | null; kind?: ProviderKindView; settings?: Record<string, string>; hadSecrets?: boolean } | null>(null)
 const form = reactive({ kind: 'smtp' as ProviderKindView, name: '', priority: '1', enabled: false, settings: {} as Record<string, string>, secrets: {} as Record<string, string>, replaceSecrets: true })
 const testing = ref<string | null>(null)
 const testTo = ref('')
@@ -38,7 +38,7 @@ function startEdit(p: ProviderView) {
   Object.assign(form, { kind: p.kind, name: p.name, priority: String(p.priority), enabled: p.enabled, settings: { ...p.settings }, secrets: {}, replaceSecrets: false })
   notice.value = ''
   invalid.value = ''
-  editing.value = { id: p.id, kind: p.kind, settings: { ...p.settings } }
+  editing.value = { id: p.id, kind: p.kind, settings: { ...p.settings }, hadSecrets: Object.keys(p.secretHints).length > 0 }
 }
 
 async function save() {
@@ -59,7 +59,8 @@ async function save() {
   // Another kind, or another server for the credentials (SMTP host or port, S3 endpoint): the API asks for them again,
   // so the stored ones never go to a server nobody entered them for.
   const moved = Boolean(id) && (form.kind !== before.kind || (spec.destination ?? []).some((k) => (settings[k] ?? '') !== (before.settings?.[k] ?? '')))
-  if (moved && !form.replaceSecrets) {
+  // Empty fields there would erase the stored credentials, not keep them: with some stored, they must be typed.
+  if (moved && (!form.replaceSecrets || (before.hadSecrets && !Object.keys(secrets).length))) {
     invalid.value = 'Cambiaste el tipo o el servidor del proveedor: marca "Reemplazar las credenciales guardadas" y escríbelas de nuevo.'
     return
   }

@@ -815,6 +815,10 @@ test('moving a provider to another server asks for its credentials again; a new 
   await expect(page.getByText('Cambiaste el tipo o el servidor del proveedor', { exact: false })).toBeVisible()
   expect(bodies).toHaveLength(1)
   await page.getByLabel('Reemplazar las credenciales guardadas').check()
+  // Ticked with the fields empty would erase the stored password: still refused.
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Cambiaste el tipo o el servidor del proveedor', { exact: false })).toBeVisible()
+  expect(bodies).toHaveLength(1)
   await page.getByLabel('Usuario (opcional)', { exact: true }).fill('mailer')
   await page.getByLabel('Contraseña (opcional)', { exact: true }).fill('nueva-clave')
   await page.getByRole('button', { name: 'Guardar' }).click()

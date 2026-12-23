@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'updateProvider',
     summary: 'Change a global provider',
     description:
-      'Superadmin only, with a verified second factor (SA-17). Its name, settings, order or whether it is on; without `secrets` the stored credentials are kept (and then the kind cannot change). Every change is recorded, never with a credential.',
+      'Superadmin only, with a verified second factor (SA-17). Its name, settings, order or whether it is on; without `secrets` the stored credentials are kept, except that a change of kind or of where they are sent (smtp host or port, s3 endpoint) needs them again. Every change is recorded, never with a credential.',
     security: [{ sessionCookie: [] }],
     parameters: [{ in: 'path', name: 'providerId', required: true, schema: { type: 'string', format: 'uuid' } }],
     requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/ProviderRequest' } } } },

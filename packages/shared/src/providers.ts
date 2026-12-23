@@ -16,7 +16,10 @@ export const ProviderSchema = z.object({
 })
 export type ProviderView = z.infer<typeof ProviderSchema>
 
-/** POST /api/platform/providers and PUT /api/platform/providers/{id} body. On PUT, no `secrets` keeps the stored ones. */
+/**
+ * POST /api/platform/providers and PUT /api/platform/providers/{id} body. On PUT, no `secrets` keeps the stored ones,
+ * except on a change of kind or of where they are sent (smtp host or port, s3 endpoint), which needs them again.
+ */
 export const ProviderRequestSchema = z.object({
   kind: z.string(),
   name: z.string(),
