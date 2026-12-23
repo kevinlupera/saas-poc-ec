@@ -881,6 +881,11 @@ test('changing the kind of a provider asks for the new credentials', async ({ pa
   await page.getByRole('button', { name: 'Cambiar', exact: true }).click()
   await page.getByLabel('Tipo').selectOption('resend')
   await page.getByLabel('Remitente').fill('no-reply@citas.test')
+  // A kind change ticks "replace" itself; with it unticked, the form asks for it.
+  await page.getByLabel('Reemplazar las credenciales guardadas').uncheck()
   await page.getByRole('button', { name: 'Guardar' }).click()
   await expect(page.getByText('Cambiaste el tipo o el servidor del proveedor: marca "Reemplazar las credenciales guardadas" y escribe las nuevas.', { exact: true })).toBeVisible()
+  await page.getByLabel('Reemplazar las credenciales guardadas').check()
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Escribe las credenciales nuevas: sin ellas se borrarían las guardadas.', { exact: true })).toBeVisible()
 })
