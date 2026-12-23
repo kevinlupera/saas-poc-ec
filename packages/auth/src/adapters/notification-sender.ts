@@ -39,9 +39,17 @@ export function createNotifications(
   return {
     enqueue: makeEnqueueNotification(queue),
     process: async () => {
-      const fromRegistry = emailProviders ? await emailProviders() : []
+      let fromRegistry: NotificationSender[] = []
+      try {
+        fromRegistry = emailProviders ? await emailProviders() : []
+      } catch (error) {
+        // The registry could not be read: the mail config still sends, rather than nothing at all.
+        console.error(JSON.stringify({ level: 'error', msg: 'email providers unreadable', error: error instanceof Error ? error.name : 'unknown' }))
+      }
       const email = fromRegistry.length ? fromRegistry : [configured]
-      return makeProcessNotifications({ ...options, senders: { email }, queue, tenants })()
+      // The mail config stays on standby, so a message pinned to it (an uncertain Resend delivery before global
+      // providers were turned on) keeps going to it alone.
+      return makeProcessNotifications({ ...options, senders: { email }, standby: { email: [configured] }, queue, tenants })()
     },
   }
 }

@@ -18,16 +18,26 @@ export interface ProviderInputRow {
 }
 
 const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
-const hint = (secret: string) => (secret.length >= 12 ? `…${secret.slice(-4)}` : '…')
+/**
+ * Only long keys and tokens get their last characters, to tell two apart; a password or a short value gets none, as
+ * every staff role sees the hints.
+ */
+const HINTED = new Set(['apiKey', 'accessToken', 'authToken', 'accessKeyId'])
+const hint = (key: string, secret: string) => (HINTED.has(key) && secret.length >= 16 ? `…${secret.slice(-4)}` : '•••')
 /** jsonb keeps keys in its own order: compare settings by content. */
 const canonical = (o: Record<string, string>) => JSON.stringify(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)))
-const hintsOf = (secrets: Record<string, string>) => Object.fromEntries(Object.entries(secrets).map(([k, v]) => [k, hint(v)]))
+const hintsOf = (secrets: Record<string, string>) => Object.fromEntries(Object.entries(secrets).map(([k, v]) => [k, hint(k, v)]))
 
 /**
  * Driven adapter for the core `ProviderRegistry` port (SA-17). `box` seals the credentials before they are stored and
  * opens them only for the sending code; the rows hold the sealed value and hints.
  */
-export function makeProviderRegistry<K extends string = string>(db: Db, box: { seal(plain: string): string; open(sealed: string): string }) {
+export function makeProviderRegistry<K extends string = string>(
+  db: Db,
+  box: { seal(plain: string): string; open(sealed: string): string },
+  /** Told when a stored provider cannot be opened (another key): it is skipped, never the cause of a failed run. */
+  onUnreadable: (providerId: string) => void = () => {},
+) {
   const view = {
     id: platformProvider.id,
     // Typed as core's kinds: core checks the kind before storing, and it is read back as stored.
@@ -61,7 +71,8 @@ export function makeProviderRegistry<K extends string = string>(db: Db, box: { s
         .select(view)
         .from(platformProvider)
         .leftJoin(user, eq(user.id, platformProvider.updatedBy))
-        .orderBy(asc(platformProvider.channel), asc(platformProvider.priority), asc(platformProvider.name))
+        // The same order the sending code uses, so the console shows the real primary.
+        .orderBy(asc(platformProvider.channel), asc(platformProvider.priority), asc(platformProvider.name), asc(platformProvider.id))
     },
 
     async create(input: ProviderInputRow & { secrets: Record<string, string> }) {
@@ -142,8 +153,15 @@ export function makeProviderRegistry<K extends string = string>(db: Db, box: { s
         .select(full)
         .from(platformProvider)
         .where(and(eq(platformProvider.channel, channel), eq(platformProvider.enabled, true)))
-        .orderBy(asc(platformProvider.priority), asc(platformProvider.updatedAt))
-      return rows.map(opened)
+        .orderBy(asc(platformProvider.priority), asc(platformProvider.name), asc(platformProvider.id))
+      return rows.flatMap((row) => {
+        try {
+          return [opened(row)]
+        } catch {
+          onUnreadable(row.id)
+          return []
+        }
+      })
     },
   }
 }

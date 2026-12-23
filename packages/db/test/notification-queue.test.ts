@@ -197,6 +197,20 @@ test('retry with backoff: a failed attempt is due again only at its next attempt
   assert.deepEqual(log.rows.map((r) => r.attempt), [1, 2])
 })
 
+test('a provider pin set by an uncertain attempt comes back with the message and is never cleared by a later one', async () => {
+  const t = await newTenant()
+  const { notification } = await queue.enqueue(t, reminder('pin'))
+  assert.equal(notification.pinnedProvider, null)
+  await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  const failed = [{ provider: 'resend:p1', outcome: 'failed' as const, error: 'timeout', at: T0 }]
+  await queue.recordAttempt(t, notification.id, 1, failed, { status: 'pending', nextAttemptAt: at(60_000), pinProvider: 'resend:p1' })
+  const [second] = await queue.claimDue(t, { now: at(60_000), limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  assert.equal(second?.pinnedProvider, 'resend:p1')
+  await queue.recordAttempt(t, notification.id, 2, failed, { status: 'pending', nextAttemptAt: at(120_000) })
+  const [third] = await queue.claimDue(t, { now: at(120_000), limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  assert.equal(third?.pinnedProvider, 'resend:p1')
+})
+
 test('tenant isolation: a tenant never claims or logs against another tenant messages', async () => {
   const a = await newTenant()
   const b = await newTenant()

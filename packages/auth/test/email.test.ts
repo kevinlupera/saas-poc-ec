@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DeliveryUncertainError } from '@saas/core'
-import { resendSender, smtpSender } from '../src/adapters/email.ts'
+import { resendSender, smtpMayHaveDelivered, smtpSender } from '../src/adapters/email.ts'
 
 const message = { to: 'ana@example.com', subject: 'Verifica tu email', text: 'link', html: '<p>link</p>' }
 
@@ -138,4 +138,14 @@ test('existing account notice links to sign-in and escapes it in HTML', async ()
   assert.equal(mail.to, 'ana@example.com')
   assert.match(mail.text, /http:\/\/a"<b>\/login/)
   assert.match(mail.html, /href="http:\/\/a&quot;&lt;b&gt;\/login"/)
+})
+
+test('SMTP: a refusal or a failure before the message is a clear failure; a cut while sending it is uncertain', () => {
+  assert.equal(smtpMayHaveDelivered({ code: 'ESOCKET', command: 'CONN' }), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'EAUTH', command: 'AUTH PLAIN', responseCode: 535 }), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'EENVELOPE', command: 'RCPT TO', responseCode: 550 }), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'EMESSAGE', command: 'DATA', responseCode: 554 }), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', command: 'DATA' }), true)
+  assert.equal(smtpMayHaveDelivered({ code: 'ECONNECTION' }), true)
+  assert.equal(smtpMayHaveDelivered(new Error('socket hang up')), true)
 })

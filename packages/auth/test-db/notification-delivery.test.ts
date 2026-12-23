@@ -295,7 +295,8 @@ test('wiring: enabled global providers (SA-17) replace the mail config, in their
   assert.deepEqual(tried, ['primary', 'fallback'])
   assert.deepEqual(await s.row(), { status: 'sent', attempts: 1 })
   assert.equal(s.resend.sent.length, 0)
-  assert.deepEqual((await s.log()).map((d) => [d.provider, d.outcome]), [['primary', 'failed'], ['fallback', 'sent']])
+  // Both tries share the worker's fixed clock: compare the set, not the order of equal timestamps.
+  assert.deepEqual((await s.log()).map((d) => `${d.provider}:${d.outcome}`).sort(), ['fallback:sent', 'primary:failed'])
   // None enabled any more: the next run uses the mail config again.
   providers = []
   await queue.enqueue(s.tenantId, { idempotencyKey: 'appt-1:after', channel: 'email', to: 'ana@example.com', subject: `${s.subject} after`, text: 'x', html: '<p>x</p>', notBefore: T0 })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { InvalidProviderError, secretHint, validateProvider } from './provider.ts'
+import { InvalidProviderError, validateProvider } from './provider.ts'
 
 const resend = { kind: 'resend', name: ' Resend ', settings: { from: 'no-reply@citas.test' }, secrets: { apiKey: 're_123456789012' }, priority: 1, enabled: true }
 
@@ -26,9 +26,4 @@ test('required fields, unknown fields, kind, priority and enabled are checked', 
 test('an update may leave the secrets out to keep them', () => {
   assert.equal(validateProvider({ ...resend, secrets: undefined }, 'update').secrets, undefined)
   assert.deepEqual(validateProvider(resend, 'update').secrets, { apiKey: 're_123456789012' })
-})
-
-test('a hint shows only the last four characters of a long secret', () => {
-  assert.equal(secretHint('re_123456789012'), '…9012')
-  assert.equal(secretHint('short'), '…')
 })

@@ -45,7 +45,7 @@ export interface Provider {
   channel: ProviderChannel
   name: string
   settings: Record<string, string>
-  /** For each stored secret, its last characters (never the secret itself). */
+  /** For each stored secret, a hint: the last characters of a long key or token, nothing of a password. */
   secretHints: Record<string, string>
   priority: number
   enabled: boolean
@@ -105,6 +105,3 @@ export function validateProvider(input: Record<string, unknown>, mode: 'create' 
   if (kind === 'smtp' && secrets && Boolean(secrets.user) !== Boolean(secrets.password)) throw new InvalidProviderError('secrets.user and secrets.password go together')
   return { kind, channel: spec.channel, name, settings, secrets, priority, enabled: input.enabled }
 }
-
-/** The last characters of a secret, to tell two apart without showing them; nothing for a short one. */
-export const secretHint = (secret: string) => (secret.length >= 12 ? `…${secret.slice(-4)}` : '…')

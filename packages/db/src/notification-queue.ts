@@ -25,7 +25,7 @@ export interface DeliveryRecord {
   at: Date
 }
 
-export type AttemptOutcome = { status: 'sent' } | { status: 'pending'; nextAttemptAt: Date } | { status: 'failed' }
+export type AttemptOutcome = { status: 'sent' } | { status: 'pending'; nextAttemptAt: Date; pinProvider?: string } | { status: 'failed' }
 
 const toNotification = (row: typeof notification.$inferSelect) => ({
   id: row.id,
@@ -35,6 +35,7 @@ const toNotification = (row: typeof notification.$inferSelect) => ({
   status: row.status as Status,
   attempts: row.attempts,
   nextAttemptAt: row.nextAttemptAt,
+  pinnedProvider: row.pinnedProvider,
   to: row.recipient,
   subject: row.subject,
   text: row.bodyText,
@@ -150,6 +151,8 @@ export function createNotificationQueue(db: Db) {
             status: result.status,
             lockedUntil: null,
             nextAttemptAt: result.status === 'pending' ? result.nextAttemptAt : undefined,
+            // Once pinned, a message stays pinned: a later attempt never clears it.
+            pinnedProvider: result.status === 'pending' && result.pinProvider ? result.pinProvider : undefined,
             sentAt: result.status === 'sent' ? (deliveries.findLast((d) => d.outcome === 'sent')?.at ?? sql`now()`) : undefined,
             updatedAt: sql`now()`,
           })

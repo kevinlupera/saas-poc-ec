@@ -33,7 +33,7 @@ function memoryQueue() {
       const existing = messages.find((m) => m.tenantId === tenantId && m.idempotencyKey === input.idempotencyKey)
       if (existing) return { notification: existing, created: false }
       const { notBefore, ...content } = input
-      const notification: Notification = { ...content, id: `n${messages.length + 1}`, tenantId, status: 'pending', attempts: 0, nextAttemptAt: notBefore ?? NOW }
+      const notification: Notification = { ...content, id: `n${messages.length + 1}`, tenantId, status: 'pending', attempts: 0, nextAttemptAt: notBefore ?? NOW, pinnedProvider: null }
       messages.push(notification)
       return { notification, created: true }
     },
@@ -58,7 +58,10 @@ function memoryQueue() {
       const m = messages.find((x) => x.id === id)!
       if (m.status !== 'processing' || m.attempts !== attempt) return
       m.status = result.status
-      if (result.status === 'pending') m.nextAttemptAt = result.nextAttemptAt
+      if (result.status === 'pending') {
+        m.nextAttemptAt = result.nextAttemptAt
+        if (result.pinProvider) m.pinnedProvider = result.pinProvider
+      }
     },
   }
   return { queue, messages, recorded, claims }
@@ -228,4 +231,28 @@ test('a batch that outlives its lease is never sent twice by an overlapping run'
 test('a worker without a sender for a channel is a configuration error', () => {
   const { queue } = memoryQueue()
   assert.throws(() => makeProcessNotifications({ queue, tenants: tenants(), senders: { email: [] } }), /sender/)
+})
+
+test('an uncertain delivery pins the message to that provider: later attempts never go to another one, even if the chain changed', async () => {
+  const { queue, messages, recorded } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:pinned'))
+  let clock = NOW
+  const uncertain: NotificationSender = { provider: 'resend:A', send: async () => Promise.reject(new DeliveryUncertainError('timeout')) }
+  const backup = sender('smtp:B')
+  const run = (chain: NotificationSender[], standby: NotificationSender[] = []) =>
+    makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: chain }, standby: { email: standby }, retry: policy, now: () => clock })()
+  await run([uncertain, backup])
+  assert.equal(messages[0]!.pinnedProvider, 'resend:A')
+  assert.deepEqual(backup.sent, [])
+  // Staff turned A off and only B is in the chain: the message waits for A, it does not go through B.
+  clock = new Date(NOW.getTime() + 10 * 60_000)
+  await run([backup])
+  assert.deepEqual(backup.sent, [])
+  assert.match(recorded.at(-1)!.deliveries[0]!.error!, /not sent through another one/)
+  // A is still known (standby, e.g. the mail config): the retry goes to A alone, with the same key.
+  clock = new Date(NOW.getTime() + 60 * 60_000)
+  const keys: string[] = []
+  const recovered: NotificationSender = { provider: 'resend:A', send: async (_c, o) => void keys.push(o.idempotencyKey) }
+  await run([backup], [recovered])
+  assert.deepEqual([messages[0]!.status, keys, backup.sent], ['sent', [`notification/t1/${messages[0]!.id}`], []])
 })

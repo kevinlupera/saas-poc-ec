@@ -17,6 +17,11 @@ export interface ProcessNotificationsDeps {
   tenants: TenantDirectory
   /** Providers per channel in fallback order: the first is the primary. */
   senders: Record<NotificationChannel, readonly NotificationSender[]>
+  /**
+   * Providers no longer in the chain that a pinned message may still need (e.g. the mail config once global
+   * providers are on), so a message whose delivery was uncertain keeps going to the provider that may have sent it.
+   */
+  standby?: Partial<Record<NotificationChannel, readonly NotificationSender[]>>
   retry?: RetryPolicy
   now?: () => Date
   /** Messages claimed per tenant and run. */
@@ -34,6 +39,7 @@ export const makeProcessNotifications = ({
   queue,
   tenants,
   senders,
+  standby = {},
   retry = DEFAULT_RETRY_POLICY,
   now = () => new Date(),
   batchSize = 50,
@@ -45,14 +51,24 @@ export const makeProcessNotifications = ({
 
   /**
    * Tries each provider in order until one accepts; every try is logged. An uncertain delivery stops the
-   * fallback: the message is retried later with the same idempotency key, which the provider deduplicates.
+   * fallback and pins the message to that provider: every later attempt goes to it alone, with the same idempotency
+   * key, which the provider deduplicates, even if the chain changed meanwhile. A pinned provider that is gone gets no
+   * substitute (the message could arrive twice): the attempt fails and the message runs out of retries.
    * ponytail: a provider without idempotency (SMTP) can still send twice if the worker dies after it accepted.
    */
   async function deliver(message: Notification): Promise<{ deliveries: DeliveryAttempt[]; result: AttemptResult }> {
     const deliveries: DeliveryAttempt[] = []
     // Per message, not per attempt; message ids are unique, so the key fits Resend's 256 characters.
     const idempotencyKey = `notification/${message.tenantId}/${message.id}`
-    for (const sender of senders[message.channel]) {
+    const pinned = message.pinnedProvider
+    const chain = pinned
+      ? [...senders[message.channel], ...(standby[message.channel] ?? [])].filter((s) => s.provider === pinned).slice(0, 1)
+      : senders[message.channel]
+    let pinProvider = pinned ?? undefined
+    if (pinned && !chain.length) {
+      deliveries.push({ provider: pinned, outcome: 'failed', error: 'Provider no longer configured; not sent through another one, which could deliver it twice', at: now() })
+    }
+    for (const sender of chain) {
       try {
         await sender.send({ to: message.to, subject: message.subject, text: message.text, html: message.html }, { idempotencyKey })
         deliveries.push({ provider: sender.provider, outcome: 'sent', at: now() })
@@ -60,11 +76,14 @@ export const makeProcessNotifications = ({
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         deliveries.push({ provider: sender.provider, outcome: 'failed', error: reason.slice(0, MAX_ERROR_LENGTH), at: now() })
-        if (error instanceof DeliveryUncertainError) break
+        if (error instanceof DeliveryUncertainError) {
+          pinProvider = sender.provider
+          break
+        }
       }
     }
     const nextAttemptAt = nextAttemptAfterFailure(retry, message.attempts, now())
-    return { deliveries, result: nextAttemptAt ? { status: 'pending', nextAttemptAt } : { status: 'failed' } }
+    return { deliveries, result: nextAttemptAt ? { status: 'pending', nextAttemptAt, ...(pinProvider ? { pinProvider } : {}) } : { status: 'failed' } }
   }
 
   return async () => {

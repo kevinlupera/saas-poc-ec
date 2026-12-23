@@ -14,7 +14,12 @@ has no idempotency (D7). The worker in core still supports a chain; D6 and D7 de
 When any is enabled, `createNotifications` uses the enabled ones in their order instead of the API mail config, read at
 the start of each run. Enabling a second provider is an explicit opt-in to a fallback: it is used only when the first
 fails clearly (never after `DeliveryUncertainError`), and it brings back D6 and D7 for that chain, including the case
-where a message is sent twice. With one provider enabled, or none, the guarantee above holds unchanged.
+where a message is sent twice. SMTP counts as uncertain when the connection drops or times out while or after the
+message is sent (`smtpMayHaveDelivered`); only a server refusal or a failure before the message is a clear failure.
+An uncertain delivery pins the message to that provider (`notification.pinned_provider`, the provider's stable
+`<kind>:<id>` name): later attempts go to it alone, even if staff reorder or turn off providers meanwhile, and the
+mail config stays on standby for messages pinned to it. A pinned provider that is gone gets no substitute: the message
+fails after its retries rather than arrive twice. With one provider enabled, or none, the guarantee above holds.
 
 `failed` means "not confirmed", not "not delivered": when the last attempt ends uncertain, the email may have
 gone out (D9). The delivery log (`notification_delivery`) records every provider try, so an operator can tell.

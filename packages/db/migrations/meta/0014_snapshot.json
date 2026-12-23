@@ -1,5 +1,5 @@
 {
-  "id": "300c6dee-27a4-4d26-a300-dda926083aa4",
+  "id": "bac53f5e-29cc-411d-bb28-b20d2977aac7",
   "prevId": "b529a48c-74ce-4666-884c-8b61635de7fc",
   "version": "7",
   "dialect": "postgresql",
@@ -3377,6 +3377,12 @@
         "locked_until": {
           "name": "locked_until",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pinned_provider": {
+          "name": "pinned_provider",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

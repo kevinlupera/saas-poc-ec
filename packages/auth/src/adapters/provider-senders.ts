@@ -5,12 +5,20 @@ import { resendSender, smtpSender } from './email.ts'
 
 const TIMEOUT_MS = 30_000
 
-/** An email sender for a global provider (SA-17): Resend or SMTP with its stored settings and credentials. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1'])
+
+/**
+ * An email sender for a global provider (SA-17): Resend or SMTP with its stored settings and credentials. Its name in
+ * the delivery log is the kind and the provider's id: stable across renames, as a message pinned to a provider (an
+ * uncertain delivery) must find the same one. SMTP to anything but this machine uses TLS when the server offers it.
+ */
 export function providerEmailSender(p: ProviderWithSecrets): NotificationSender {
-  if (p.kind === 'resend') return emailNotificationSender(`resend:${p.name}`, resendSender({ apiKey: p.secrets.apiKey!, from: p.settings.from! }))
+  const provider = `${p.kind}:${p.id}`
+  if (p.kind === 'resend') return emailNotificationSender(provider, resendSender({ apiKey: p.secrets.apiKey!, from: p.settings.from! }))
   if (p.kind === 'smtp') {
     const auth = p.secrets.user && p.secrets.password ? { user: p.secrets.user, pass: p.secrets.password } : undefined
-    return emailNotificationSender(`smtp:${p.name}`, smtpSender({ host: p.settings.host!, port: Number(p.settings.port), from: p.settings.from!, auth }))
+    const plaintext = !auth && LOCAL_HOSTS.has(p.settings.host!)
+    return emailNotificationSender(provider, smtpSender({ host: p.settings.host!, port: Number(p.settings.port), from: p.settings.from!, auth, plaintext }))
   }
   throw new Error(`Not an email provider: ${p.kind}`)
 }
@@ -57,8 +65,13 @@ export const providerTester = {
       else return { ok: false, error: 'This provider has no test send yet' }
       return { ok: true }
     } catch (error) {
+      // SMTP goes to any host staff type: its errors say only whether a mail server answered, and with which code,
+      // never the socket error, which would tell an open port from a closed one on an internal network.
+      if (p.kind === 'smtp') {
+        const code = (error as { responseCode?: unknown })?.responseCode
+        return { ok: false, error: typeof code === 'number' ? `The SMTP server refused it: code ${code}` : 'The SMTP server could not be reached or did not answer as a mail server' }
+      }
       const message = error instanceof Error ? error.message : 'unknown error'
-      // nodemailer's messages can quote the server's answer; keep the first line, bounded.
       return { ok: false, error: message.split('\n')[0]!.slice(0, 200) }
     }
   },

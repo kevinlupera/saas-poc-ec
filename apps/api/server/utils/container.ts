@@ -79,7 +79,10 @@ function build(rawConfig: unknown) {
   const cfg = parseConfig(rawConfig)
   const db = createDb(cfg.databaseUrl)
   const sendEmail = cfg.mail.kind === 'resend' ? resendSender(cfg.mail) : smtpSender(cfg.mail)
-  const providerRegistry = makeProviderRegistry<ProviderKind>(db, makeSecretBox(secretsKey(cfg.providerSecretsKey, cfg.authSecret)))
+  const providerRegistry = makeProviderRegistry<ProviderKind>(db, makeSecretBox(secretsKey(cfg.providerSecretsKey, cfg.authSecret)), (providerId) =>
+    // Sealed with another key (NITRO_PROVIDER_SECRETS_KEY changed): skipped until staff enter its credentials again.
+    console.error(JSON.stringify({ level: 'error', msg: 'provider credentials unreadable', providerId })),
+  )
   // The queue's email providers: the enabled global providers in order (SA-17), else the mail config.
   const notifications = createNotifications(db, { mail: cfg.mail, emailProviders: async () => (await providerRegistry.enabledWithSecrets('email')).map(providerEmailSender) })
   const auth = createAuth({

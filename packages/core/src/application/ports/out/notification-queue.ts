@@ -25,6 +25,8 @@ export interface Notification extends NotificationContent {
   /** Attempts started so far; a claim starts the next one. */
   attempts: number
   nextAttemptAt: Date
+  /** Set once a provider's delivery was uncertain: later attempts go to that provider alone. */
+  pinnedProvider: string | null
 }
 
 /** One provider's try within an attempt. Every one is kept in the delivery log. */
@@ -35,7 +37,8 @@ export interface DeliveryAttempt {
   at: Date
 }
 
-export type AttemptResult = { status: 'sent' } | { status: 'pending'; nextAttemptAt: Date } | { status: 'failed' }
+/** `pinProvider`: the provider whose delivery was uncertain, kept for every later attempt of the message. */
+export type AttemptResult = { status: 'sent' } | { status: 'pending'; nextAttemptAt: Date; pinProvider?: string } | { status: 'failed' }
 
 /** Driven port: a durable, tenant-isolated message queue. */
 export interface NotificationQueue {

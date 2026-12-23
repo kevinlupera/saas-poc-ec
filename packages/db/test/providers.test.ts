@@ -46,7 +46,11 @@ after(async () => {
 test('credentials are stored sealed, shown as hints, and opened only for sending', async () => {
   const created = await registry.create(smtp())
   ids.push(created.id)
-  assert.deepEqual([created.secretHints, created.updatedBy], [{ user: '…', password: '…word' }, 'staff-1'])
+  // Every staff role sees hints: none of a password, the last characters of a long key.
+  assert.deepEqual([created.secretHints, created.updatedBy], [{ user: '•••', password: '•••' }, 'staff-1'])
+  const keyed = await registry.create({ ...smtp({ name: `resend-${run}` }), kind: 'resend', settings: { from: 'a@b.test' }, secrets: { apiKey: 're_live_1234567890abcd' } })
+  ids.push(keyed.id)
+  assert.deepEqual(keyed.secretHints, { apiKey: '…abcd' })
   assert.ok(!JSON.stringify(created).includes('super-secret-password'))
   const [row] = (await owner.query('SELECT secrets FROM platform_provider WHERE id = $1', [created.id])).rows
   assert.ok(row.secrets.startsWith('v1.') && !row.secrets.includes('super-secret-password'))
@@ -62,7 +66,7 @@ test('a change keeps the credentials unless new ones come; a kind change needs t
   const { secrets: _, ...kept } = smtp({ name: `smtp2-${run}`, priority: 8, enabled: true })
   const changed = await registry.update(created.id, kept)
   assert.ok(typeof changed === 'object')
-  assert.deepEqual([changed.priority, changed.enabled, changed.secretHints.password], [8, true, '…word'])
+  assert.deepEqual([changed.priority, changed.enabled, changed.secretHints.password], [8, true, '•••'])
   assert.deepEqual((await registry.withSecrets(created.id))?.secrets.password, 'super-secret-password')
   // The same again: nothing changes, nothing is recorded.
   await registry.update(created.id, kept)
@@ -84,4 +88,16 @@ test('the enabled providers of a channel, in order, decrypted', async () => {
   assert.deepEqual(mine.map((p) => p.name).slice(0, 2), [`a-${run}`, `b-${run}`])
   assert.ok(!mine.some((p) => p.name === `c-${run}`))
   assert.equal(mine[0]!.secrets.password, 'super-secret-password')
+})
+
+test('a provider sealed with another key is skipped and reported, not the end of the run', async () => {
+  const bad = await registry.create(smtp({ name: `0-bad-${run}`, priority: 1, enabled: true }))
+  ids.push(bad.id)
+  await owner.query("UPDATE platform_provider SET secrets = 'v1.not-sealed-with-this-key' WHERE id = $1", [bad.id])
+  const unreadable: string[] = []
+  const strict = makeProviderRegistry(app, { ...box, open: (s: string) => (s === 'v1.not-sealed-with-this-key' ? (() => { throw new Error('auth tag') })() : box.open(s)) }, (id) => void unreadable.push(id))
+  const names = (await strict.enabledWithSecrets('email')).map((p) => p.name)
+  assert.ok(!names.includes(`0-bad-${run}`))
+  assert.deepEqual(unreadable, [bad.id])
+  await owner.query('UPDATE platform_provider SET enabled = false WHERE id = $1', [bad.id])
 })
