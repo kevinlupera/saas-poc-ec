@@ -7,7 +7,12 @@ import { usePlatformAction } from '../../utils/platform'
 const props = defineProps<{ plans: PlanView[] }>()
 const emit = defineEmits<{ created: [tenantId: string, notice: string]; cancel: [] }>()
 const { $api } = useNuxtApp()
-const { pending, error, run } = usePlatformAction('Ya existe un negocio con ese slug. Elige otro.', { showRefusal: true })
+const { pending, error, run } = usePlatformAction('', { showRefusal: true })
+const CONFLICTS: Record<string, string> = {
+  slug_taken: 'Ya existe un negocio con ese slug. Elige otro.',
+  owner_unverified:
+    'Ese email tiene una cuenta que nunca se verificó, así que no la hacemos dueña. Pide al cliente que inicie sesión para verificarla, o usa otro email.',
+}
 const templates = ref<TemplateView[]>([])
 const templatesFailed = ref(false)
 const form = reactive({ name: '', slug: '', ownerName: '', ownerEmail: '', templateKey: '', planId: '', trial: false, reason: '' })
@@ -43,7 +48,14 @@ async function submit() {
     return
   }
   await run(async () => {
-    const created = await $api('/api/platform/tenants', { method: 'POST', body: { ...form, reason: form.reason.trim() } })
+    let created
+    try {
+      created = await $api('/api/platform/tenants', { method: 'POST', body: { ...form, reason: form.reason.trim() } })
+    } catch (cause) {
+      const code = (cause as { data?: { data?: { code?: string } } })?.data?.data?.code
+      if (code && CONFLICTS[code]) return void (error.value = CONFLICTS[code])
+      throw cause
+    }
     const notice = created.ownerHasPassword
       ? `Creaste ${form.name.trim()}. ${created.ownerEmail} ya tenía cuenta: le enviamos un email para que inicie sesión.`
       : `Creaste ${form.name.trim()}. Enviamos a ${created.ownerEmail} un enlace para crear su contraseña (vence en 7 días).`

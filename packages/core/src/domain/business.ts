@@ -26,6 +26,17 @@ export class BusinessSlugTakenError extends Error {
     super('Another business already has this slug')
   }
 }
+/**
+ * The owner's email has an account nobody verified: whoever signed it up may not be the customer, so it does not
+ * become an owner. The customer verifies it by signing in (a verification email goes out), or staff use another email.
+ */
+export class OwnerUnverifiedError extends Error {
+  override readonly name = 'OwnerUnverifiedError'
+  readonly code = 'owner_unverified' as const
+  constructor() {
+    super('The owner email has an account that was never verified')
+  }
+}
 /** The business has no owner to invite. */
 export class OwnerNotFoundError extends Error {
   override readonly name = 'OwnerNotFoundError'

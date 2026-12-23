@@ -1,4 +1,4 @@
-import { BusinessSlugTakenError, OwnerNotFoundError, validateNewBusiness } from '../../domain/business.ts'
+import { BusinessSlugTakenError, OwnerNotFoundError, OwnerUnverifiedError, validateNewBusiness } from '../../domain/business.ts'
 import { PlanNotFoundError, TenantNotFoundError } from '../../domain/plan.ts'
 import type { Principal } from '../../domain/principal.ts'
 import { TemplateNotFoundError } from '../../domain/template.ts'
@@ -23,6 +23,7 @@ export function makeBusinessUseCases(store: BusinessProvisioning, invitations: O
       if (created === 'slug_taken') throw new BusinessSlugTakenError()
       if (created === 'plan_not_found') throw new PlanNotFoundError('Unknown plan')
       if (created === 'template_not_found') throw new TemplateNotFoundError('Unknown template')
+      if (created === 'owner_unverified') throw new OwnerUnverifiedError()
       await invitations.invite({ owner: created.owner, businessName: business.name, justCreated: true })
       return { tenantId: created.tenantId, ownerEmail: created.owner.email, ownerHasPassword: created.owner.hasPassword }
     },

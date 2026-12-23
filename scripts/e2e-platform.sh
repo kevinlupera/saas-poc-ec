@@ -245,10 +245,15 @@ SETPW="{\"newPassword\":\"ownerpass1234\",\"token\":\"$ITOKEN\"}"
 expect "business: the owner sets a password" 200 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/reset-password" -H "$J" -H "$O" -d "$SETPW")"
 SIGNIN="{\"email\":\"$NEW_OWNER\",\"password\":\"ownerpass1234\"}"
 expect "business: and signs in" 200 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/sign-in/email" -H "$J" -H "$O" -d "$SIGNIN")"
+expect "business: the used link no longer works" 400 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/reset-password" -H "$J" -H "$O" -d "$SETPW")"
 R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SUP"); expect "business: soporte cannot email the owner again" 403 "$(echo "$R" | code)"
 R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SA"); expect "business: emailed again, now to sign in" "200 True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']")"
 expect "business: the email sent again does not say staff created it" 1 "$(mail_count_subject "$NEW_OWNER" "Tu acceso a")"
 R=$(call POST "/api/platform/tenants/nope-$S/owner-invitation" "$SA"); expect "business: unknown tenant" 404 "$(echo "$R" | code)"
+# An account nobody verified is not made owner; nothing is created.
+curl -s -m 30 -o /dev/null -X POST "$B/api/auth/sign-up/email" -H "$J" -H "$O" -d "{\"email\":\"unverified$S@t.co\",\"password\":\"password1234\",\"name\":\"x\"}"
+UNVERIFIED=$(biz "Otro $S" "biz5-$S" "unverified$S@t.co" barberia "$PLAN" 0)
+R=$(call POST /api/platform/tenants "$SA" "$UNVERIFIED"); expect "business: an unverified account is not made owner" "409 owner_unverified 0" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']") $($PSQL -c "SELECT count(*) FROM organization WHERE slug = 'biz5-$S'")"
 # An owner who already has an account, and a business that starts on trial.
 EXISTING=$(biz "Consultorio $S" "biz3-$S" "OWNER$S@t.co" consultorio "$PLAN" 1)
 R=$(call POST /api/platform/tenants "$SA" "$EXISTING"); expect "business: an existing account becomes owner" "201 True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']")"

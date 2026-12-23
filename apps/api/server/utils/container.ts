@@ -3,7 +3,7 @@
 // has no Nitro auto-imports and typechecks the same from api and web.
 import { betterAuthIdentity, createAuth, createNotifications, makeOwnerInvitations, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
 import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, makeBusinessUseCases, type TemplateContent } from '@saas/core'
-import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeBusinessProvisioning } from '@saas/db'
+import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeBusinessProvisioning, revokePasswordResetTokens } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -108,7 +108,7 @@ function build(rawConfig: unknown) {
       console.error(JSON.stringify({ level: 'error', msg: 'trial job step failed', tenantId, step, error: error instanceof Error ? error.message : String(error) })),
     ),
     /** SA-05: assisted business creation; the owner's link to set a password is Better Auth's reset link. */
-    businesses: makeBusinessUseCases(makeBusinessProvisioning(db), makeOwnerInvitations(auth, { sendEmail, webOrigin: cfg.webOrigin }), makeTrialStore(db)),
+    businesses: makeBusinessUseCases(makeBusinessProvisioning(db), makeOwnerInvitations(auth, { sendEmail, webOrigin: cfg.webOrigin, revokeEarlierLinks: (userId) => revokePasswordResetTokens(db, userId) }), makeTrialStore(db)),
     /** SA-14: the module catalog and which modules each business has on. */
     modules: makeModuleUseCases(makeModuleCatalog(db)),
     /** SA-03: for writes outside the tables Postgres guards (API keys are Better Auth rows). */

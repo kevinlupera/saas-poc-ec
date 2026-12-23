@@ -47,7 +47,16 @@ interface AuthContextLike {
  * as Better Auth stores its own), checked and consumed by its `/reset-password` endpoints. Sent at once, like Better
  * Auth's own emails, not through the notification queue: a live link must not sit in the queue's tables.
  */
-export function makeOwnerInvitations(auth: { $context: Promise<AuthContextLike> }, options: { sendEmail: SendEmail; webOrigin: string; now?: () => Date }) {
+export function makeOwnerInvitations(
+  auth: { $context: Promise<AuthContextLike> },
+  options: {
+    sendEmail: SendEmail
+    webOrigin: string
+    /** Deletes the user's earlier unused password links, so only the newest email works. */
+    revokeEarlierLinks: (userId: string) => Promise<void>
+    now?: () => Date
+  },
+) {
   const send = (message: ReturnType<typeof ownerInvitationEmail>) =>
     options.sendEmail(message).catch((error: unknown) => {
       // The failure kind only: never the link, token or recipient. Staff can send it again.
@@ -59,6 +68,7 @@ export function makeOwnerInvitations(auth: { $context: Promise<AuthContextLike> 
       let link: string
       try {
         const ctx = await auth.$context
+        await options.revokeEarlierLinks(owner.userId)
         const token = randomBytes(24).toString('base64url')
         const now = options.now?.() ?? new Date()
         await ctx.internalAdapter.createVerificationValue({

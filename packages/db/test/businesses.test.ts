@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import pg from 'pg'
-import { createDb, makeBusinessProvisioning, makePlanCatalog, type PlanTermsRow } from '../src/index.ts'
+import { createDb, makeBusinessProvisioning, makePlanCatalog, revokePasswordResetTokens, type PlanTermsRow } from '../src/index.ts'
 import { cleanupTenants } from './fixtures.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
@@ -102,15 +102,25 @@ test('an existing account, matched without case, becomes the owner; its password
   assert.equal(await businesses.firstOwner(`org-${randomUUID()}`), 'tenant_not_found')
 })
 
-test('an existing account nobody verified loses its password and sessions: only the mailed link lets anyone in', async () => {
+test('an existing account nobody verified is not made owner: nothing is created, the account is untouched', async () => {
   const userId = `u-${randomUUID()}`
   await owner.query('INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES ($1, $2, $3, false, now(), now())', [userId, 'Eve', `eve-${run}@example.test`])
   await owner.query("INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES ($1, $2, 'credential', $2, 'hash', now(), now())", [`a-${randomUUID()}`, userId])
-  await owner.query("INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id) VALUES ($1, now() + interval '1 day', $1, now(), now(), $2)", [`s-${randomUUID()}`, userId])
-  const r = created(await businesses.create(input({ slug: `biz4-${run}`, ownerEmail: `eve-${run}@example.test` })))
-  assert.deepEqual([r.owner.userId, r.owner.hasPassword], [userId, false])
-  const q = async (text: string) => (await owner.query(text, [userId])).rows
-  assert.deepEqual(await q('SELECT count(*)::int AS n FROM account WHERE user_id = $1'), [{ n: 0 }])
-  assert.deepEqual(await q('SELECT count(*)::int AS n FROM session WHERE user_id = $1'), [{ n: 0 }])
-  assert.deepEqual(await q('SELECT email_verified FROM "user" WHERE id = $1'), [{ email_verified: true }])
+  assert.equal(await businesses.create(input({ slug: `biz4-${run}`, ownerEmail: `eve-${run}@example.test` })), 'owner_unverified')
+  assert.deepEqual((await owner.query('SELECT count(*)::int AS n FROM organization WHERE slug = $1', [`biz4-${run}`])).rows, [{ n: 0 }])
+  assert.deepEqual((await owner.query('SELECT email_verified, (SELECT count(*)::int FROM account WHERE user_id = $1) AS accounts FROM "user" WHERE id = $1', [userId])).rows, [{ email_verified: false, accounts: 1 }])
+})
+
+test("revoking a user's password links deletes only their reset links", async () => {
+  const [a, b] = [`u-${randomUUID()}`, `u-${randomUUID()}`]
+  const add = (identifier: string, value: string) =>
+    owner.query("INSERT INTO verification (id, identifier, value, expires_at, created_at, updated_at) VALUES ($1, $2, $3, now() + interval '1 day', now(), now())", [randomUUID(), identifier, value])
+  await add(`reset-password:${run}-1`, a)
+  await add(`reset-password:${run}-2`, a)
+  await add(`reset-password:${run}-3`, b)
+  await add(`other:${run}`, a)
+  await revokePasswordResetTokens(app, a)
+  const { rows } = await owner.query('SELECT identifier FROM verification WHERE identifier LIKE $1 ORDER BY identifier', [`%${run}%`])
+  assert.deepEqual(rows.map((r) => r.identifier), [`other:${run}`, `reset-password:${run}-3`])
+  await owner.query('DELETE FROM verification WHERE identifier LIKE $1', [`%${run}%`])
 })

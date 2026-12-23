@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
-import { account, member, organization, session, user } from './auth-schema.ts'
+import { account, member, organization, user } from './auth-schema.ts'
 import type { Db } from './index.ts'
 import { plan, subscriptionEvent, tenantAccount, tenantSubscription, verticalTemplate, verticalTemplateVersion } from './platform-schema.ts'
 import { service } from './scheduling-schema.ts'
+import { withTenant } from './tenant.ts'
 
 const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
 
@@ -38,6 +39,9 @@ function sampleServices(content: unknown): { name: string; durationMin: number }
   })
 }
 
+/** Thrown inside the transaction to roll it back; `create` answers `'owner_unverified'`. */
+class UnverifiedOwnerSignal extends Error {}
+
 /** Driven adapter for the core `BusinessProvisioning` port (SA-05): Better Auth's organization tables and the platform's. */
 export function makeBusinessProvisioning(db: Db) {
   const ownerOf = async (q: Pick<Db, 'select'>, userId: string) => {
@@ -54,72 +58,74 @@ export function makeBusinessProvisioning(db: Db) {
     return row!
   }
 
-  return {
-    async create(input: NewBusinessRow): Promise<{ tenantId: string; owner: BusinessOwnerRow } | 'slug_taken' | 'plan_not_found' | 'template_not_found'> {
-      if (!isUuid(input.planId)) return 'plan_not_found'
-      return db.transaction(async (tx) => {
-        // Plan first, as plan changes lock it first: the same order, so no deadlock with them.
-        const [target] = await tx.select({ current: plan.currentVersionId }).from(plan).where(eq(plan.id, input.planId)).for('share')
-        if (!target?.current) return 'plan_not_found' as const
-        const [template] = await tx
-          .select({ versionId: verticalTemplateVersion.id, content: verticalTemplateVersion.content })
-          .from(verticalTemplate)
-          .innerJoin(verticalTemplateVersion, eq(verticalTemplateVersion.id, verticalTemplate.currentVersionId))
-          .where(eq(verticalTemplate.key, input.templateKey))
-        if (!template) return 'template_not_found' as const
+  /** One transaction; an unverified owner account rolls it back with `UnverifiedOwnerSignal`. */
+  const createIn = (input: NewBusinessRow) =>
+    db.transaction(async (tx) => {
+      // Plan first, as plan changes lock it first: the same order, so no deadlock with them.
+      const [target] = await tx.select({ current: plan.currentVersionId }).from(plan).where(eq(plan.id, input.planId)).for('share')
+      if (!target?.current) return 'plan_not_found' as const
+      const [template] = await tx
+        .select({ versionId: verticalTemplateVersion.id, content: verticalTemplateVersion.content })
+        .from(verticalTemplate)
+        .innerJoin(verticalTemplateVersion, eq(verticalTemplateVersion.id, verticalTemplate.currentVersionId))
+        .where(eq(verticalTemplate.key, input.templateKey))
+      if (!template) return 'template_not_found' as const
 
-        const tenantId = randomUUID()
-        const [org] = await tx
-          .insert(organization)
-          .values({ id: tenantId, name: input.name, slug: input.slug, createdAt: new Date() })
-          .onConflictDoNothing({ target: organization.slug })
-          .returning({ id: organization.id })
-        if (!org) return 'slug_taken' as const
+      const tenantId = randomUUID()
+      const [org] = await tx
+        .insert(organization)
+        .values({ id: tenantId, name: input.name, slug: input.slug, createdAt: new Date() })
+        .onConflictDoNothing({ target: organization.slug })
+        .returning({ id: organization.id })
+      if (!org) return 'slug_taken' as const
 
-        // The owner: the account with that email, or a new one. It is created verified, because its first password
-        // comes from the link mailed to that address, which proves it. Unique email: a concurrent sign-up wins and is used.
-        // Matched without case, as Better Auth stores emails lowercased but older rows may not be.
-        const findOwner = () =>
-          tx.select({ id: user.id, verified: user.emailVerified }).from(user).where(eq(sql`lower(${user.email})`, input.ownerEmail)).limit(1).for('update')
-        if (!(await findOwner()).length) {
-          await tx.insert(user).values({ id: randomUUID(), name: input.ownerName, email: input.ownerEmail, emailVerified: true }).onConflictDoNothing({ target: user.email })
-        }
-        // Read again whichever way: a sign-up that won the race above made an unverified account, checked below too.
-        const [ownerRow] = await findOwner()
-        if (!ownerRow!.verified) {
-          // An account nobody proved the address of: whoever signed it up may not be the customer, and would sign in
-          // as owner once the customer clicks a verification email. Its password and sessions go; the link mailed to
-          // the address is then the only way in, so only the inbox's owner gets in.
-          await tx.delete(account).where(and(eq(account.userId, ownerRow!.id), eq(account.providerId, 'credential')))
-          await tx.delete(session).where(eq(session.userId, ownerRow!.id))
-          await tx.update(user).set({ emailVerified: true }).where(eq(user.id, ownerRow!.id))
-        }
-        await tx.insert(member).values({ id: randomUUID(), organizationId: tenantId, userId: ownerRow!.id, role: 'owner', createdAt: new Date() })
+      // The owner: the account with that email, or a new one. It is created verified, because its first password
+      // comes from the link mailed to that address, which proves it. Unique email: a concurrent sign-up wins and is used.
+      // Matched without case, as Better Auth stores emails lowercased but older rows may not be.
+      const findOwner = () =>
+        tx.select({ id: user.id, verified: user.emailVerified }).from(user).where(eq(sql`lower(${user.email})`, input.ownerEmail)).limit(1).for('update')
+      if (!(await findOwner()).length) {
+        await tx.insert(user).values({ id: randomUUID(), name: input.ownerName, email: input.ownerEmail, emailVerified: true }).onConflictDoNothing({ target: user.email })
+      }
+      // Read again whichever way: a sign-up that won the race above made an unverified account, checked below too.
+      const [ownerRow] = await findOwner()
+      // An account nobody proved the address of: whoever signed it up may not be the customer (with a password, a
+      // social login, tokens...) and would own the business once the customer clicks a verification email. Refused
+      // whole (the transaction rolls back): the owner verifies it by signing in, or staff use another address.
+      if (!ownerRow!.verified) throw new UnverifiedOwnerSignal()
+      await tx.insert(member).values({ id: randomUUID(), organizationId: tenantId, userId: ownerRow!.id, role: 'owner', createdAt: new Date() })
 
-        await tx.insert(tenantAccount).values({
-          organizationId: tenantId,
-          vertical: input.templateKey,
-          templateVersionId: template.versionId,
-          trialStartedAt: input.trialEndsAt ? sql`now()` : null,
-        })
-        await tx.insert(tenantSubscription).values({
-          organizationId: tenantId,
-          planVersionId: target.current,
-          status: input.trialEndsAt ? 'trial' : 'active',
-          trialEndsAt: input.trialEndsAt,
-        })
-        const reason = input.trialEndsAt ? `Alta asistida, prueba hasta ${input.trialEndsAt.toISOString().slice(0, 10)}: ${input.reason}` : `Alta asistida: ${input.reason}`
-        await tx.insert(subscriptionEvent).values({ organizationId: tenantId, kind: 'assigned', fromPlanVersionId: null, toPlanVersionId: target.current, actorId: input.actorId, reason: reason.slice(0, 500) })
-
-        // The template's sample services, copied into the business's own catalog: the template is only a starting
-        // point (a new template version never changes them). Business rows: written as this tenant, under its RLS.
-        const services = sampleServices(template.content)
-        if (services.length) {
-          await tx.execute(sql`select set_config('app.tenant_id', ${tenantId}, true)`)
-          await tx.insert(service).values(services.map((s) => ({ tenantId, name: s.name, durationMin: s.durationMin })))
-        }
-        return { tenantId, owner: await ownerOf(tx, ownerRow!.id) }
+      await tx.insert(tenantAccount).values({
+        organizationId: tenantId,
+        vertical: input.templateKey,
+        templateVersionId: template.versionId,
+        trialStartedAt: input.trialEndsAt ? sql`now()` : null,
       })
+      await tx.insert(tenantSubscription).values({
+        organizationId: tenantId,
+        planVersionId: target.current,
+        status: input.trialEndsAt ? 'trial' : 'active',
+        trialEndsAt: input.trialEndsAt,
+      })
+      const reason = input.trialEndsAt ? `Alta asistida, prueba hasta ${input.trialEndsAt.toISOString().slice(0, 10)}: ${input.reason}` : `Alta asistida: ${input.reason}`
+      await tx.insert(subscriptionEvent).values({ organizationId: tenantId, kind: 'assigned', fromPlanVersionId: null, toPlanVersionId: target.current, actorId: input.actorId, reason: reason.slice(0, 500) })
+
+      // The template's sample services, copied into the business's own catalog: the template is only a starting
+      // point (a new template version never changes them). Business rows: written as this tenant, under its RLS.
+      const services = sampleServices(template.content)
+      if (services.length) await withTenant(tx, tenantId, (t) => t.insert(service).values(services.map((s) => ({ tenantId, name: s.name, durationMin: s.durationMin }))))
+      return { tenantId, owner: await ownerOf(tx, ownerRow!.id) }
+    })
+
+  return {
+    async create(input: NewBusinessRow): Promise<{ tenantId: string; owner: BusinessOwnerRow } | 'slug_taken' | 'plan_not_found' | 'template_not_found' | 'owner_unverified'> {
+      if (!isUuid(input.planId)) return 'plan_not_found'
+      try {
+        return await createIn(input)
+      } catch (e) {
+        if (e instanceof UnverifiedOwnerSignal) return 'owner_unverified'
+        throw e
+      }
     },
 
     async firstOwner(tenantId: string): Promise<{ owner: BusinessOwnerRow | null; businessName: string } | 'tenant_not_found'> {

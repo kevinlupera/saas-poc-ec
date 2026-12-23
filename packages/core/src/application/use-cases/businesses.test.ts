@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BusinessSlugTakenError, OwnerNotFoundError } from '../../domain/business.ts'
+import { BusinessSlugTakenError, OwnerNotFoundError, OwnerUnverifiedError } from '../../domain/business.ts'
 import { PlanNotFoundError, TenantNotFoundError } from '../../domain/plan.ts'
 import { resolvePlatformAccess } from '../../domain/platform.ts'
 import type { Principal } from '../../domain/principal.ts'
@@ -55,7 +55,7 @@ test('create: on the plan, or on it as a trial for the policy days; then the own
 })
 
 test('create: a taken slug, an unknown plan or template is named, and nobody is invited', async () => {
-  for (const [result, error] of [['slug_taken', BusinessSlugTakenError], ['plan_not_found', PlanNotFoundError], ['template_not_found', TemplateNotFoundError]] as const) {
+  for (const [result, error] of [['slug_taken', BusinessSlugTakenError], ['plan_not_found', PlanNotFoundError], ['template_not_found', TemplateNotFoundError], ['owner_unverified', OwnerUnverifiedError]] as const) {
     const { uc, invited } = setup({ create: async () => result })
     await assert.rejects(uc.create(staff('superadmin'), input), error)
     assert.deepEqual(invited, [])

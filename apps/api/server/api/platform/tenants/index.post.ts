@@ -48,7 +48,7 @@ defineRouteMeta({
       401: { description: 'No valid session' },
       403: { description: 'Not a superadmin, or no verified second factor' },
       404: { description: 'No such plan or template' },
-      409: { description: '`slug_taken`' },
+      409: { description: '`slug_taken`, or `owner_unverified`: the email has an account that was never verified (the owner verifies it by signing in, or use another email); nothing is created' },
     },
   },
 })
