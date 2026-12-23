@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import type { PlanView, TenantDetailView } from '@saas/shared'
 import { LoaderCircle } from 'lucide-vue-next'
-import { limitText, memberRoleLabel, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
+import { limitText, memberRoleLabel, ownerEmailUncertainAdvice, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 
 // SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route) and
 // suspend or reactivate it (SA-03), and start its one trial (SA-08); the API enforces the same rule.
 const props = defineProps<{ tenantId: string; canManage: boolean }>()
-const emit = defineEmits<{ close: []; changed: [] }>()
+const emit = defineEmits<{ close: []; changed: []; invited: [] }>()
 const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction()
 const detail = ref<TenantDetailView | null>(null)
@@ -37,8 +37,29 @@ const onPaidPlan = computed(() => {
 })
 const trialPlanId = ref('')
 const trialReason = ref('')
+// SA-05: the owner's email again (a link to set a password, or to sign in), for one that did not arrive.
+const inviteAction = usePlatformAction('Este negocio no tiene dueño a quien escribir.')
+async function resendInvitation() {
+  notice.value = ''
+  invalid.value = ''
+  error.value = ''
+  statusAction.error.value = ''
+  trialAction.error.value = ''
+  await inviteAction.run(async () => {
+    const sent = await $api(`/api/platform/tenants/${props.tenantId}/owner-invitation`, { method: 'POST' })
+    // A note from the creation about the first email is outdated once this one has an answer. Without an answer (no
+    // connection, an error page) the note stays, since what became of this email is unknown.
+    emit('invited')
+    if (sent.email === 'failed') return void (inviteAction.error.value = `No pudimos enviar el email a ${sent.ownerEmail}. Inténtalo de nuevo en un momento.`)
+    if (sent.email === 'uncertain')
+      return void (inviteAction.error.value = `El servicio de correo no confirmó el email a ${sent.ownerEmail}: puede llegar igual. ${ownerEmailUncertainAdvice(sent.ownerHasPassword)}`)
+    notice.value = sent.ownerHasPassword
+      ? `Enviamos a ${sent.ownerEmail} un email para iniciar sesión: ya tiene contraseña.`
+      : `Enviamos a ${sent.ownerEmail} un nuevo enlace para crear su contraseña (vence en 7 días).`
+  })
+}
 // One change at a time: the plan and status forms share `saving`, which keeps the detail open until the list is refreshed.
-const busy = computed(() => pending.value || statusAction.pending.value || trialAction.pending.value)
+const busy = computed(() => pending.value || statusAction.pending.value || trialAction.pending.value || inviteAction.pending.value)
 // Saving a plan change (not the first load): closing then would drop the list refresh that follows the change.
 const saving = ref(false)
 const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
@@ -63,6 +84,7 @@ async function changePlan() {
   error.value = ''
   statusAction.error.value = ''
   trialAction.error.value = ''
+  inviteAction.error.value = ''
   if (!planId.value || !reason.value.trim()) {
     invalid.value = 'Elige un plan y escribe el motivo del cambio.'
     return
@@ -96,6 +118,7 @@ async function changeStatus(action: 'suspension' | 'reactivation') {
   error.value = ''
   statusAction.error.value = ''
   trialAction.error.value = ''
+  inviteAction.error.value = ''
   if (!statusReason.value.trim()) {
     invalid.value = action === 'suspension' ? 'Escribe el motivo de la suspensión.' : 'Escribe el motivo de la reactivación.'
     return
@@ -142,6 +165,7 @@ async function startTrial() {
   error.value = ''
   statusAction.error.value = ''
   trialAction.error.value = ''
+  inviteAction.error.value = ''
   if (!trialPlanId.value || !trialReason.value.trim()) {
     invalid.value = 'Elige el plan de la prueba y escribe el motivo.'
     return
@@ -236,6 +260,10 @@ onMounted(async () => {
           <li v-for="m in detail.staff" :key="m.userId"><span class="font-medium">{{ m.name }}</span> · <span class="break-all">{{ m.email }}</span> · {{ memberRoleLabel(m.role) }}</li>
           <li v-if="!detail.staff.length" class="text-muted-foreground">Sin miembros.</li>
         </ul>
+        <Button v-if="props.canManage && detail.staff.some((m) => m.role === 'owner')" variant="outline" size="sm" :disabled="busy" @click="resendInvitation">
+          Enviar de nuevo el email al dueño
+        </Button>
+        <AuthMessage v-if="inviteAction.error.value" error>{{ inviteAction.error.value }}</AuthMessage>
       </div>
 
       <div class="space-y-2">

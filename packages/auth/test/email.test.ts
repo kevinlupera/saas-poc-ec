@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DeliveryUncertainError } from '@saas/core'
-import { resendSender, smtpSender } from '../src/adapters/email.ts'
+import { resendSender, smtpMayHaveDelivered, smtpSender } from '../src/adapters/email.ts'
 
 const message = { to: 'ana@example.com', subject: 'Verifica tu email', text: 'link', html: '<p>link</p>' }
 
@@ -47,14 +47,28 @@ test('a request that times out is an uncertain delivery: Resend may still send i
   await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), DeliveryUncertainError)
 })
 
-test('a network error before any answer stays a plain failure', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => {
-    throw new TypeError('fetch failed')
-  })
+test('a failure to connect stays a plain failure; a connection lost once the request went out is uncertain', async (t) => {
+  const failWith = (code: string) => t.mock.method(globalThis, 'fetch', async () => Promise.reject(new TypeError('fetch failed', { cause: { code } })))
+  failWith('ECONNREFUSED')
   await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), (error: Error) => {
     assert.equal(error instanceof DeliveryUncertainError, false)
     return true
   })
+  t.mock.restoreAll()
+  failWith('CERT_HAS_EXPIRED')
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), (error: Error) => !(error instanceof DeliveryUncertainError))
+  t.mock.restoreAll()
+  // A key fetch cannot put in a header (no network cause): nothing went out.
+  t.mock.method(globalThis, 'fetch', async () => Promise.reject(new TypeError('Cannot convert argument to a ByteString')))
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), (error: Error) => !(error instanceof DeliveryUncertainError))
+  t.mock.restoreAll()
+  failWith('ECONNRESET')
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), DeliveryUncertainError)
+})
+
+test('a 5xx from Resend is uncertain: it may have taken the email before failing', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 502 }))
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message, { idempotencyKey: 'k' }), DeliveryUncertainError)
 })
 
 test('D8: an SMTP server that never answers is given up on, so a send cannot outlive the worker lease', { timeout: 5_000 }, async () => {
@@ -138,4 +152,87 @@ test('existing account notice links to sign-in and escapes it in HTML', async ()
   assert.equal(mail.to, 'ana@example.com')
   assert.match(mail.text, /http:\/\/a"<b>\/login/)
   assert.match(mail.html, /href="http:\/\/a&quot;&lt;b&gt;\/login"/)
+})
+
+test('SMTP: only a cut or timeout after the message was handed over is uncertain', () => {
+  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', command: 'CONN' }, false), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'EMESSAGE', command: 'DATA', responseCode: 554 }, true), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', timeoutType: 'SOCKET_TIMEOUT', command: 'CONN' }, true), true)
+  assert.equal(smtpMayHaveDelivered({ code: 'ECONNECTION', command: 'CONN' }, true), true)
+})
+
+/** A scripted SMTP server: greets, accepts the envelope, then does `atData` once DATA comes (or `atEhlo` before). */
+async function fakeSmtp(script: { atEhlo?: 'close'; atData: 'close-after-body' | 'refuse'; pipeliningCutAtMail?: boolean; pipelining?: boolean; dataReply?: string }) {
+  const { createServer } = await import('node:net')
+  const server = createServer((socket) => {
+    let inBody = false
+    socket.write('220 fake ESMTP\r\n')
+    socket.on('data', (chunk) => {
+      const text = chunk.toString()
+      if (inBody) {
+        if (text.includes('\r\n.\r\n')) socket.destroy() // the message arrived; the answer never comes
+        return
+      }
+      for (const line of text.split('\r\n').filter(Boolean)) {
+        if (/^(EHLO|HELO)/i.test(line)) {
+          if (script.atEhlo === 'close') return void socket.destroy()
+          socket.write(script.pipeliningCutAtMail || script.pipelining ? '250-fake\r\n250 PIPELINING\r\n' : '250 fake\r\n')
+        } else if (/^MAIL/i.test(line) && script.pipeliningCutAtMail) return void socket.destroy() // MAIL, RCPT and DATA came together
+        else if (/^(MAIL|RCPT)/i.test(line)) socket.write('250 ok\r\n')
+        else if (/^DATA/i.test(line)) {
+          if (script.atData === 'refuse') socket.write('554 no\r\n')
+          else {
+            inBody = true
+            socket.write(`${script.dataReply ?? '354 go'}\r\n`)
+          }
+        } else if (/^QUIT/i.test(line)) socket.end('221 bye\r\n')
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return { port: (server.address() as { port: number }).port, close: () => new Promise((r) => server.close(r)) }
+}
+
+test('SMTP against a real socket: a cut after the message is uncertain; a cut before it or a refusal is not', { timeout: 10_000 }, async () => {
+  const send = (port: number) => smtpSender({ host: '127.0.0.1', port, from: 'a@b.co', timeoutMs: 2_000 })(message)
+  const afterBody = await fakeSmtp({ atData: 'close-after-body' })
+  await assert.rejects(send(afterBody.port), DeliveryUncertainError)
+  await afterBody.close()
+  const beforeMessage = await fakeSmtp({ atEhlo: 'close', atData: 'refuse' })
+  await assert.rejects(send(beforeMessage.port), (e) => !(e instanceof DeliveryUncertainError))
+  await beforeMessage.close()
+  // Some servers answer DATA with 250, and nodemailer sends the body all the same.
+  const answers250 = await fakeSmtp({ atData: 'close-after-body', dataReply: '250 send it' })
+  await assert.rejects(send(answers250.port), DeliveryUncertainError)
+  await answers250.close()
+  // With PIPELINING each answer still goes to its command: the 354 is DATA's, after the envelope's.
+  const pipelinedBody = await fakeSmtp({ atData: 'close-after-body', pipelining: true })
+  await assert.rejects(send(pipelinedBody.port), DeliveryUncertainError)
+  await pipelinedBody.close()
+  const pipelined = await fakeSmtp({ atData: 'close-after-body', pipeliningCutAtMail: true })
+  await assert.rejects(send(pipelined.port), (e) => !(e instanceof DeliveryUncertainError))
+  await pipelined.close()
+  const refused = await fakeSmtp({ atData: 'refuse' })
+  await assert.rejects(send(refused.port), (e) => !(e instanceof DeliveryUncertainError) && /554/.test((e as Error).message))
+  await refused.close()
+})
+
+test('SMTP: a deadline cuts the whole send off, even while the server keeps the connection busy', { timeout: 5_000 }, async () => {
+  const { createServer } = await import('node:net')
+  const timers: NodeJS.Timeout[] = []
+  const drip = createServer((socket) => {
+    // A greeting that never ends: each line resets the idle timer, the greeting timer is far away.
+    timers.push(setInterval(() => socket.write('220-still greeting\r\n'), 50))
+    socket.on('error', () => {})
+  })
+  await new Promise<void>((resolve) => drip.listen(0, '127.0.0.1', resolve))
+  try {
+    const port = (drip.address() as { port: number }).port
+    const started = Date.now()
+    await assert.rejects(smtpSender({ host: '127.0.0.1', port, from: 'a@b.co', timeoutMs: 4_000, deadlineMs: 300 })(message), (e) => !(e instanceof DeliveryUncertainError))
+    assert.ok(Date.now() - started < 2_000)
+  } finally {
+    for (const t of timers) clearInterval(t)
+    drip.close()
+  }
 })

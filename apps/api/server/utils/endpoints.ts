@@ -6,6 +6,9 @@ import {
   ForbiddenError,
   type BookAppointment,
   type DefaultMessageUseCases,
+  type BusinessUseCases,
+  type Provider,
+  type ProviderUseCases,
   type StoredTrialPolicy,
   type TrialRunResult,
   type TrialUseCases,
@@ -32,6 +35,13 @@ import type {
   BookingConflict,
   CreateModuleRequest,
   DefaultMessageChangeView,
+  CreateBusinessRequest,
+  ProviderChangeView,
+  ProviderRequest,
+  ProviderTestResultView,
+  ProviderView,
+  CreatedBusinessView,
+  OwnerInvitationView,
   StartTrialRequest,
   StartedTrial,
   TrialPolicyView,
@@ -254,3 +264,25 @@ export async function startTrial(trials: TrialUseCases, principal: Principal, te
 }
 
 export const runTrials = (trials: TrialUseCases, principal: Principal): Promise<TrialRunResultView> => trials.run(principal) satisfies Promise<TrialRunResult>
+
+// SA-05: assisted business creation.
+export const createBusiness = (businesses: BusinessUseCases, principal: Principal, body: CreateBusinessRequest): Promise<CreatedBusinessView> => businesses.create(principal, body)
+
+export const resendOwnerInvitation = (businesses: BusinessUseCases, principal: Principal, tenantId: string): Promise<OwnerInvitationView> =>
+  businesses.resendInvitation(principal, tenantId)
+
+// SA-17: global providers. Never a secret: hints only.
+const providerView = (p: Provider): ProviderView => ({ ...p, updatedAt: p.updatedAt.toISOString() })
+
+export const listProviders = async (providers: ProviderUseCases, principal: Principal): Promise<ProviderView[]> => (await providers.list(principal)).map(providerView)
+
+export const createProvider = async (providers: ProviderUseCases, principal: Principal, body: ProviderRequest): Promise<ProviderView> =>
+  providerView(await providers.create(principal, body))
+
+export const updateProvider = async (providers: ProviderUseCases, principal: Principal, id: string, body: ProviderRequest): Promise<ProviderView> =>
+  providerView(await providers.update(principal, id, body))
+
+export const providerHistory = async (providers: ProviderUseCases, principal: Principal, id: string): Promise<ProviderChangeView[]> =>
+  (await providers.history(principal, id)).map((c) => ({ ...c, at: c.at.toISOString() }))
+
+export const testProvider = (providers: ProviderUseCases, principal: Principal, id: string, body: { to: string }): Promise<ProviderTestResultView> => providers.test(principal, id, body)
