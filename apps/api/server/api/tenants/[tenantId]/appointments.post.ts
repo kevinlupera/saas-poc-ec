@@ -118,12 +118,12 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201)
     return booked
   } catch (e) {
-    // Same top-level shape as the 409: which limit, so the panel can offer an upgrade (SA-07).
     // The tenant is suspended (SA-03): read-only until staff reactivate it.
     if (e instanceof TenantSuspendedError) {
       setResponseStatus(event, 423)
       return tenantSuspended(e)
     }
+    // Same top-level shape as the 409: which limit, so the panel can offer an upgrade (SA-07).
     if (e instanceof PlanLimitReachedError) {
       setResponseStatus(event, 402)
       return planLimitReached(e)

@@ -23,7 +23,8 @@ CREATE TRIGGER tenant_status_event_no_truncate BEFORE TRUNCATE ON "tenant_status
 -- before the suspension or waits for it and then sees it (READ COMMITTED reads after the lock). Notification tables are
 -- left out: messages already queued keep their delivery state. The error is `23514` with constraint `tenant_suspended`.
 -- One exception: removing a user sets `professional.user_id` to NULL (ON DELETE SET NULL), and a suspension must not
--- block deleting a user, so an UPDATE whose only change is that is allowed.
+-- block deleting a user, so that cascade is allowed: an UPDATE whose only change is that, run by the foreign key's
+-- own trigger (`pg_trigger_depth() > 1`). The same UPDATE sent directly is refused like any other write.
 -- Trigger names start with `<table>_0_` on purpose: Postgres fires BEFORE triggers in name order, and the suspension
 -- must answer before the plan limits (`<table>_plan_limit`), so a suspended tenant at its limit reads as suspended.
 CREATE OR REPLACE FUNCTION tenant_writable_check() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -31,7 +32,7 @@ DECLARE
   tenant text := CASE WHEN TG_OP = 'DELETE' THEN OLD.tenant_id ELSE NEW.tenant_id END;
 BEGIN
   -- Through jsonb: OLD and NEW of other tables have no user_id field, and PL/pgSQL does not short-circuit field access.
-  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'professional' THEN
+  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'professional' AND pg_trigger_depth() > 1 THEN
     IF to_jsonb(OLD) ->> 'user_id' IS NOT NULL AND to_jsonb(NEW) ->> 'user_id' IS NULL
        AND to_jsonb(NEW) - 'user_id' = to_jsonb(OLD) - 'user_id' THEN
       RETURN NEW;

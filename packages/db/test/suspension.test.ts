@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { count, eq, sql } from 'drizzle-orm'
 import pg from 'pg'
-import { createDb, makeBookingRepository, makeTenantAdmin, schema, withTenant } from '../src/index.ts'
+import { createDb, isTenantSuspendedError, makeBookingRepository, makeTenantAdmin, schema, withTenant } from '../src/index.ts'
 import { cleanupTenants, seedAgenda } from './fixtures.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
@@ -161,6 +161,8 @@ test('removing a user linked to a professional of a suspended tenant still works
   await owner.query('INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES ($1, $2, $3, true, now(), now())', [userId, 'P', `${userId}@example.test`])
   const agenda = await seedAgenda(app, t, { userId })
   await admin.suspend(t, { actorId: 's', reason: 'abuse' })
+  // Only the foreign key's cascade gets through: the same change sent directly is refused.
+  await assert.rejects(withTenant(app, t, (tx) => tx.update(schema.professional).set({ userId: null }).where(eq(schema.professional.id, agenda.professionalId))), suspended)
   await owner.query('DELETE FROM "user" WHERE id = $1', [userId])
   const pro = await withTenant(app, t, (tx) => tx.select({ userId: schema.professional.userId, name: schema.professional.name }).from(schema.professional).where(eq(schema.professional.id, agenda.professionalId)))
   assert.deepEqual(pro, [{ userId: null, name: 'Ana' }])
@@ -173,8 +175,10 @@ test('a suspended tenant gets no new API key, by any endpoint', async () => {
   await admin.suspend(t, { actorId: 's', reason: 'abuse' })
   await assert.rejects(
     owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'default', $2, $3, now(), now())", [randomUUID(), randomUUID(), t]),
-    (e: unknown) => (e as { code?: string; constraint?: string }).code === '23514' && (e as { constraint?: string }).constraint === 'tenant_suspended',
+    // Better Auth wraps the pg error; the API maps it to 423 through `isTenantSuspendedError`.
+    (e: unknown) => isTenantSuspendedError(e) && isTenantSuspendedError(new Error('wrapped', { cause: e })),
   )
+  assert.equal(isTenantSuspendedError(new Error('other')), false)
 })
 
 test('unknown tenants are reported', async () => {

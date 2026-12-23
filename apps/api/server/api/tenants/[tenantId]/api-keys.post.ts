@@ -39,7 +39,7 @@ defineRouteMeta({
 import { GRANTABLE_SCOPES, SCOPE_RESOURCE, TenantSuspendedError, type Action } from '@saas/core'
 import { API_KEY_CONFIG } from '@saas/auth'
 import { z } from 'zod'
-import { getContainer } from '../../../utils/container'
+import { getContainer, isTenantSuspendedError } from '../../../utils/container'
 import { tenantSuspended } from '../../../utils/endpoints'
 import { assertAllowed, requireAccess } from '../../../utils/principal'
 
@@ -61,7 +61,8 @@ export default defineEventHandler(async (event) => {
   // Nobody can hand out more than they hold.
   for (const scope of body.scopes) assertAllowed(config, principal, scope, tenantId)
 
-  // A suspended business is read-only (SA-03). Keys are Better Auth rows, outside the tables Postgres guards.
+  // A suspended business is read-only (SA-03). Postgres refuses the key insert too (`apikey_tenant_writable_check`);
+  // this check answers early, and the catch below covers a suspension that lands in between.
   if (await getContainer(config).tenantSuspended(tenantId)) {
     setResponseStatus(event, 423)
     return tenantSuspended(new TenantSuspendedError())
@@ -69,13 +70,19 @@ export default defineEventHandler(async (event) => {
 
   // No `headers` on purpose: Better Auth treats a call with headers as client-originated and
   // rejects `permissions`. `userId` names the creator; Better Auth re-checks their org permission.
-  return getContainer(config).auth.api.createApiKey({
-    body: {
-      userId: principal.id,
-      configId: API_KEY_CONFIG,
-      organizationId: tenantId,
-      name: body.name,
-      permissions: { [SCOPE_RESOURCE]: body.scopes },
-    },
-  })
+  try {
+    return await getContainer(config).auth.api.createApiKey({
+      body: {
+        userId: principal.id,
+        configId: API_KEY_CONFIG,
+        organizationId: tenantId,
+        name: body.name,
+        permissions: { [SCOPE_RESOURCE]: body.scopes },
+      },
+    })
+  } catch (e) {
+    if (!isTenantSuspendedError(e)) throw e
+    setResponseStatus(event, 423)
+    return tenantSuspended(new TenantSuspendedError())
+  }
 })

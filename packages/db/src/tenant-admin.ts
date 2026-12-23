@@ -338,3 +338,15 @@ export async function isTenantSuspended(db: Db, tenantId: string): Promise<boole
   const [row] = await db.select({ suspendedAt: tenantAccount.suspendedAt }).from(tenantAccount).where(eq(tenantAccount.organizationId, tenantId))
   return Boolean(row?.suspendedAt)
 }
+
+/**
+ * Whether an error is the suspension refusal (`23514`, constraint `tenant_suspended`), raised by Postgres for a write
+ * of a suspended tenant. Looks through `cause`, because Drizzle and Better Auth wrap the pg error.
+ */
+export function isTenantSuspendedError(e: unknown): boolean {
+  for (let err = e as { code?: unknown; constraint?: unknown; cause?: unknown } | undefined, depth = 0; err && depth < 5; depth++) {
+    if (err.code === '23514' && err.constraint === 'tenant_suspended') return true
+    err = err.cause as typeof err
+  }
+  return false
+}

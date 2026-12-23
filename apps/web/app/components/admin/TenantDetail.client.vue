@@ -87,7 +87,10 @@ async function changeStatus(action: 'suspension' | 'reactivation') {
     saving.value = false
   }
   if (!done) {
-    // Show the status as it is now (e.g. after a 409), so the button offers what is still possible.
+    // Show the status as it is now (e.g. after a 409), so the button offers what is still possible. The reason was
+    // written for the action that failed, so it is cleared rather than sent with the opposite one; the list is refreshed too.
+    statusReason.value = ''
+    emit('changed')
     await load().catch(() => {})
     return
   }

@@ -56,6 +56,9 @@ const resolve = (env: Env) => ({ clientIpHeader, resendApiKey, emailFrom, smtpHo
 })
 
 /** Validates runtime config. Error names the offending keys only, never their values. */
+/** A pg error raised for a write of a suspended tenant (SA-03), also when wrapped. */
+export { isTenantSuspendedError } from '@saas/db'
+
 export function parseConfig(rawConfig: unknown, env: Env = { production: process.env.NODE_ENV === 'production' }) {
   const result = ConfigSchema.superRefine(rules(env)).transform(resolve(env)).safeParse(rawConfig)
   if (result.success) return result.data
