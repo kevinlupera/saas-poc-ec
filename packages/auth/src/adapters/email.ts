@@ -40,8 +40,9 @@ export function resendSender({ apiKey, from }: { apiKey: string; from: string })
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') throw new DeliveryUncertainError(`Resend did not answer in ${RESEND_TIMEOUT_MS / 1000}s`)
       const cause = (error as { cause?: { code?: unknown } })?.cause?.code
-      if (typeof cause === 'string' && NEVER_CONNECTED.has(cause)) throw error
-      throw new DeliveryUncertainError(`Resend did not answer: the connection was lost${typeof cause === 'string' ? ` (${cause})` : ''}`)
+      // No network cause (a malformed header, say) or a failure to connect: the request never went out.
+      if (typeof cause !== 'string' || NEVER_CONNECTED.has(cause) || /^(CERT_|ERR_TLS_|ERR_SSL_)|SELF_SIGNED|UNABLE_TO_/.test(cause)) throw error
+      throw new DeliveryUncertainError(`Resend did not answer: the connection was lost (${cause})`)
     }
     // Status only: the body may echo the recipient.
     if (response.status === 409 || response.status >= 500) throw new DeliveryUncertainError(`Resend did not confirm the email: HTTP ${response.status}`)

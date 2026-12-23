@@ -55,6 +55,13 @@ test('a failure to connect stays a plain failure; a connection lost once the req
     return true
   })
   t.mock.restoreAll()
+  failWith('CERT_HAS_EXPIRED')
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), (error: Error) => !(error instanceof DeliveryUncertainError))
+  t.mock.restoreAll()
+  // A key fetch cannot put in a header (no network cause): nothing went out.
+  t.mock.method(globalThis, 'fetch', async () => Promise.reject(new TypeError('Cannot convert argument to a ByteString')))
+  await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), (error: Error) => !(error instanceof DeliveryUncertainError))
+  t.mock.restoreAll()
   failWith('ECONNRESET')
   await assert.rejects(resendSender({ apiKey: 're_secret', from: 'a@b.co' })(message), DeliveryUncertainError)
 })

@@ -71,20 +71,22 @@ export function makeProviderRegistry<K extends string = string>(
     }
   }
   const full = { id: platformProvider.id, kind: platformProvider.kind, channel: platformProvider.channel, name: platformProvider.name, settings: platformProvider.settings, secrets: platformProvider.secrets }
-  const readable = async (channel: Channel, enabled: boolean) => {
+  /** Every readable provider of a channel, in order, split by whether it is on: one query, so one consistent view. */
+  const readable = async (channel: Channel) => {
     const rows = await db
-      .select(full)
+      .select({ ...full, enabled: platformProvider.enabled })
       .from(platformProvider)
-      .where(and(eq(platformProvider.channel, channel), eq(platformProvider.enabled, enabled)))
+      .where(eq(platformProvider.channel, channel))
       .orderBy(asc(platformProvider.priority), asc(platformProvider.name), asc(platformProvider.id))
-    return rows.flatMap((row) => {
+    const out = { enabled: [] as ReturnType<typeof opened>[], disabled: [] as ReturnType<typeof opened>[] }
+    for (const row of rows) {
       try {
-        return [opened(row)]
+        out[row.enabled ? 'enabled' : 'disabled'].push(opened(row))
       } catch {
         onUnreadable(row.id)
-        return []
       }
-    })
+    }
+    return out
   }
 
   return {
@@ -177,12 +179,15 @@ export function makeProviderRegistry<K extends string = string>(
     },
 
     async enabledWithSecrets(channel: Channel) {
-      return readable(channel, true)
+      return (await readable(channel)).enabled
     },
 
-    /** The turned-off providers of a channel, decrypted: only for messages already pinned to one of them. */
-    async disabledWithSecrets(channel: Channel) {
-      return readable(channel, false)
+    /**
+     * The sending view of a channel, decrypted: the enabled providers in order, and the turned-off ones, only for
+     * messages already pinned to one of them.
+     */
+    async channelWithSecrets(channel: Channel) {
+      return readable(channel)
     },
   }
 }

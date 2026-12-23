@@ -70,6 +70,8 @@ export class ProviderNotTestableError extends Error {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+const HEADER_SECRETS = ['apiKey', 'accessToken', 'authToken', 'accessKeyId', 'secretAccessKey']
+
 const fieldsOf = (value: unknown, allowed: readonly string[], required: readonly string[], what: string, max: number) => {
   if (!isObject(value)) throw new InvalidProviderError(`${what} must be an object`)
   const out: Record<string, string> = {}
@@ -105,5 +107,9 @@ export function validateProvider(input: Record<string, unknown>, mode: 'create' 
   const keepSecrets = mode === 'update' && (input.secrets === undefined || input.secrets === null)
   const secrets = keepSecrets ? undefined : fieldsOf(input.secrets, spec.secrets, spec.secrets.filter((k) => !optional.includes(k)), 'secrets', 2000)
   if (kind === 'smtp' && secrets && Boolean(secrets.user) !== Boolean(secrets.password)) throw new InvalidProviderError('secrets.user and secrets.password go together')
+  // Keys and tokens travel in HTTP headers: printable ASCII with no spaces, so a pasted invisible character is caught here.
+  for (const key of HEADER_SECRETS) {
+    if (secrets?.[key] !== undefined && !/^[\x21-\x7e]+$/.test(secrets[key]!)) throw new InvalidProviderError(`secrets.${key} has a character that is not allowed (a space or an invisible character?)`)
+  }
   return { kind, channel: spec.channel, name, settings, secrets, priority, enabled: input.enabled }
 }

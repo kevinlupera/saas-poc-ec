@@ -47,8 +47,11 @@ export function createNotifications(
       try {
         fromRegistry = emailProviders ? await emailProviders() : { chain: [] }
       } catch (error) {
-        // The registry could not be read: the mail config still sends, rather than nothing at all.
-        console.error(JSON.stringify({ level: 'error', msg: 'email providers unreadable', error: error instanceof Error ? error.name : 'unknown' }))
+        // The provider list could not be read (a provider whose credentials cannot be opened is only skipped, so this
+        // is the database). This run sends nothing: without the list, a message could go to the wrong provider or
+        // spend a retry on one it is pinned to. The queue keeps every message for the next run.
+        console.error(JSON.stringify({ level: 'error', msg: 'email providers unreadable, run skipped', error: error instanceof Error ? error.name : 'unknown' }))
+        return { sent: 0, retrying: 0, failed: 0 }
       }
       const email = fromRegistry.chain.length ? fromRegistry.chain : [configured]
       // Turned-off providers and the mail config stay on standby: a message pinned to one of them (an uncertain

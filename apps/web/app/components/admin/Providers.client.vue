@@ -101,8 +101,9 @@ onMounted(() => run(load))
 <template>
   <div class="space-y-6">
     <p class="text-sm text-muted-foreground">
-      En cada canal se usa el proveedor activo con menor prioridad. Si falla con claridad, se intenta el siguiente activo; en un caso de caída del
-      servidor justo después del envío, ese respaldo puede enviar un mensaje dos veces. Las credenciales se guardan cifradas y no se vuelven a mostrar.
+      Por ahora solo el email usa estos proveedores: los de WhatsApp, SMS y almacenamiento se guardan, pero aún no se usan para enviar. En email se
+      usa el proveedor activo con menor prioridad. Si falla con claridad, se intenta el siguiente activo; en un caso de caída del servidor justo
+      después del envío, ese respaldo puede enviar un mensaje dos veces. Las credenciales se guardan cifradas y no se vuelven a mostrar.
     </p>
     <div v-if="props.canManage && !editing"><Button :disabled="pending" @click="startNew">Agregar proveedor</Button></div>
     <form v-if="editing" class="space-y-4 rounded-lg border border-border p-4" :aria-busy="pending" @submit.prevent="save">

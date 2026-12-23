@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'listProviders',
     summary: 'List the global providers',
     description:
-      "Platform staff only (any staff role with a verified second factor). The platform's email, WhatsApp, SMS and storage providers (SA-17), by channel and order. Credentials never come back: only `secretHints`, the last characters of each. Per channel the first enabled provider is used and the next ones only when it fails clearly (a fallback, which can send a message twice in one crash case).",
+      "Platform staff only (any staff role with a verified second factor). The platform's email, WhatsApp, SMS and storage providers (SA-17), by channel and order. Credentials never come back: only `secretHints` (the last characters of a long key or token, none of a password). Only email sends through them for now (WhatsApp, SMS and storage are stored but not used yet): the first enabled email provider is used and the next ones only when it fails clearly (a fallback, which can send a message twice in one crash case).",
     security: [{ sessionCookie: [] }],
     responses: {
       200: { description: 'Providers by channel and order', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Provider' } } } } },
@@ -23,7 +23,7 @@ defineRouteMeta({
               channel: { type: 'string', enum: ['email', 'whatsapp', 'sms', 'storage'] },
               name: { type: 'string' },
               settings: { type: 'object', additionalProperties: { type: 'string' }, description: 'What is not secret: resend {from}; smtp {host, port, from}; meta_cloud {phoneNumberId}; twilio {accountSid, from}; s3 {bucket, region, endpoint?}' },
-              secretHints: { type: 'object', additionalProperties: { type: 'string' }, description: 'For each stored credential, its last characters' },
+              secretHints: { type: 'object', additionalProperties: { type: 'string' }, description: 'For each stored credential, a hint: the last characters of a long key or token, none of a password' },
               priority: { type: 'integer', minimum: 1, maximum: 10, description: 'Order within the channel, 1 first' },
               enabled: { type: 'boolean' },
               updatedAt: { type: 'string', format: 'date-time' },

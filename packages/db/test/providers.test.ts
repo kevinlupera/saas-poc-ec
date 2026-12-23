@@ -95,7 +95,8 @@ test('a provider sealed with another key is skipped and reported, not the end of
   ids.push(bad.id)
   await owner.query("UPDATE platform_provider SET secrets = 'v1.not-sealed-with-this-key' WHERE id = $1", [bad.id])
   const unreadable: string[] = []
-  const strict = makeProviderRegistry(app, { ...box, open: (s: string) => (s === 'v1.not-sealed-with-this-key' ? (() => { throw new Error('auth tag') })() : box.open(s)) }, (id) => void unreadable.push(id))
+  // Only this test's row counts: rows left by earlier runs of this test are unreadable too.
+  const strict = makeProviderRegistry(app, { ...box, open: (s: string) => (s === 'v1.not-sealed-with-this-key' ? (() => { throw new Error('auth tag') })() : box.open(s)) }, (id) => void (id === bad.id && unreadable.push(id)))
   const names = (await strict.enabledWithSecrets('email')).map((p) => p.name)
   assert.ok(!names.includes(`0-bad-${run}`))
   assert.deepEqual(unreadable, [bad.id])
@@ -103,8 +104,12 @@ test('a provider sealed with another key is skipped and reported, not the end of
   assert.deepEqual(unreadable, [bad.id, bad.id])
   await owner.query('UPDATE platform_provider SET enabled = false WHERE id = $1', [bad.id])
   // Turned off, it is on standby for pinned messages, still skipped while unreadable.
-  assert.ok(!(await strict.disabledWithSecrets('email')).some((p) => p.id === bad.id))
-  assert.ok((await registry.disabledWithSecrets('email')).every((p) => p.channel === 'email'))
+  assert.ok(!(await strict.channelWithSecrets('email')).disabled.some((p) => p.id === bad.id))
+  assert.deepEqual(unreadable, [bad.id, bad.id, bad.id])
+  // Readable again (credentials entered again): on standby while off, never in the chain.
+  await registry.update(bad.id, { ...smtp({ name: `0-bad-${run}`, priority: 1, enabled: false }) })
+  const view = await strict.channelWithSecrets('email')
+  assert.deepEqual([view.disabled.some((p) => p.id === bad.id), view.enabled.some((p) => p.id === bad.id)], [true, false])
 })
 
 test('the credentials version changes with the settings or the credentials, not with the name or the order', async () => {

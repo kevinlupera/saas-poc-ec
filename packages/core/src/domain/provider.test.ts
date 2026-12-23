@@ -27,3 +27,12 @@ test('an update may leave the secrets out to keep them', () => {
   assert.equal(validateProvider({ ...resend, secrets: undefined }, 'update').secrets, undefined)
   assert.deepEqual(validateProvider(resend, 'update').secrets, { apiKey: 're_123456789012' })
 })
+
+test('a key or token with a space or an invisible character is refused; a password may have spaces', () => {
+  const resend = { kind: 'resend', name: 'R', priority: 1, enabled: true, settings: { from: 'a@b.test' } }
+  assert.throws(() => validateProvider({ ...resend, secrets: { apiKey: 're_123\u200b456' } }, 'create'), /not allowed/)
+  assert.throws(() => validateProvider({ ...resend, secrets: { apiKey: 're_123 456' } }, 'create'), /not allowed/)
+  assert.equal(validateProvider({ ...resend, secrets: { apiKey: 're_123456' } }, 'create').secrets?.apiKey, 're_123456')
+  const smtp = { kind: 'smtp', name: 'S', priority: 1, enabled: true, settings: { host: 'h', port: '25', from: 'a@b.test' } }
+  assert.equal(validateProvider({ ...smtp, secrets: { user: 'u', password: 'a b c' } }, 'create').secrets?.password, 'a b c')
+})

@@ -86,10 +86,10 @@ function build(rawConfig: unknown) {
   // The queue's email providers: the enabled global providers in order (SA-17), else the mail config.
   const notifications = createNotifications(db, {
     mail: cfg.mail,
-    emailProviders: async () => ({
-      chain: (await providerRegistry.enabledWithSecrets('email')).map(providerEmailSender),
-      standby: (await providerRegistry.disabledWithSecrets('email')).map(providerEmailSender),
-    }),
+    emailProviders: async () => {
+      const { enabled, disabled } = await providerRegistry.channelWithSecrets('email')
+      return { chain: enabled.map(providerEmailSender), standby: disabled.map(providerEmailSender) }
+    },
   })
   const auth = createAuth({
     db,

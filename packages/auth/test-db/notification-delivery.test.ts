@@ -305,6 +305,31 @@ test('wiring: enabled global providers (SA-17) replace the mail config, in their
   assert.equal(s.resend.sent.length, 1)
 })
 
+test('wiring: an unreadable provider list skips the run; a message pinned to a turned-off provider still goes to it alone', async (t) => {
+  const s = await setup(t)
+  const tried: string[] = []
+  let read: () => Promise<{ chain: NotificationSender[]; standby?: NotificationSender[] }> = async () => Promise.reject(new Error('db down'))
+  const { process } = createNotifications(app, {
+    mail: { kind: 'resend', apiKey: 're_test', from: 'Citas <no-reply@example.com>' },
+    emailProviders: () => read(),
+    retry: policy,
+    leaseMs: LEASE,
+    now: () => T0,
+  })
+  assert.deepEqual(await process(), { sent: 0, retrying: 0, failed: 0 })
+  assert.deepEqual(await s.row(), { status: 'pending', attempts: 0 })
+  assert.equal(s.resend.sent.length, 0)
+  // Pinned to A (an earlier uncertain try); staff then turned A off and left B on.
+  await owner.$client.query('UPDATE notification SET pinned_provider = $1 WHERE tenant_id = $2', ['resend:a:v1', s.tenantId])
+  read = async () => ({
+    chain: [{ provider: 'smtp:b:v1', send: async () => void tried.push('B') }],
+    standby: [{ provider: 'resend:a:v1', send: async () => void tried.push('A') }],
+  })
+  await process()
+  assert.deepEqual(tried, ['A'])
+  assert.deepEqual(await s.row(), { status: 'sent', attempts: 1 })
+})
+
 test('D10: overlapping runs and batches that outlive their lease send every message once', async (t) => {
   const s = await setup(t)
   const subjects = [s.subject]
