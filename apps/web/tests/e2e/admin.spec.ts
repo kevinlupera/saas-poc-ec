@@ -740,6 +740,12 @@ test('superadmin adds a provider with its credentials, then tests one', async ({
   await page.getByLabel('Nombre').fill('Resend producción')
   await page.getByLabel('Remitente').fill('no-reply@citas.test')
   await page.getByLabel('API key').fill('re_live_1234567890')
+  // The form checks the priority itself: the browser's own range check would block the submit and hide this message.
+  await page.getByLabel('Prioridad (1 se usa primero)').fill('11')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Escribe un nombre y una prioridad de 1 a 10.')).toBeVisible()
+  expect(body).toBeUndefined()
+  await page.getByLabel('Prioridad (1 se usa primero)').fill('1')
   await page.getByRole('button', { name: 'Guardar' }).click()
   await expect(page.getByText('Proveedor agregado. Pruébalo antes de activarlo.')).toBeVisible()
   expect(body).toEqual({ kind: 'resend', name: 'Resend producción', settings: { from: 'no-reply@citas.test' }, priority: 1, enabled: false, secrets: { apiKey: 're_live_1234567890' } })

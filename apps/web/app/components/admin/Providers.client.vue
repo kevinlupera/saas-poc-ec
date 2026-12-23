@@ -109,7 +109,7 @@ onMounted(() => run(load))
       el mensaje no se reenvía y queda como no confirmado, para no mandarlo dos veces. Las credenciales se guardan cifradas y no se vuelven a mostrar.
     </p>
     <div v-if="props.canManage && !editing"><Button :disabled="pending" @click="startNew">Agregar proveedor</Button></div>
-    <form v-if="editing" class="space-y-4 rounded-lg border border-border p-4" :aria-busy="pending" @submit.prevent="save">
+    <form v-if="editing" class="space-y-4 rounded-lg border border-border p-4" :aria-busy="pending" novalidate @submit.prevent="save">
       <h3 class="text-lg font-semibold">{{ editing.id ? 'Cambiar proveedor' : 'Nuevo proveedor' }}</h3>
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="space-y-2">
