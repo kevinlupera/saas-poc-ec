@@ -235,6 +235,12 @@ test('detail: a location with an unknown time zone reads as UTC instead of faili
   const detail = await admin.detail(t)
   if (detail === 'not_found') throw new Error('expected the tenant')
   assert.equal(detail.usage.timeZone, 'UTC')
+  // A name Postgres knows is kept, even one a strict IANA pattern would reject.
+  const u = await org('Theta')
+  await seedAgenda(app, u, { timeZone: 'EST5EDT' })
+  const known = await admin.detail(u)
+  if (known === 'not_found') throw new Error('expected the tenant')
+  assert.equal(known.usage.timeZone, 'EST5EDT')
 })
 
 test('detail: an unknown tenant is not_found', async () => {
