@@ -87,9 +87,12 @@ export default defineEventHandler(async (event) => {
       },
     })
   } catch (e) {
-    // The insert trigger, or Better Auth's own hook, refused it: the tenant was suspended after the check above.
-    if (!isTenantSuspendedError(e) && !(await getContainer(config).tenantSuspended(tenantId))) throw e
-    setResponseStatus(event, 423)
-    return tenantSuspended(new TenantSuspendedError())
+    // Postgres refused the insert: the tenant was suspended, or lost `api-access`, after the checks above.
+    if (isTenantSuspendedError(e) || (await getContainer(config).tenantSuspended(tenantId))) {
+      setResponseStatus(event, 423)
+      return tenantSuspended(new TenantSuspendedError())
+    }
+    await asHttpAsync(() => getContainer(config).modules.requireEnabled(tenantId, BUILT_IN_MODULES.apiAccess))
+    throw e
   }
 })

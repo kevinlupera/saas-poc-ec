@@ -112,7 +112,7 @@ test('setOverride: on, off, back to the plan; each change audited; the audit is 
   assert.equal(await catalog.setOverride(`org-${randomUUID()}`, key, { enabled: true, actorId: 's', reason: 'r' }), 'tenant_not_found')
 })
 
-test('a key created without a plan keeps api-access when a plan comes later; with a plan it records nothing', async () => {
+test('a key created without a plan keeps api-access when a plan comes later; on a plan without it, no key', async () => {
   const t = await tenant()
   await owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), t])
   const inputs = await catalog.forTenant(t)
@@ -128,8 +128,38 @@ test('a key created without a plan keeps api-access when a plan comes later; wit
   assert.ok(created !== 'code_taken')
   planIds.push(created.id)
   await plans.assignPlan(onPlan, created.id, { actorId: 's', reason: 'r' })
-  await owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), onPlan])
+  // Postgres refuses the key itself, so no path (Better Auth's own routes included) skips the module.
+  await assert.rejects(
+    owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), onPlan]),
+    (e: unknown) => (e as { code?: string }).code === '23514' && (e as { constraint?: string }).constraint === 'module_disabled',
+  )
   const planned = await catalog.forTenant(onPlan)
   assert.ok(planned !== 'tenant_not_found')
   assert.equal(planned.overrides.has('api-access'), false)
+})
+
+test('tenant_module_enabled in Postgres follows the same order as resolveModule in core', async () => {
+  const enabled = async (t: string, key: string) => (await owner.query('SELECT tenant_module_enabled($1, $2) AS on', [t, key])).rows[0].on as boolean
+  const general = newKey()
+  const beta = newKey()
+  const disabled = newKey()
+  await catalog.create({ key: general, name: 'G', description: '', stage: 'general', actorId: 's' })
+  await catalog.create({ key: beta, name: 'B', description: '', stage: 'beta', actorId: 's' })
+  await catalog.create({ key: disabled, name: 'D', description: '', stage: 'disabled', actorId: 's' })
+  const noPlan = await tenant()
+  // No plan: every general module, no beta, nothing disabled, nothing unknown.
+  assert.deepEqual([await enabled(noPlan, general), await enabled(noPlan, beta), await enabled(noPlan, disabled), await enabled(noPlan, 'm-nope-nope')], [true, false, false, false])
+  const created = await plans.create({ code: `p-${randomUUID().slice(0, 8)}`, name: 'P', terms: { ...terms, modules: [beta] }, actorId: 's' })
+  assert.ok(created !== 'code_taken')
+  planIds.push(created.id)
+  const onPlan = await tenant()
+  await plans.assignPlan(onPlan, created.id, { actorId: 's', reason: 'r' })
+  // A plan: a general module only when listed; a listed beta stays off without access.
+  assert.deepEqual([await enabled(onPlan, general), await enabled(onPlan, beta)], [false, false])
+  // Overrides win over the plan and the beta, never over disabled.
+  await catalog.setOverride(onPlan, general, { enabled: true, actorId: 's', reason: 'r' })
+  await catalog.setOverride(onPlan, beta, { enabled: true, actorId: 's', reason: 'r' })
+  await catalog.setOverride(onPlan, disabled, { enabled: true, actorId: 's', reason: 'r' })
+  await catalog.setOverride(noPlan, general, { enabled: false, actorId: 's', reason: 'r' })
+  assert.deepEqual([await enabled(onPlan, general), await enabled(onPlan, beta), await enabled(onPlan, disabled), await enabled(noPlan, general)], [true, true, false, false])
 })

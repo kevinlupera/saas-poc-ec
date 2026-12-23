@@ -70,24 +70,49 @@ INSERT INTO "tenant_module_event" ("organization_id", "module_key", "enabled", "
 SELECT "organization_id", 'api-access', true, 'migration', 'SA-14: API access the business had before modules'
 FROM "tenant_module" WHERE "actor_id" = 'migration';
 --> statement-breakpoint
--- A key created while the business has no plan works because a business without a plan has every general module.
--- Putting it on a plan later must not stop that key without anyone deciding so: the key's creation records an
--- audited `api-access` override, which staff can remove from the business's detail.
-CREATE OR REPLACE FUNCTION apikey_keeps_api_access() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Whether a module is on for a business: the same order as `resolveModule` in @saas/core (keep them in step;
+-- `modules.test.ts` checks every case). Disabled for everyone; then the business's override; then a beta is off;
+-- then the plan's modules, or every general module when the business has no plan.
+CREATE OR REPLACE FUNCTION tenant_module_enabled(tenant text, module_key text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT CASE
+    WHEN m.key IS NULL OR m.stage = 'disabled' THEN false
+    WHEN o.enabled IS NOT NULL THEN o.enabled
+    WHEN m.stage = 'beta' THEN false
+    WHEN NOT EXISTS (SELECT 1 FROM tenant_subscription s WHERE s.organization_id = tenant) THEN true
+    ELSE EXISTS (
+      SELECT 1 FROM tenant_subscription s JOIN plan_version v ON v.id = s.plan_version_id
+      WHERE s.organization_id = tenant AND tenant_module_enabled.module_key = ANY (v.modules)
+    )
+  END
+  FROM (SELECT 1) one
+  LEFT JOIN module m ON m.key = tenant_module_enabled.module_key
+  LEFT JOIN tenant_module o ON o.organization_id = tenant AND o.module_key = tenant_module_enabled.module_key
+$$;
+--> statement-breakpoint
+-- API keys are the `api-access` module, enforced here too so no path (Better Auth's own routes included) and no
+-- plan change racing a key's creation skips it: the organization row is locked FOR SHARE first, as plan changes
+-- lock it FOR NO KEY UPDATE. A key created while the business has no plan works, since such a business has every
+-- general module; putting it on a plan later must not stop that key without anyone deciding so, so its creation
+-- records an audited `api-access` override, which staff can remove from the business's detail. A refused key is
+-- `23514` with constraint `module_disabled`.
+CREATE OR REPLACE FUNCTION apikey_api_access_check() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM organization WHERE id = NEW.reference_id)
-     AND NOT EXISTS (SELECT 1 FROM tenant_subscription WHERE organization_id = NEW.reference_id)
+  IF NOT EXISTS (SELECT 1 FROM organization WHERE id = NEW.reference_id FOR SHARE) THEN
+    RETURN NEW;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM tenant_subscription WHERE organization_id = NEW.reference_id)
      AND NOT EXISTS (SELECT 1 FROM tenant_module WHERE organization_id = NEW.reference_id AND module_key = 'api-access') THEN
     INSERT INTO tenant_module (organization_id, module_key, enabled, actor_id, reason)
-    VALUES (NEW.reference_id, 'api-access', true, 'system', 'SA-14: API key created while the business had no plan')
-    ON CONFLICT DO NOTHING;
-    IF FOUND THEN
-      INSERT INTO tenant_module_event (organization_id, module_key, enabled, actor_id, reason)
-      VALUES (NEW.reference_id, 'api-access', true, 'system', 'SA-14: API key created while the business had no plan');
-    END IF;
+    VALUES (NEW.reference_id, 'api-access', true, 'system', 'SA-14: API key created while the business had no plan');
+    INSERT INTO tenant_module_event (organization_id, module_key, enabled, actor_id, reason)
+    VALUES (NEW.reference_id, 'api-access', true, 'system', 'SA-14: API key created while the business had no plan');
   END IF;
-  RETURN NULL;
+  IF NOT tenant_module_enabled(NEW.reference_id, 'api-access') THEN
+    RAISE EXCEPTION 'module api-access is not enabled for %', NEW.reference_id USING ERRCODE = 'check_violation', CONSTRAINT = 'module_disabled';
+  END IF;
+  RETURN NEW;
 END
 $$;
 --> statement-breakpoint
-CREATE TRIGGER apikey_keeps_api_access AFTER INSERT ON "apikey" FOR EACH ROW EXECUTE FUNCTION apikey_keeps_api_access();
+-- Named to fire after `apikey_0_tenant_writable`: a suspended business reads as suspended.
+CREATE TRIGGER apikey_1_api_access BEFORE INSERT ON "apikey" FOR EACH ROW EXECUTE FUNCTION apikey_api_access_check();
