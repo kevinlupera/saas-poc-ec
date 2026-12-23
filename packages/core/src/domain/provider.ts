@@ -72,13 +72,13 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 const HEADER_SECRETS = ['apiKey', 'accessToken', 'authToken', 'accessKeyId', 'secretAccessKey']
 
-const fieldsOf = (value: unknown, allowed: readonly string[], required: readonly string[], what: string, max: number) => {
+const fieldsOf = (value: unknown, allowed: readonly string[], required: readonly string[], what: string, max: number, keepAsTyped: readonly string[] = []) => {
   if (!isObject(value)) throw new InvalidProviderError(`${what} must be an object`)
   const out: Record<string, string> = {}
   for (const [key, raw] of Object.entries(value)) {
     if (!allowed.includes(key)) throw new InvalidProviderError(`${what}.${key} is not a field of this provider`)
     if (raw === undefined || raw === null || raw === '') continue
-    const v = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : null
+    const v = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? (keepAsTyped.includes(key) ? raw : raw.trim()) : null
     if (v === null || !v || v.length > max) throw new InvalidProviderError(`${what}.${key} must have 1 to ${max} characters`)
     out[key] = v
   }
@@ -105,7 +105,8 @@ export function validateProvider(input: Record<string, unknown>, mode: 'create' 
     throw new InvalidProviderError('settings.port must be a port number from 1 to 65535')
   }
   const keepSecrets = mode === 'update' && (input.secrets === undefined || input.secrets === null)
-  const secrets = keepSecrets ? undefined : fieldsOf(input.secrets, spec.secrets, spec.secrets.filter((k) => !optional.includes(k)), 'secrets', 2000)
+  // A password is stored exactly as typed: a space at either end can be part of it.
+  const secrets = keepSecrets ? undefined : fieldsOf(input.secrets, spec.secrets, spec.secrets.filter((k) => !optional.includes(k)), 'secrets', 2000, ['password'])
   if (kind === 'smtp' && secrets && Boolean(secrets.user) !== Boolean(secrets.password)) throw new InvalidProviderError('secrets.user and secrets.password go together')
   // Keys and tokens travel in HTTP headers: printable ASCII with no spaces, so a pasted invisible character is caught here.
   for (const key of HEADER_SECRETS) {

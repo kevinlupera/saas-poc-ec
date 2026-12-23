@@ -12,8 +12,7 @@ test('a test send answers within its limit, whatever the provider does', { timeo
     const provider = { id: 'p1', kind: 'smtp' as const, channel: 'email' as const, name: 'S', settings: { host: '127.0.0.1', port, from: 'a@b.test' }, secrets: {}, credentialsVersion: 'v1' }
     const started = Date.now()
     const result = await providerTester.test(provider, 'ana@example.com', { limitMs: 300 })
-    assert.equal(result.ok, false)
-    assert.match((result as { error: string }).error, /did not answer/)
+    assert.deepEqual(result, { ok: false, error: 'The SMTP server could not be reached or did not answer as a mail server' })
     assert.ok(Date.now() - started < 2_000)
   } finally {
     for (const s of sockets) s.destroy()

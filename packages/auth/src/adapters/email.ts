@@ -1,4 +1,5 @@
 import { DeliveryUncertainError } from '@saas/core'
+import { connect, type Socket } from 'node:net'
 import { createTransport } from 'nodemailer'
 
 export interface EmailMessage {
@@ -64,6 +65,7 @@ export function smtpSender({
   auth,
   plaintext = !auth,
   timeoutMs = 30_000,
+  deadlineMs,
 }: {
   host: string
   port: number
@@ -72,6 +74,8 @@ export function smtpSender({
   /** No TLS at all (Mailpit). Without it and without credentials, STARTTLS is used when the server offers it. */
   plaintext?: boolean
   timeoutMs?: number
+  /** If set, the whole send is cut off after this long (its socket is closed), whatever stage it is in. */
+  deadlineMs?: number
 }): SendEmail {
   const tls = auth ? { auth, secure: port === 465, requireTLS: port !== 465 } : plaintext ? { secure: false, ignoreTLS: true } : { secure: port === 465 }
   return async (message) => {
@@ -80,6 +84,9 @@ export function smtpSender({
     // at any stage. With PIPELINING, DATA itself is sent along with the envelope, before any answer: not enough.
     let messageStarted = false
     const watch = () => {}
+    // The connection is ours (opened here, then handed to nodemailer), so a deadline can close it at any stage.
+    let socket: Socket | undefined
+    const deadline = deadlineMs ? setTimeout(() => socket?.destroy(), deadlineMs) : undefined
     const transport = createTransport({
       host,
       port,
@@ -88,6 +95,21 @@ export function smtpSender({
       greetingTimeout: timeoutMs,
       socketTimeout: timeoutMs,
       transactionLog: true,
+      getSocket: (_options: unknown, callback: (error: Error | null, socketOptions?: { connection: Socket }) => void) => {
+        let answered = false
+        const answer = (error: Error | null) => {
+          if (answered) return
+          answered = true
+          opening.setTimeout(0)
+          callback(error, error ? undefined : { connection: opening })
+        }
+        const opening = connect({ host, port })
+        socket = opening
+        opening.setTimeout(timeoutMs, () => opening.destroy(Object.assign(new Error('Connection timeout'), { code: 'ETIMEDOUT' })))
+        opening.once('connect', () => answer(null))
+        opening.once('error', (error) => answer(error))
+        opening.once('close', () => answer(new Error('Connection closed before it was open')))
+      },
       logger: {
         debug: (entry: { tnx?: string }, line: unknown) => {
           if (entry?.tnx === 'server' && /^354\b/.test(String(line))) messageStarted = true
@@ -106,6 +128,7 @@ export function smtpSender({
       if (smtpMayHaveDelivered(error, messageStarted)) throw new DeliveryUncertainError(`SMTP did not confirm the email: ${(error as Error).message.split('\n')[0]}`)
       throw error
     } finally {
+      clearTimeout(deadline)
       transport.close()
     }
   }

@@ -15,30 +15,30 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1'])
  * message pinned to a provider (an uncertain delivery) must find the same one, and different once its account or
  * server changes, where a retry could send a second copy. SMTP to anything but this machine uses TLS when the server offers it.
  */
-export function providerEmailSender(p: ProviderWithSecrets, { timeoutMs }: { timeoutMs?: number } = {}): NotificationSender {
+export function providerEmailSender(p: ProviderWithSecrets, { timeoutMs, deadlineMs }: { timeoutMs?: number; deadlineMs?: number } = {}): NotificationSender {
   const provider = `${p.kind}:${p.id}:${p.credentialsVersion}`
   if (p.kind === 'resend') return emailNotificationSender(provider, resendSender({ apiKey: p.secrets.apiKey!, from: p.settings.from!, timeoutMs }))
   if (p.kind === 'smtp') {
     const auth = p.secrets.user && p.secrets.password ? { user: p.secrets.user, pass: p.secrets.password } : undefined
     const plaintext = !auth && LOCAL_HOSTS.has(p.settings.host!)
-    return emailNotificationSender(provider, smtpSender({ host: p.settings.host!, port: Number(p.settings.port), from: p.settings.from!, auth, plaintext, timeoutMs }))
+    return emailNotificationSender(provider, smtpSender({ host: p.settings.host!, port: Number(p.settings.port), from: p.settings.from!, auth, plaintext, timeoutMs, deadlineMs }))
   }
   throw new Error(`Not an email provider: ${p.kind}`)
 }
 
 /** WhatsApp Business (Meta Cloud API): one text message. The status only, never the body, which may echo the number. */
-async function sendWhatsApp(p: ProviderWithSecrets, to: string, text: string) {
+async function sendWhatsApp(p: ProviderWithSecrets, to: string, text: string, timeoutMs = TIMEOUT_MS) {
   const response = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(p.settings.phoneNumberId!)}/messages`, {
     method: 'POST',
     headers: { authorization: `Bearer ${p.secrets.accessToken}`, 'content-type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', to: to.replace(/^\+/, ''), type: 'text', text: { body: text } }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   if (!response.ok) throw new Error(`WhatsApp rejected the message: HTTP ${response.status}`)
 }
 
 /** SMS through Twilio: one message. */
-async function sendSms(p: ProviderWithSecrets, to: string, text: string) {
+async function sendSms(p: ProviderWithSecrets, to: string, text: string, timeoutMs = TIMEOUT_MS) {
   const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(p.settings.accountSid!)}/Messages.json`, {
     method: 'POST',
     headers: {
@@ -46,7 +46,7 @@ async function sendSms(p: ProviderWithSecrets, to: string, text: string) {
       'content-type': 'application/x-www-form-urlencoded',
     },
     body: new URLSearchParams({ To: to, From: p.settings.from!, Body: text }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   if (!response.ok) throw new Error(`Twilio rejected the message: HTTP ${response.status}`)
 }
@@ -59,21 +59,16 @@ const TEST_TEXT = 'Prueba de CitasSaaS: si recibes este mensaje, el proveedor es
  */
 export const providerTester = {
   async test(p: ProviderWithSecrets, to: string, { limitMs = TEST_LIMIT_MS }: { limitMs?: number } = {}): Promise<{ ok: true } | { ok: false; error: string }> {
-    const send = async () => {
+    // The test runs inside the API request: every send is cut off at `limitMs`, under an API gateway's 30 s limit,
+    // so it has ended before the response goes out (Lambda freezes the process after it).
+    try {
       if (p.channel === 'email') {
         // Each test its own key: a second test is meant to send again.
-        await providerEmailSender(p, { timeoutMs: Math.min(10_000, limitMs) }).send({ to, subject: 'Prueba de CitasSaaS', text: TEST_TEXT, html: `<p>${TEST_TEXT}</p>` }, { idempotencyKey: `provider-test/${p.id}/${randomUUID()}` })
-      } else if (p.kind === 'meta_cloud') await sendWhatsApp(p, to, TEST_TEXT)
-      else if (p.kind === 'twilio') await sendSms(p, to, TEST_TEXT)
-      else return 'not_testable' as const
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      // The test runs inside the API request: it answers before an API gateway's 30 s limit, whatever the provider does.
-      const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), limitMs)))
-      const outcome = await Promise.race([send(), late])
-      if (outcome === 'not_testable') return { ok: false, error: 'This provider has no test send yet' }
-      if (outcome === 'late') return { ok: false, error: `The provider did not answer in ${Math.max(1, Math.round(limitMs / 1000))} s` }
+        const sender = providerEmailSender(p, { timeoutMs: limitMs, deadlineMs: limitMs })
+        await sender.send({ to, subject: 'Prueba de CitasSaaS', text: TEST_TEXT, html: `<p>${TEST_TEXT}</p>` }, { idempotencyKey: `provider-test/${p.id}/${randomUUID()}` })
+      } else if (p.kind === 'meta_cloud') await sendWhatsApp(p, to, TEST_TEXT, limitMs)
+      else if (p.kind === 'twilio') await sendSms(p, to, TEST_TEXT, limitMs)
+      else return { ok: false, error: 'This provider has no test send yet' }
       return { ok: true }
     } catch (error) {
       // SMTP goes to any host staff type: its errors say only whether a mail server answered, and with which code,
@@ -85,8 +80,6 @@ export const providerTester = {
       }
       const message = error instanceof Error ? error.message : 'unknown error'
       return { ok: false, error: message.split('\n')[0]!.slice(0, 200) }
-    } finally {
-      clearTimeout(timer)
     }
   },
 }

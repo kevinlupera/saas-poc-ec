@@ -208,3 +208,23 @@ test('SMTP against a real socket: a cut after the message is uncertain; a cut be
   await assert.rejects(send(refused.port), (e) => !(e instanceof DeliveryUncertainError) && /554/.test((e as Error).message))
   await refused.close()
 })
+
+test('SMTP: a deadline cuts the whole send off, even while the server keeps the connection busy', { timeout: 5_000 }, async () => {
+  const { createServer } = await import('node:net')
+  const timers: NodeJS.Timeout[] = []
+  const drip = createServer((socket) => {
+    // A greeting that never ends: each line resets the idle timer, the greeting timer is far away.
+    timers.push(setInterval(() => socket.write('220-still greeting\r\n'), 50))
+    socket.on('error', () => {})
+  })
+  await new Promise<void>((resolve) => drip.listen(0, '127.0.0.1', resolve))
+  try {
+    const port = (drip.address() as { port: number }).port
+    const started = Date.now()
+    await assert.rejects(smtpSender({ host: '127.0.0.1', port, from: 'a@b.co', timeoutMs: 4_000, deadlineMs: 300 })(message), (e) => !(e instanceof DeliveryUncertainError))
+    assert.ok(Date.now() - started < 2_000)
+  } finally {
+    for (const t of timers) clearInterval(t)
+    drip.close()
+  }
+})

@@ -35,4 +35,5 @@ test('a key or token with a space or an invisible character is refused; a passwo
   assert.equal(validateProvider({ ...resend, secrets: { apiKey: 're_123456' } }, 'create').secrets?.apiKey, 're_123456')
   const smtp = { kind: 'smtp', name: 'S', priority: 1, enabled: true, settings: { host: 'h', port: '25', from: 'a@b.test' } }
   assert.equal(validateProvider({ ...smtp, secrets: { user: 'u', password: 'a b c' } }, 'create').secrets?.password, 'a b c')
+  assert.equal(validateProvider({ ...smtp, secrets: { user: ' u ', password: ' abc123 ' } }, 'create').secrets?.password, ' abc123 ')
 })
