@@ -46,7 +46,7 @@ defineRouteMeta({
       },
       400: { description: 'Invalid body' },
       401: { description: 'No valid credentials' },
-      403: { description: 'Not a member of this tenant, no agenda permission, or own agenda only and another professional' },
+      403: { description: 'Not a member of this tenant, no agenda permission, or own agenda only and another professional. An API key whose business lost the `api-access` module gets `data: { code: \'module_disabled\', module, message }` (SA-14).' },
       402: {
         description: "`plan_limit_reached`: the tenant's plan allows no more appointments this month (`limit`: `maxBookingsPerMonth`)",
         content: {

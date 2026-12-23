@@ -32,19 +32,19 @@ defineRouteMeta({
       401: { description: 'No valid credentials' },
       403: {
         description:
-          "Not allowed to manage keys in this tenant, or granting a scope the caller lacks. Or `module_disabled` (body `{ code, module, message }`): the business's plan does not include the `api-access` module (SA-14)",
+          "Not allowed to manage keys in this tenant, or granting a scope the caller lacks. Or `module_disabled` (`data: { code, module, message }`): the business's plan does not include the `api-access` module (SA-14), which also stops existing keys",
       },
       423: { description: '`tenant_suspended`: staff suspended the business; it cannot create keys until it is reactivated' },
     },
   },
 })
 
-import { BUILT_IN_MODULES, GRANTABLE_SCOPES, ModuleDisabledError, SCOPE_RESOURCE, TenantSuspendedError, type Action } from '@saas/core'
+import { BUILT_IN_MODULES, GRANTABLE_SCOPES, SCOPE_RESOURCE, TenantSuspendedError, type Action } from '@saas/core'
 import { API_KEY_CONFIG } from '@saas/auth'
 import { z } from 'zod'
 import { getContainer, isTenantSuspendedError } from '../../../utils/container'
-import { moduleDisabled, tenantSuspended } from '../../../utils/endpoints'
-import { assertAllowed, requireAccess } from '../../../utils/principal'
+import { tenantSuspended } from '../../../utils/endpoints'
+import { asHttpAsync, assertAllowed, requireAccess } from '../../../utils/principal'
 
 const Body = z.object({
   name: z.string().min(1).max(100),
@@ -72,13 +72,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // API keys are the `api-access` module (SA-14): off when the business's plan does not list it.
-  try {
-    await getContainer(config).modules.requireEnabled(tenantId, BUILT_IN_MODULES.apiAccess)
-  } catch (e) {
-    if (!(e instanceof ModuleDisabledError)) throw e
-    setResponseStatus(event, 403)
-    return moduleDisabled(e)
-  }
+  await asHttpAsync(() => getContainer(config).modules.requireEnabled(tenantId, BUILT_IN_MODULES.apiAccess))
 
   // No `headers` on purpose: Better Auth treats a call with headers as client-originated and
   // rejects `permissions`. `userId` names the creator; Better Auth re-checks their org permission.

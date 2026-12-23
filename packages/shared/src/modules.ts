@@ -36,6 +36,6 @@ export type SetTenantModuleRequest = z.infer<typeof SetTenantModuleRequestSchema
 export const EnabledModulesSchema = z.object({ tenantId: z.string(), modules: z.array(z.string()) })
 export type EnabledModules = z.infer<typeof EnabledModulesSchema>
 
-/** 403 body when a request needs a module the business does not have on. */
+/** `data` of the 403 when a request needs a module the business does not have on (Better Auth's own routes send it top level). */
 export const ModuleDisabledSchema = z.object({ code: z.literal('module_disabled'), module: z.string(), message: z.string() })
 export type ModuleDisabled = z.infer<typeof ModuleDisabledSchema>

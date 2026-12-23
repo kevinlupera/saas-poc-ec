@@ -17,7 +17,7 @@ defineRouteMeta({
         },
       },
       401: { description: 'No valid credentials' },
-      403: { description: 'Not a member of this tenant, or the action is not allowed' },
+      403: { description: 'Not a member of this tenant, or the action is not allowed. An API key whose business lost the `api-access` module gets `data: { code: \'module_disabled\', module, message }` (SA-14).' },
     },
   },
 })

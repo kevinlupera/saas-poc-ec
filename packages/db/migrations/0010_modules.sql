@@ -53,13 +53,18 @@ CREATE TRIGGER tenant_module_event_no_truncate BEFORE TRUNCATE ON "tenant_module
 INSERT INTO "module" ("key", "name", "description", "stage", "updated_by")
 VALUES ('api-access', 'Acceso por API', 'Claves de API para las integraciones del negocio.', 'general', 'migration');
 --> statement-breakpoint
--- Before modules, every business could create API keys. Businesses already on a plan (whose versions list no
--- modules, and are immutable) keep that through an audited override, until staff decide otherwise.
+-- Before modules, every business could create API keys. Keep that, through an audited override, for businesses
+-- already on a plan (whose versions list no modules, and are immutable) and for businesses that own keys (moving them
+-- to an older plan later would otherwise stop their keys), until staff decide otherwise.
 INSERT INTO "tenant_module" ("organization_id", "module_key", "enabled", "actor_id", "reason")
-SELECT "organization_id", 'api-access', true, 'migration', 'SA-14: API access the business had before modules'
-FROM "tenant_subscription"
-JOIN "plan_version" ON "plan_version"."id" = "tenant_subscription"."plan_version_id"
-WHERE NOT ('api-access' = ANY ("plan_version"."modules"));
+SELECT "organization"."id", 'api-access', true, 'migration', 'SA-14: API access the business had before modules'
+FROM "organization"
+WHERE EXISTS (
+    SELECT 1 FROM "tenant_subscription"
+    JOIN "plan_version" ON "plan_version"."id" = "tenant_subscription"."plan_version_id"
+    WHERE "tenant_subscription"."organization_id" = "organization"."id" AND NOT ('api-access' = ANY ("plan_version"."modules"))
+  )
+  OR EXISTS (SELECT 1 FROM "apikey" WHERE "apikey"."reference_id" = "organization"."id");
 --> statement-breakpoint
 INSERT INTO "tenant_module_event" ("organization_id", "module_key", "enabled", "actor_id", "reason")
 SELECT "organization_id", 'api-access', true, 'migration', 'SA-14: API access the business had before modules'

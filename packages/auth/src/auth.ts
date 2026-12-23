@@ -216,7 +216,7 @@ export function createAuth(config: AuthConfig) {
             }
             await modules.requireEnabled(organizationId, BUILT_IN_MODULES.apiAccess).catch((e: unknown) => {
               if (!(e instanceof ModuleDisabledError)) throw e
-              throw new APIError('FORBIDDEN', { code: e.code, message: e.message })
+              throw new APIError('FORBIDDEN', { code: e.code, module: e.module, message: e.message })
             })
           }
         }

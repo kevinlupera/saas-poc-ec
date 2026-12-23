@@ -13,12 +13,13 @@ const loaded = ref(false)
 const notice = ref('')
 const invalid = ref('')
 const stages = Object.keys(MODULE_STAGE_LABELS) as ModuleStageView[]
-// The open form: a new module, or the key of the one being edited.
-const editing = ref<string | 'new' | null>(null)
+// The open form: a new module, or the module being edited (by key; any key is valid, so "new" is its own flag).
+const editing = ref<{ mode: 'new' } | { mode: 'edit'; key: string } | null>(null)
+const editingKey = computed(() => (editing.value?.mode === 'edit' ? editing.value.key : null))
 const form = reactive({ key: '', name: '', description: '', stage: 'beta' as ModuleStageView })
 
 watch(editing, (value) => {
-  const current = modules.value.find((m) => m.key === value)
+  const current = value?.mode === 'edit' ? modules.value.find((m) => m.key === value.key) : undefined
   Object.assign(form, current ? { ...current } : { key: '', name: '', description: '', stage: 'beta' })
 })
 
@@ -32,7 +33,7 @@ async function save() {
   notice.value = ''
   invalid.value = ''
   error.value = ''
-  if (editing.value === 'new' && !/^[a-z0-9][a-z0-9-]{1,39}$/.test(form.key)) {
+  if (editing.value?.mode === 'new' && !/^[a-z0-9][a-z0-9-]{1,39}$/.test(form.key)) {
     invalid.value = 'La clave lleva de 2 a 40 letras minúsculas, números o guiones, sin espacios.'
     return
   }
@@ -43,11 +44,11 @@ async function save() {
   const body = { name: form.name.trim(), description: form.description.trim(), stage: form.stage }
   let done = false
   await run(async () => {
-    if (editing.value === 'new') {
+    if (editing.value?.mode === 'new') {
       const created = await $api('/api/platform/modules', { method: 'POST', body: { key: form.key, ...body } })
       notice.value = `Agregaste el módulo ${created.name}.`
     } else {
-      const updated = await $api(`/api/platform/modules/${editing.value}`, { method: 'PUT', body })
+      const updated = await $api(`/api/platform/modules/${editingKey.value}`, { method: 'PUT', body })
       notice.value = `Guardaste el módulo ${updated.name}: ${MODULE_STAGE_LABELS[updated.stage].toLowerCase()}.`
     }
     editing.value = null
@@ -69,12 +70,12 @@ onMounted(() => run(load))
     <p class="text-sm text-muted-foreground">
       Un módulo general está activo en los negocios cuyo plan lo incluye. Uno en beta solo en los negocios a los que des acceso desde su detalle. Uno desactivado se apaga para todos al instante.
     </p>
-    <div v-if="props.canManage && editing !== 'new'"><Button :disabled="pending" @click="editing = 'new'">Nuevo módulo</Button></div>
+    <div v-if="props.canManage && editing?.mode !== 'new'"><Button :disabled="pending" @click="editing = { mode: 'new' }">Nuevo módulo</Button></div>
     <AuthMessage v-if="notice">{{ notice }}</AuthMessage>
     <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
     <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
     <form v-if="editing" class="space-y-3 rounded-lg border border-border p-4" :aria-busy="pending" @submit.prevent="save">
-      <AuthField v-if="editing === 'new'" id="module-key" v-model="form.key" label="Clave (la que usan los planes)" maxlength="40" :disabled="pending" />
+      <AuthField v-if="editing.mode === 'new'" id="module-key" v-model="form.key" label="Clave (la que usan los planes)" maxlength="40" :disabled="pending" />
       <AuthField id="module-name" v-model="form.name" label="Nombre" maxlength="100" :disabled="pending" />
       <AuthField id="module-description" v-model="form.description" label="Descripción (opcional)" maxlength="500" :disabled="pending" />
       <div class="space-y-2">
@@ -84,7 +85,7 @@ onMounted(() => run(load))
         </select>
       </div>
       <div class="flex gap-2">
-        <Button type="submit" :disabled="pending">{{ editing === 'new' ? 'Agregar módulo' : 'Guardar' }}</Button>
+        <Button type="submit" :disabled="pending">{{ editing.mode === 'new' ? 'Agregar módulo' : 'Guardar' }}</Button>
         <Button type="button" variant="outline" :disabled="pending" @click="editing = null">Cancelar</Button>
       </div>
     </form>
@@ -98,7 +99,7 @@ onMounted(() => run(load))
           <p v-if="m.description" class="text-sm text-muted-foreground">{{ m.description }}</p>
           <p class="text-sm">{{ MODULE_STAGE_LABELS[m.stage] }}</p>
         </div>
-        <Button v-if="props.canManage && editing !== m.key" variant="outline" size="sm" :disabled="pending" @click="editing = m.key">Editar</Button>
+        <Button v-if="props.canManage && editingKey !== m.key" variant="outline" size="sm" :disabled="pending" @click="editing = { mode: 'edit', key: m.key }">Editar</Button>
       </li>
       <li v-if="loaded && !modules.length" class="p-4 text-sm text-muted-foreground">Aún no hay módulos.</li>
     </ul>

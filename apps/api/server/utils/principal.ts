@@ -20,6 +20,7 @@ import {
 } from '@saas/core'
 import { createError, type H3Event } from 'h3'
 import { getContainer } from './container'
+import { moduleDisabled } from './endpoints'
 
 /** Maps core errors to HTTP. Anything else is a real failure and keeps bubbling up. */
 function toHttp(e: unknown): never {
@@ -35,7 +36,7 @@ function toHttp(e: unknown): never {
   if (e instanceof PlanCodeTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'plan_code_taken' } })
   if (e instanceof ModuleKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'module_key_taken' } })
   // A module that is off for the business (SA-14): which one, so a client can tell it from a missing permission.
-  if (e instanceof ModuleDisabledError) throw createError({ statusCode: 403, statusMessage: 'Forbidden', data: { code: e.code, module: e.module } })
+  if (e instanceof ModuleDisabledError) throw createError({ statusCode: 403, statusMessage: 'Forbidden', data: moduleDisabled(e) })
   if (e instanceof TenantStatusConflictError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: e.code } })
   throw e
 }
