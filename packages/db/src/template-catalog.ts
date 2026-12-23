@@ -111,12 +111,19 @@ export function makeTemplateCatalog<C = TemplateContentRow>(db: Db) {
       }
     },
 
-    async publishVersion(templateId: string, input: { name: string; content: C; actorId: string }): Promise<TemplateRow<C> | 'not_found'> {
+    /** `stale` when the current version is no longer `baseVersionId`: another edit was published since it was opened. */
+    async publishVersion(templateId: string, input: { name: string; content: C; baseVersionId: string; actorId: string }): Promise<TemplateRow<C> | 'not_found' | 'stale'> {
       if (!isUuid(templateId)) return 'not_found'
       return db.transaction(async (tx) => {
-        // Locked: two edits at once get consecutive versions instead of one failing on the unique (template_id, version).
-        const [locked] = await tx.select({ id: verticalTemplate.id }).from(verticalTemplate).where(eq(verticalTemplate.id, templateId)).for('update')
+        // Locked: of two edits from the same version, the second sees the first's version and is refused, instead of
+        // silently replacing its content.
+        const [locked] = await tx
+          .select({ id: verticalTemplate.id, currentVersionId: verticalTemplate.currentVersionId })
+          .from(verticalTemplate)
+          .where(eq(verticalTemplate.id, templateId))
+          .for('update')
         if (!locked) return 'not_found' as const
+        if (locked.currentVersionId !== input.baseVersionId) return 'stale' as const
         const [last] = await tx
           .select({ version: verticalTemplateVersion.version })
           .from(verticalTemplateVersion)

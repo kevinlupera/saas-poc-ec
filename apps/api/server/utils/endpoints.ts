@@ -215,7 +215,7 @@ export const createTemplate = async (templates: TemplateUseCases, principal: Pri
 
 /** PUT /api/platform/templates/{templateId}: publishes the next version; businesses keep theirs. Superadmin. */
 export const publishTemplateVersion = async (templates: TemplateUseCases, principal: Principal, templateId: string, body: PublishTemplateVersionRequest): Promise<TemplateView> =>
-  templateView(await templates.publishVersion(principal, templateId, { name: body.name, content: body.content }))
+  templateView(await templates.publishVersion(principal, templateId, { name: body.name, content: body.content, baseVersionId: body.baseVersionId }))
 
 const defaultMessageView = (m: StoredDefaultMessage): DefaultMessageView => ({ ...m, updatedAt: m.updatedAt.toISOString() })
 

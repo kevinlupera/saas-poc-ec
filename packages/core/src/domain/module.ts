@@ -89,10 +89,20 @@ export function validateModuleFields(input: { name: unknown; description: unknow
   return { name: text(input.name, 'name', 100), description: text(input.description, 'description', 500, true), stage: input.stage as ModuleStage }
 }
 
-/** Like `validateModuleFields`, but a missing (undefined) description stays undefined: keep the stored one. */
-export function validateModuleUpdate(input: { name: unknown; description?: unknown; stage: unknown }): Omit<Module, 'key' | 'description'> & { description?: string } {
-  const { name, description, stage } = validateModuleFields({ ...input, description: input.description ?? '' })
-  return input.description === undefined ? { name, stage } : { name, description, stage }
+/**
+ * A change: only the fields given, each checked like `validateModuleFields`; a missing (undefined) one keeps the stored
+ * value, so a form opened before someone else's change (a module disabled meanwhile) does not undo it.
+ */
+export function validateModuleUpdate(input: { name?: unknown; description?: unknown; stage?: unknown }): Partial<Omit<Module, 'key'>> {
+  const out: Partial<Omit<Module, 'key'>> = {}
+  if (input.stage !== undefined) {
+    if (!MODULE_STAGES.includes(input.stage as ModuleStage)) throw new InvalidModuleError(`stage must be one of ${MODULE_STAGES.join(', ')}`)
+    out.stage = input.stage as ModuleStage
+  }
+  if (input.name !== undefined) out.name = text(input.name, 'name', 100)
+  if (input.description !== undefined) out.description = text(input.description, 'description', 500, true)
+  if (Object.keys(out).length === 0) throw new InvalidModuleError('nothing to change: give name, description or stage')
+  return out
 }
 
 /** Checks a new module's key. Throws `InvalidModuleError`. */

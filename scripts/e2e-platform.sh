@@ -114,6 +114,10 @@ R=$(call POST "/api/tenants/$ORG/api-keys" "$OWNER" "$KEY_BODY"); expect "suspen
 AUTH_KEY_BODY="{\"name\":\"k\",\"configId\":\"org-keys\",\"organizationId\":\"$ORG\"}"
 R=$(call POST /api/auth/api-key/create "$OWNER" "$AUTH_KEY_BODY"); expect "suspended: no new API keys through Better Auth either" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
 R=$(call POST /api/auth/api-key/create "" "$AUTH_KEY_BODY"); expect "suspended: not readable without a session" "401 UNAUTHORIZED_SESSION" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+# Deleting the business would drop its suspension (tenant_account cascades) while its data and keys stay: refused.
+DELETE_ORG_BODY="{\"organizationId\":\"$ORG\"}"
+R=$(call POST /api/auth/organization/delete "$OWNER" "$DELETE_ORG_BODY"); expect "suspended: the owner cannot delete the business" "404 ORGANIZATION_DELETION_DISABLED" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+expect "suspended: still suspended after the delete attempt" "1" "$($PSQL -c "SELECT count(*) FROM tenant_account WHERE organization_id = '$ORG' AND suspended_at IS NOT NULL")"
 expect "suspended: data kept" "$BEFORE" "$($PSQL -c "SELECT count(*) FROM appointment WHERE tenant_id = '$ORG'")"
 R=$(call GET "/api/platform/tenants?query=p$S-platform&status=suspended" "$SUP"); expect "suspended: listed as suspended" 1 "$(echo "$R" | field "d['total']")"
 R=$(call GET "/api/platform/tenants/$ORG" "$SUP"); expect "suspended: audited with its reason" "suspended unpaid sa$S@t.co" "$(echo "$R" | field "d['statusHistory'][0]['kind']") $(echo "$R" | field "d['statusHistory'][0]['reason']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
@@ -143,6 +147,7 @@ APIKEY=$(echo "$R" | field "d['key']")
 R=$(curl -s -m 30 -w '\n%{http_code}' -H "x-api-key: $APIKEY" "$B/api/tenants/$ORG/modules"); expect "modules: the key reads them" 200 "$(echo "$R" | code)"
 R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"name":"Lista de espera","description":"Avisa si se libera un turno","stage":"beta"}'); expect "modules: describe it" 200 "$(echo "$R" | code)"
 R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"name":"Lista de espera","stage":"disabled"}'); expect "modules: disable for everyone, description kept" "200 disabled Avisa si se libera un turno" "$(echo "$R" | code) $(echo "$R" | field "d['stage']") $(echo "$R" | field "d['description']")"
+R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"description":"Avisa si se libera una hora"}'); expect "modules: a description change keeps the stage someone else set" "200 disabled" "$(echo "$R" | code) $(echo "$R" | field "d['stage']")"
 R=$(call GET "/api/tenants/$ORG/modules" "$OWNER"); expect "modules: disabled wins over the business's access" "['api-access']" "$(echo "$R" | field "d['modules']")"
 R=$(call PUT "/api/platform/tenants/$ORG/modules/api-access" "$SA" '{"enabled":null,"reason":"fin"}'); expect "modules: back to the plan" "200 False not_in_plan" "$(echo "$R" | code) $(echo "$R" | field "[m['enabled'] for m in d if m['key'] == 'api-access'][0]") $(echo "$R" | field "[m['source'] for m in d if m['key'] == 'api-access'][0]")"
 R=$(curl -s -m 30 -w '\n%{http_code}' -H "x-api-key: $APIKEY" "$B/api/tenants/$ORG/modules"); expect "modules: without api-access the existing key stops working" "403 module_disabled api-access" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']") $(echo "$R" | field "d['data']['module']")"
@@ -159,15 +164,16 @@ R=$(call POST /api/platform/templates "$SA" "$TPL_BODY"); expect "templates: sup
 TPL=$(echo "$R" | field "d['id']")
 TPL_V1=$(echo "$R" | field "d['current']['id']")
 R=$(call POST /api/platform/templates "$SA" "$TPL_BODY"); expect "templates: one per business type" "409 template_key_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
-BAD_TPL="{\"name\":\"Uñas\",\"content\":${TPL_CONTENT/\"durationMin\":45/\"durationMin\":1}}"
+BAD_TPL="{\"baseVersionId\":\"$TPL_V1\",\"name\":\"Uñas\",\"content\":${TPL_CONTENT/\"durationMin\":45/\"durationMin\":1}}"
 R=$(call PUT "/api/platform/templates/$TPL" "$SA" "$BAD_TPL"); expect "templates: the message names the field" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'services[0].durationMin' in d['message']")"
-NOPE_MOD="{\"name\":\"Uñas\",\"content\":${TPL_CONTENT/\"modules\":[]/\"modules\":[\"nope-$S\"]}}"
+NOPE_MOD="{\"baseVersionId\":\"$TPL_V1\",\"name\":\"Uñas\",\"content\":${TPL_CONTENT/\"modules\":[]/\"modules\":[\"nope-$S\"]}}"
 R=$(call PUT "/api/platform/templates/$TPL" "$SA" "$NOPE_MOD"); expect "templates: modules must be in the catalog" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'nope-$S' in d['message']")"
 # No business creation flow uses templates yet (SA-05, NA-01): mark the e2e business as created from version 1.
 $PSQL -c "INSERT INTO tenant_account (organization_id, template_version_id) VALUES ('$ORG', '$TPL_V1') ON CONFLICT (organization_id) DO UPDATE SET template_version_id = EXCLUDED.template_version_id" >/dev/null
-V2_TPL="{\"name\":\"Uñas y spa\",\"content\":${TPL_CONTENT/Manicure/Pedicure}}"
+V2_TPL="{\"baseVersionId\":\"$TPL_V1\",\"name\":\"Uñas y spa\",\"content\":${TPL_CONTENT/Manicure/Pedicure}}"
 R=$(call PUT "/api/platform/templates/$TPL" "$SA" "$V2_TPL"); expect "templates: version 2 published, the business stays on 1" "200 2 0 1" "$(echo "$R" | code) $(echo "$R" | field "d['current']['version']") $(echo "$R" | field "d['businesses']['current']") $(echo "$R" | field "d['businesses']['outdated']")"
 expect "templates: the business still points to version 1" "$TPL_V1" "$($PSQL -c "SELECT template_version_id FROM tenant_account WHERE organization_id = '$ORG'")"
+R=$(call PUT "/api/platform/templates/$TPL" "$SA" "$V2_TPL"); expect "templates: an edit from version 1 after version 2 is refused, not overwritten" "409 template_version_stale" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 R=$(call GET "/api/platform/templates/$TPL" "$SUP"); expect "templates: soporte reads the versions, newest first" "200 [2, 1] Pedicure" "$(echo "$R" | code) $(echo "$R" | field "[v['version'] for v in d['versions']]") $(echo "$R" | field "d['current']['content']['services'][0]['name']")"
 R=$(call GET "/api/platform/templates/00000000-0000-0000-0000-000000000000" "$SUP"); expect "templates: unknown template" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 

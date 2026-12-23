@@ -60,7 +60,7 @@ test('create, a taken key, publish versions; a business keeps the version it was
   orgs.push(org)
   await owner.query('INSERT INTO tenant_account (organization_id, vertical, template_version_id) VALUES ($1, $2, $3)', [org, key, created.current.id])
 
-  const v2 = await catalog.publishVersion(created.id, { name: 'Spa y estética', content: content('Facial'), actorId: 'staff-2' })
+  const v2 = await catalog.publishVersion(created.id, { name: 'Spa y estética', content: content('Facial'), baseVersionId: created.current.id, actorId: 'staff-2' })
   assert.ok(v2 !== 'not_found')
   assert.equal(v2.current.version, 2)
   assert.equal(v2.name, 'Spa y estética')
@@ -89,13 +89,18 @@ test('versions are immutable, and unknown ids are reported', async () => {
   await assert.rejects(app.$client.query("INSERT INTO vertical_template_version (template_id, version, created_by, content) VALUES ($1, 9, 's', '[]')", [created.id]))
   assert.equal(await catalog.get('nope'), 'not_found')
   assert.equal(await catalog.get(randomUUID()), 'not_found')
-  assert.equal(await catalog.publishVersion(randomUUID(), { name: 'x', content: content('A'), actorId: 's' }), 'not_found')
+  assert.equal(await catalog.publishVersion(randomUUID(), { name: 'x', content: content('A'), baseVersionId: randomUUID(), actorId: 's' }), 'not_found')
 })
 
-test('two versions published at once get consecutive numbers', async () => {
+test('two edits published at once from the same version: one becomes version 2, the other is refused as stale', async () => {
   const created = await catalog.create({ key: `t-${randomUUID().slice(0, 8)}`, name: 'X', content: content('A'), actorId: 's' })
   assert.ok(created !== 'key_taken')
   templateIds.push(created.id)
-  const results = await Promise.all([1, 2].map((n) => catalog.publishVersion(created.id, { name: 'X', content: content(`S${n}`), actorId: 's' })))
-  assert.deepEqual(results.map((r) => (r === 'not_found' ? 0 : r.current.version)).sort(), [2, 3])
+  const results = await Promise.all([1, 2].map((n) => catalog.publishVersion(created.id, { name: 'X', content: content(`S${n}`), baseVersionId: created.current.id, actorId: 's' })))
+  assert.deepEqual(results.map((r) => (typeof r === 'string' ? r : r.current.version)).sort(), [2, 'stale'].sort())
+  // From the new current version it publishes.
+  const current = results.find((r) => typeof r !== 'string')!
+  assert.ok(typeof current !== 'string')
+  const v3 = await catalog.publishVersion(created.id, { name: 'X', content: content('S3'), baseVersionId: current.current.id, actorId: 's' })
+  assert.ok(typeof v3 !== 'string' && v3.current.version === 3)
 })

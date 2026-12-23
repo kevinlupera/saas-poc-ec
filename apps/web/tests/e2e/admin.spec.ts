@@ -167,8 +167,8 @@ test('superadmin publishes a new version and migrates the tenants on the old one
   await page.goto('/admin')
   await page.getByRole('tab', { name: 'Planes' }).click()
   await page.getByRole('button', { name: 'Editar (nueva versión)' }).click()
-  await page.getByLabel('Precio mensual').fill('29')
-  await page.getByLabel('Sedes').fill('')
+  await page.getByLabel('Precio mensual', { exact: true }).fill('29')
+  await page.getByLabel('Sedes', { exact: true }).fill('')
   await page.getByRole('button', { name: 'Publicar nueva versión' }).click()
   await expect(page.getByText('Publicaste la versión 2 de Pro.')).toBeVisible()
   expect(bodies[0]).toEqual({ name: 'Pro', terms: { ...plan.current, id: undefined, version: undefined, createdAt: undefined, priceCents: 2900 } })
@@ -200,8 +200,8 @@ test('staff list tenants and filter them; only filled filters reach the API', as
   await expect(page.getByText('Página 1 de 2')).toBeVisible()
   expect([...queries[0]!.keys()]).toEqual(['page'])
 
-  await page.getByLabel('Estado').selectOption('suspended')
-  await page.getByLabel('Plan').selectOption('Pro')
+  await page.getByLabel('Estado', { exact: true }).selectOption('suspended')
+  await page.getByLabel('Plan', { exact: true }).selectOption('Pro')
   await page.getByLabel('Buscar por nombre, slug o email del dueño').fill('ana')
   await page.getByRole('button', { name: 'Buscar' }).click()
   await expect(page.getByText('Ningún negocio coincide con la búsqueda.')).toBeVisible()
@@ -219,11 +219,11 @@ test('paging keeps the filters of the page on screen, even after the form change
     return json(route, { ...tenantPage([tenant], 30), page: Number(query.page) })
   })
   await page.goto('/admin')
-  await page.getByLabel('Estado').selectOption('trial')
+  await page.getByLabel('Estado', { exact: true }).selectOption('trial')
   await page.getByRole('button', { name: 'Buscar' }).click()
   await expect(page.getByText('Página 1 de 2')).toBeVisible()
   // Changed but not searched: the next page still uses the applied filter.
-  await page.getByLabel('Estado').selectOption('suspended')
+  await page.getByLabel('Estado', { exact: true }).selectOption('suspended')
   await page.getByRole('button', { name: 'Siguiente' }).click()
   await expect(page.getByText('Página 2 de 2')).toBeVisible()
   expect(queries.at(-1)).toEqual({ status: 'trial', page: '2' })
@@ -292,7 +292,7 @@ test('superadmin changes a tenant plan with a reason', async ({ page }) => {
   await page.getByRole('button', { name: 'Cambiar plan' }).click()
   await expect(page.getByText('Elige un plan y escribe el motivo del cambio.')).toBeVisible()
   await page.getByLabel('Cambiar plan').selectOption(plan.id)
-  await page.getByLabel('Motivo del cambio').fill('Upgrade pedido por el dueño')
+  await page.getByLabel('Motivo del cambio', { exact: true }).fill('Upgrade pedido por el dueño')
   await page.getByRole('button', { name: 'Cambiar plan' }).click()
   await expect(page.getByText('Plan actualizado. Los límites aplican desde ya.')).toBeVisible()
   expect(body).toEqual({ planId: plan.id, reason: 'Upgrade pedido por el dueño' })
@@ -394,14 +394,14 @@ test('superadmin adds a beta module, then disables it for everyone', async ({ pa
   await page.getByRole('tab', { name: 'Módulos' }).click()
   await page.getByRole('button', { name: 'Nuevo módulo' }).click()
   await page.getByLabel('Clave (la que usan los planes)').fill('Lista Espera')
-  await page.getByLabel('Nombre').fill('Lista de espera')
+  await page.getByLabel('Nombre', { exact: true }).fill('Lista de espera')
   await page.getByRole('button', { name: 'Agregar módulo' }).click()
   await expect(page.getByText('La clave lleva de 2 a 40 letras minúsculas', { exact: false })).toBeVisible()
   await page.getByLabel('Clave (la que usan los planes)').fill('waitlist')
   await page.getByRole('button', { name: 'Agregar módulo' }).click()
   await expect(page.getByText('Agregaste el módulo Lista de espera.')).toBeVisible()
   await page.getByRole('listitem').filter({ hasText: 'waitlist' }).getByRole('button', { name: 'Editar' }).click()
-  await page.getByLabel('Estado').selectOption('disabled')
+  await page.getByLabel('Estado', { exact: true }).selectOption('disabled')
   await page.getByRole('button', { name: 'Guardar' }).click()
   await expect(page.getByText('Guardaste el módulo Lista de espera: desactivado para todos.')).toBeVisible()
   expect(bodies).toEqual([
@@ -470,7 +470,7 @@ test('soporte previews a template booking page but cannot edit it', async ({ pag
 })
 
 test('superadmin publishes a new template version; the preview follows the editor', async ({ page }) => {
-  let body: { name: string; content: typeof barberiaContent } | undefined
+  let body: { name: string; content: typeof barberiaContent; baseVersionId: string } | undefined
   await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
   await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
   await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
@@ -500,6 +500,8 @@ test('superadmin publishes a new template version; the preview follows the edito
     { name: 'Barba', durationMin: 20, priceCents: 550 },
   ])
   expect(body?.content.policies.reminderHoursBefore).toEqual([24, 2])
+  // Published from the version that was open, so a version published meanwhile is refused instead of overwritten.
+  expect(body?.baseVersionId).toBe('tv-1')
 })
 
 const reminderEs = { kind: 'reminder', locale: 'es', subject: 'Recordatorio de tu cita', body: 'Hola {cliente}, te esperamos a las {hora}.', updatedAt: '2026-12-01T15:00:00.000Z', updatedBy: 'migration' }
