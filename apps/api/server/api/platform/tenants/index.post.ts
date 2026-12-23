@@ -43,7 +43,7 @@ defineRouteMeta({
                   type: 'string',
                   enum: ['sent', 'failed', 'uncertain'],
                   description:
-                    'The business exists either way. `failed`: the mail service reported an error; send it again with `POST /api/platform/tenants/{tenantId}/owner-invitation`. `uncertain`: the mail service did not confirm it, so it may still arrive (for an owner with no password, a new email voids the earlier link)',
+                    'The business exists either way. `failed`: the email did not go (the link could not be made, or the mail service could not be reached or refused it); send it again with `POST /api/platform/tenants/{tenantId}/owner-invitation`. `uncertain`: the mail service did not confirm it, so it may still arrive (for an owner with no password, a new email voids the earlier link)',
                 },
               },
             },

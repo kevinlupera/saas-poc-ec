@@ -47,7 +47,8 @@ async function resendInvitation() {
   trialAction.error.value = ''
   await inviteAction.run(async () => {
     const sent = await $api(`/api/platform/tenants/${props.tenantId}/owner-invitation`, { method: 'POST' })
-    // A note from the creation about the first email is outdated once this one has an answer.
+    // A note from the creation about the first email is outdated once this one has an answer. Without an answer (no
+    // connection, an error page) the note stays, since what became of this email is unknown.
     emit('invited')
     if (sent.email === 'failed') return void (inviteAction.error.value = `No pudimos enviar el email a ${sent.ownerEmail}. Inténtalo de nuevo en un momento.`)
     if (sent.email === 'uncertain')
