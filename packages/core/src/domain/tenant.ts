@@ -100,6 +100,7 @@ export interface TenantDetail extends TenantSummary {
   /**
    * Latest session activity of any member (staff impersonation left out); null when none is left (sign-out deletes
    * sessions). A member of several tenants counts in each: a session does not record which tenant it worked in.
+   * Approximate to the day: Better Auth refreshes a session's `updated_at` at most once a day (`updateAge`).
    */
   lastAccessAt: Date | null
   /** Plan changes, newest first: who, when, why, from which version to which. */

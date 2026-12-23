@@ -81,7 +81,7 @@ onMounted(async () => {
         <dd>{{ detail.plan ? `${detail.plan.name} v${detail.plan.version}${detail.plan.outdated ? ' (versión anterior)' : ''}` : 'Sin plan' }}</dd>
         <dt class="text-muted-foreground">Tipo</dt><dd>{{ detail.vertical ?? '—' }}</dd>
         <dt class="text-muted-foreground">Alta</dt><dd>{{ date.format(new Date(detail.createdAt)) }}</dd>
-        <dt class="text-muted-foreground">Último acceso del equipo</dt><dd>{{ detail.lastAccessAt ? dateTime.format(new Date(detail.lastAccessAt)) : 'Sin datos' }}</dd>
+        <dt class="text-muted-foreground">Último acceso del equipo</dt><dd>{{ detail.lastAccessAt ? date.format(new Date(detail.lastAccessAt)) : 'Sin datos' }}</dd>
       </dl>
 
       <div class="space-y-2">

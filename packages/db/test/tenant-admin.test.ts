@@ -180,7 +180,7 @@ test('detail: usage against the plan limits, staff, last access and plan history
   const addSession = (userId: string, updatedAgo: string, activeOrg: string | null, impersonatedBy: string | null = null) =>
     owner.query(
       `INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id, active_organization_id, impersonated_by)
-       VALUES ($1, now() + interval '1 day', $2, now() - interval '2 days', now() - $3::interval, $4, $5, $6)`,
+       VALUES ($1, (now() at time zone 'utc') + interval '1 day', $2, (now() at time zone 'utc') - interval '2 days', (now() at time zone 'utc') - $3::interval, $4, $5, $6)`,
       [`s-${randomUUID()}`, randomUUID(), updatedAgo, userId, activeOrg, impersonatedBy],
     )
   // The owner an hour ago, with another tenant active: still this tenant's team.

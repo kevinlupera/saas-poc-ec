@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'getTenantDetail',
     summary: 'Tenant detail for support',
     description:
-      "Platform staff only (any staff role with a verified second factor). One tenant: plan and status, usage against the plan limits (professionals, locations, appointments created this month; null limit = unlimited), members with their role, last access and the 50 latest plan changes (who, when, why). Usage is counts only. The month is the plan limit's window: the time zone of the tenant's first location (UTC without one). Last access is the latest session activity of any member of the tenant, staff impersonation left out; null when none is left (signing out deletes sessions). A member of several tenants counts in each.",
+      "Platform staff only (any staff role with a verified second factor). One tenant: plan and status, usage against the plan limits (professionals, locations, appointments created this month; null limit = unlimited), members with their role, last access and the 50 latest plan changes (who, when, why). Usage is counts only. The month is the plan limit's window: the time zone of the tenant's first location (UTC without one). Last access is the latest session activity of any member of the tenant, staff impersonation left out; null when none is left (signing out deletes sessions). A member of several tenants counts in each. Approximate to the day: sessions refresh it at most once a day.",
     security: [{ sessionCookie: [] }],
     parameters: [{ in: 'path', name: 'tenantId', required: true, description: 'Organization id', schema: { type: 'string' } }],
     responses: {
