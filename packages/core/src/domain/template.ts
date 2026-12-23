@@ -192,6 +192,8 @@ export function validateTemplateContent(input: unknown): TemplateContent {
     const message = text(value, `messages.${kind}`, LIMITS.message)
     const unknown = [...message.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!).filter((v) => !(MESSAGE_VARIABLES as readonly string[]).includes(v))
     if (unknown.length) throw new InvalidTemplateError(`messages.${kind}: unknown variable {${unknown[0]}}; use ${MESSAGE_VARIABLES.map((v) => `{${v}}`).join(', ')}`)
+    // A brace left over once the variables are out ("{cliente" or "{{hora}}") would reach clients as typed.
+    if (/[{}]/.test(message.replace(/\{[a-z_]+\}/g, ''))) throw new InvalidTemplateError(`messages.${kind}: a { or } without its pair; write variables as {cliente}`)
     messages[kind as MessageKind] = message
   }
 

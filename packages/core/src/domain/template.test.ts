@@ -37,6 +37,9 @@ test('each part is checked and the message names the field', () => {
     [{ messages: { birthday: 'x' } }, /unknown kind birthday/],
     [{ messages: { reminder: '' } }, /messages\.reminder/],
     [{ messages: { reminder: 'Hola {nombre}, a las {hora}' } }, /messages\.reminder: unknown variable \{nombre\}/],
+    [{ messages: { reminder: 'Hola {cliente, a las {hora}' } }, /messages\.reminder/],
+    [{ messages: { reminder: 'Hola {{cliente}}' } }, /messages\.reminder/],
+    [{ messages: { confirmation: 'Listo}' } }, /messages\.confirmation: a \{ or \} without its pair/],
   ]
   for (const [over, message] of cases) assert.throws(() => validateTemplateContent(without(over)), (e: unknown) => e instanceof InvalidTemplateError && message.test(e.message), String(message))
   assert.throws(() => validateTemplateContent(null), InvalidTemplateError)

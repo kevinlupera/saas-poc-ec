@@ -48,8 +48,8 @@ async function save(body: { key: string; name: string; content: TemplateContentV
   notice.value = ''
   invalid.value = ''
   error.value = ''
-  let id = ''
   await run(async () => {
+    let id: string
     if (editing.value === 'open' && open.value) {
       const t = await $api(`/api/platform/templates/${open.value.id}`, { method: 'PUT', body: { name: body.name, content: body.content } })
       notice.value = `Publicaste la versión ${t.current.version} de ${t.name}. Los negocios ya creados mantienen la suya.`
@@ -60,15 +60,15 @@ async function save(body: { key: string; name: string; content: TemplateContentV
       id = t.id
     }
     editing.value = null
+    // Still pending while it reloads, so no other template opens in between. A failed reload is not a failed save.
+    try {
+      await load()
+      const detail = await $api(`/api/platform/templates/${id}`)
+      open.value = detail
+    } catch {
+      invalid.value = 'El cambio se guardó, pero no pudimos recargar las plantillas. Recarga la página para verlas al día.'
+    }
   })
-  if (!id) return
-  try {
-    await load()
-    const detail = await $api(`/api/platform/templates/${id}`)
-    open.value = detail
-  } catch {
-    invalid.value = 'El cambio se guardó, pero no pudimos recargar las plantillas. Recarga la página para verlas al día.'
-  }
 }
 
 onMounted(() => run(load))
@@ -101,7 +101,7 @@ onMounted(() => run(load))
     <section v-if="open" :aria-label="open.name" class="space-y-4">
       <header class="flex flex-wrap items-baseline justify-between gap-2">
         <h3 class="text-lg font-semibold">{{ open.name }} <span class="text-sm font-normal text-muted-foreground">versión {{ open.current.version }}</span></h3>
-        <Button v-if="props.canManage && editing !== 'open'" variant="outline" size="sm" :disabled="pending" @click="editing = 'open'">Editar (nueva versión)</Button>
+        <Button v-if="props.canManage && editing !== 'open'" variant="outline" size="sm" :disabled="pending || editing !== null" @click="editing = 'open'">Editar (nueva versión)</Button>
       </header>
       <AdminTemplateEditor v-if="editing === 'open'" :key="open.current.id" :template="open" :modules="modules" :modules-failed="modulesFailed" :pending="pending" @submit="save" @cancel="editing = null" />
       <AdminBookingPreview v-else class="max-w-md" :content="open.current.content" :business-name="open.name" />
