@@ -25,7 +25,7 @@ const reminder = (key: string): NewNotification => ({
 
 /** In-memory queue with the port's lease semantics: the real one (Postgres) is tested in packages/db. */
 function memoryQueue() {
-  const messages: (Notification & { lockedUntil?: Date })[] = []
+  const messages: (Notification & { lockedUntil?: Date; sendingThrough?: string | null })[] = []
   const recorded: { tenantId: string; id: string; attempt: number; deliveries: DeliveryAttempt[]; result: AttemptResult }[] = []
   const claims: string[] = []
   const queue: NotificationQueue = {
@@ -33,7 +33,7 @@ function memoryQueue() {
       const existing = messages.find((m) => m.tenantId === tenantId && m.idempotencyKey === input.idempotencyKey)
       if (existing) return { notification: existing, created: false }
       const { notBefore, ...content } = input
-      const notification: Notification = { ...content, id: `n${messages.length + 1}`, tenantId, status: 'pending', attempts: 0, nextAttemptAt: notBefore ?? NOW }
+      const notification: Notification = { ...content, id: `n${messages.length + 1}`, tenantId, status: 'pending', attempts: 0, nextAttemptAt: notBefore ?? NOW, pinnedProvider: null }
       messages.push(notification)
       return { notification, created: true }
     },
@@ -44,13 +44,18 @@ function memoryQueue() {
       const due = messages
         .filter((m) => m.tenantId === tenantId && ((m.status === 'pending' && m.nextAttemptAt <= now) || expired(m)))
         .slice(0, limit)
-      for (const m of due) Object.assign(m, { status: 'processing', attempts: m.attempts + 1, lockedUntil: new Date(now.getTime() + leaseMs) })
-      return due.map(({ lockedUntil: _, ...m }) => ({ ...m }))
+      for (const m of due) {
+        Object.assign(m, { status: 'processing', attempts: m.attempts + 1, lockedUntil: new Date(now.getTime() + leaseMs) })
+        m.pinnedProvider = m.pinnedProvider ?? m.sendingThrough ?? null
+        m.sendingThrough = null
+      }
+      return due.map(({ lockedUntil: _, sendingThrough: __, ...m }) => ({ ...m }))
     },
-    async renewLease(tenantId, id, attempt, { now, leaseMs }) {
+    async renewLease(tenantId, id, attempt, { now, leaseMs, sendingThrough }) {
       const m = messages.find((x) => x.tenantId === tenantId && x.id === id && x.status === 'processing' && x.attempts === attempt)
       if (!m) return false
       m.lockedUntil = new Date(now.getTime() + leaseMs)
+      if (sendingThrough !== undefined) m.sendingThrough = sendingThrough
       return true
     },
     async recordAttempt(tenantId, id, attempt, deliveries, result) {
@@ -58,7 +63,11 @@ function memoryQueue() {
       const m = messages.find((x) => x.id === id)!
       if (m.status !== 'processing' || m.attempts !== attempt) return
       m.status = result.status
-      if (result.status === 'pending') m.nextAttemptAt = result.nextAttemptAt
+      m.sendingThrough = null
+      if (result.status === 'pending') {
+        m.nextAttemptAt = result.nextAttemptAt
+        if (result.pinProvider) m.pinnedProvider = result.pinProvider
+      }
     },
   }
   return { queue, messages, recorded, claims }
@@ -228,4 +237,84 @@ test('a batch that outlives its lease is never sent twice by an overlapping run'
 test('a worker without a sender for a channel is a configuration error', () => {
   const { queue } = memoryQueue()
   assert.throws(() => makeProcessNotifications({ queue, tenants: tenants(), senders: { email: [] } }), /sender/)
+})
+
+test('an uncertain delivery pins the message to that provider: later attempts never go to another one, even if the chain changed', async () => {
+  const { queue, messages, recorded } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:pinned'))
+  let clock = NOW
+  const uncertain: NotificationSender = { provider: 'resend:A', send: async () => Promise.reject(new DeliveryUncertainError('timeout')) }
+  const backup = sender('smtp:B')
+  const run = (chain: NotificationSender[], standby: NotificationSender[] = []) =>
+    makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: chain }, standby: { email: standby }, retry: policy, now: () => clock })()
+  await run([uncertain, backup])
+  assert.equal(messages[0]!.pinnedProvider, 'resend:A')
+  assert.deepEqual(backup.sent, [])
+  // Staff turned A off and only B is in the chain: the message waits for A, it does not go through B.
+  clock = new Date(NOW.getTime() + 10 * 60_000)
+  await run([backup])
+  assert.deepEqual(backup.sent, [])
+  assert.match(recorded.at(-1)!.deliveries[0]!.error!, /not sent through another one/)
+  // A is still known (standby, e.g. the mail config): the retry goes to A alone, with the same key.
+  clock = new Date(NOW.getTime() + 60 * 60_000)
+  const keys: string[] = []
+  const recovered: NotificationSender = { provider: 'resend:A', send: async (_c, o) => void keys.push(o.idempotencyKey) }
+  await run([backup], [recovered])
+  assert.deepEqual([messages[0]!.status, keys, backup.sent], ['sent', [`notification/t1/${messages[0]!.id}`], []])
+})
+
+test('a worker that dies while sending leaves the message pinned to that provider: no other provider ever gets it', async () => {
+  const { queue, messages } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:crash'))
+  let clock = NOW
+  const crashing: NotificationSender = { provider: 'resend:A', send: async () => new Promise(() => {}) } // accepted; the worker dies
+  const worker = (chain: NotificationSender[], standby: NotificationSender[] = []) =>
+    makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: chain }, standby: { email: standby }, retry: policy, leaseMs: 60_000, now: () => clock })()
+  worker([crashing, sender('smtp:B')]).catch(() => {}) // never settles: the worker is gone
+  await new Promise((r) => setTimeout(r, 10))
+  // Staff turn A off; after the lease, the next run reclaims the message.
+  clock = new Date(NOW.getTime() + 2 * 60_000)
+  const b = sender('smtp:B')
+  const a = sender('resend:A')
+  await worker([b], [a])
+  assert.deepEqual([messages[0]!.pinnedProvider, b.sent.length, a.sent.length, messages[0]!.status], ['resend:A', 0, 1, 'sent'])
+})
+
+test('an uncertain delivery through a provider without idempotency (SMTP) is not retried: a retry would be a second copy', async () => {
+  const { queue, messages } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:smtp-uncertain'))
+  let calls = 0
+  const smtp: NotificationSender = { provider: 'smtp:B', idempotent: false, send: async () => (calls++, Promise.reject(new DeliveryUncertainError('cut after DATA'))) }
+  const other = sender('resend:A')
+  const summary = await makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [smtp, other] }, retry: policy, now: () => NOW })()
+  assert.deepEqual([summary, calls, other.sent.length, messages[0]!.status], [{ sent: 0, retrying: 0, failed: 1 }, 1, 0, 'failed'])
+})
+
+test('a clear refusal clears the provider being tried, so a worker dying after it does not pin the message there', async () => {
+  const { queue, messages } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:clear-then-die'))
+  let clock = NOW
+  const refusing = sender('resend:A', 'HTTP 401')
+  const dying: NotificationSender = { provider: 'resend:B', send: async () => new Promise(() => {}) }
+  makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [refusing, dying] }, retry: policy, leaseMs: 60_000, now: () => clock })().catch(() => {})
+  await new Promise((r) => setTimeout(r, 10))
+  clock = new Date(NOW.getTime() + 2 * 60_000)
+  const b = sender('resend:B')
+  await makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [sender('resend:A', 'HTTP 401'), b] }, retry: policy, leaseMs: 60_000, now: () => clock })()
+  // It died while B was sending: pinned to B (which may have sent), never to A, which refused.
+  assert.deepEqual([messages[0]!.pinnedProvider, b.sent.length], ['resend:B', 1])
+})
+
+test('a worker that dies while sending through SMTP: the message is not sent again, as SMTP cannot tell a repeat', async () => {
+  const { queue, messages } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:smtp-crash'))
+  let clock = NOW
+  const dying: NotificationSender = { provider: 'smtp:B', idempotent: false, send: async () => new Promise(() => {}) }
+  makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [dying] }, retry: policy, leaseMs: 60_000, now: () => clock })().catch(() => {})
+  await new Promise((r) => setTimeout(r, 10))
+  clock = new Date(NOW.getTime() + 2 * 60_000)
+  let calls = 0
+  const smtp: NotificationSender = { provider: 'smtp:B', idempotent: false, send: async () => void calls++ }
+  await makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [smtp] }, retry: policy, leaseMs: 60_000, now: () => clock })()
+  assert.deepEqual([messages[0]!.status, calls], ['failed', 0])
 })

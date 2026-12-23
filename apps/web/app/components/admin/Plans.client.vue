@@ -89,6 +89,7 @@ onMounted(() => run(load))
 
 <template>
   <div class="space-y-6">
+    <AdminTrialPolicy v-if="loaded" :can-manage="props.canManage" :plans="plans" />
     <div v-if="props.canManage && editing !== 'new'"><Button :disabled="pending" @click="editing = 'new'">Nuevo plan</Button></div>
     <AdminPlanForm v-if="editing === 'new'" :module-keys="moduleKeys" :pending="pending" @submit="save(undefined, $event)" @cancel="editing = null" />
     <AuthMessage v-if="notice">{{ notice }}</AuthMessage>

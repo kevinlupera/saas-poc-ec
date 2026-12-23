@@ -32,6 +32,9 @@ export default defineNitroConfig({
     // Google sign-in: NITRO_GOOGLE_CLIENT_ID + NITRO_GOOGLE_CLIENT_SECRET, both or neither (disabled).
     googleClientId: '',
     googleClientSecret: '',
+    // Global providers' credentials (SA-17): NITRO_PROVIDER_SECRETS_KEY, 32 bytes in base64 (`openssl rand -base64 32`).
+    // Required in production; unset elsewhere = derived from the auth secret.
+    providerSecretsKey: '',
     // Open OAuth dynamic client registration (MCP clients register themselves): NITRO_OAUTH_DCR_ENABLED.
     // Unset = on outside production, off in production.
     oauthDcrEnabled: '',

@@ -38,6 +38,8 @@ export interface TenantDetailRow extends TenantSummaryRow {
   }
   staff: { userId: string; name: string; email: string; role: string; joinedAt: Date }[]
   lastAccessAt: Date | null
+  /** SA-08: when the running trial ends (null when not on trial), and whether the business ever had one. */
+  trial: { endsAt: Date | null; used: boolean }
   statusHistory: { at: Date; kind: 'suspended' | 'reactivated'; actor: string; reason: string }[]
   subscriptionHistory: {
     at: Date
@@ -197,6 +199,12 @@ export function makeTenantAdmin(db: Db) {
         async (tx) => {
           const [row] = await from(tx).where(eq(organization.id, tenantId)).limit(1)
           if (!row) return undefined
+          const [trial] = await tx
+            .select({ endsAt: tenantSubscription.trialEndsAt, startedAt: tenantAccount.trialStartedAt })
+            .from(organization)
+            .leftJoin(tenantSubscription, eq(tenantSubscription.organizationId, organization.id))
+            .leftJoin(tenantAccount, eq(tenantAccount.organizationId, organization.id))
+            .where(eq(organization.id, tenantId))
           const [limits] = await tx
             .select({ professionals: planVersion.maxProfessionals, locations: planVersion.maxLocations, bookings: planVersion.maxBookingsPerMonth })
             .from(tenantSubscription)
@@ -244,7 +252,7 @@ export function makeTenantAdmin(db: Db) {
             .where(eq(tenantStatusEvent.organizationId, tenantId))
             .orderBy(desc(tenantStatusEvent.at), desc(tenantStatusEvent.id))
             .limit(SUBSCRIPTION_HISTORY_LIMIT)
-          return { row, limits, staff, access, history, statuses }
+          return { row, trial, limits, staff, access, history, statuses }
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       )
@@ -284,6 +292,7 @@ export function makeTenantAdmin(db: Db) {
         },
         staff: platform.staff,
         lastAccessAt: platform.access?.at ?? null,
+        trial: { endsAt: platform.trial?.endsAt ?? null, used: Boolean(platform.trial?.startedAt) },
         statusHistory: platform.statuses.map((s) => ({ at: s.at, kind: s.kind, actor: s.actorEmail ?? s.actorId, reason: s.reason })),
         subscriptionHistory: platform.history.map((h) => ({
           at: h.at,
