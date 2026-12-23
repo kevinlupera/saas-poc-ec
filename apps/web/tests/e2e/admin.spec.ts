@@ -302,7 +302,8 @@ test('a failed plans request shows next to the plan form, not over the tenant de
   await page.goto('/admin')
   await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
   await expect(page.getByText('Profesionales: 2 de 3')).toBeVisible()
-  await expect(page.getByText('Dueño', { exact: false })).toBeVisible()
+  // Scoped to the detail: the hidden list also says "dueño" (search label, column header).
+  await expect(page.getByRole('region', { name: 'Barbería Ana' }).getByRole('listitem').filter({ hasText: 'Dueño' })).toBeVisible()
   await expect(page.getByText('No pudimos cargar los planes para cambiarlo. Recarga la página.')).toBeVisible()
   await expect(page.getByText('No pudimos completar la solicitud', { exact: false })).toHaveCount(0)
 })
