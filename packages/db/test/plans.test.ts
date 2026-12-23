@@ -230,6 +230,28 @@ test('a tenant without a plan has no limits', async () => {
   await withTenant(app, t, (tx) => tx.insert(schema.professional).values({ tenantId: t, locationId: agenda.locationId, name: 'More' }))
 })
 
+test('a booking takes the plan-limit lock even without a limit, so a limit given meanwhile cannot deadlock it', async () => {
+  const t = await tenant()
+  const agenda = await seedAgenda(app, t)
+  const holder = new pg.Client({ connectionString: OWNER_URL })
+  await holder.connect()
+  try {
+    await holder.query('BEGIN')
+    await holder.query("SELECT pg_advisory_xact_lock(hashtextextended('plan_limit:bookings:' || $1, 0))", [t])
+    const at = new Date(Date.UTC(2027, 0, 5, 15))
+    let done = false
+    const booking = makeBookingRepository(app)
+      .insert({ tenantId: t, ...agenda, startsAt: at, endsAt: new Date(at.getTime() + 1_800_000), occupiedFrom: at, occupiedTo: new Date(at.getTime() + 1_800_000), createdBy: 'test', now: new Date() })
+      .finally(() => (done = true))
+    await new Promise((r) => setTimeout(r, 300))
+    assert.equal(done, false, 'the booking must wait for the lock, as it does with a limit')
+    await holder.query('COMMIT')
+    assert.ok(typeof (await booking) === 'object')
+  } finally {
+    await holder.end()
+  }
+})
+
 test('the monthly window is the same for every location: the month of the tenant\'s first location', async () => {
   const p = await newPlan('zones', terms({ maxBookingsPerMonth: 1 }))
   const t = await tenant()
