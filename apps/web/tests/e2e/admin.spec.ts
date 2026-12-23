@@ -390,10 +390,12 @@ test('superadmin adds a beta module, then disables it for everyone', async ({ pa
     return json(route, body, 201)
   })
   await page.route('http://localhost:3001/api/platform/modules/waitlist', route => {
+    // Like the API: only the fields sent change.
     const body = route.request().postDataJSON()
     bodies.push(body)
-    modules = [apiAccess, { key: 'waitlist', ...body }]
-    return json(route, { key: 'waitlist', ...body })
+    const changed = { ...modules.find((m) => m.key === 'waitlist')!, ...body }
+    modules = [apiAccess, changed]
+    return json(route, changed)
   })
   await page.goto('/admin')
   await page.getByRole('tab', { name: 'Módulos' }).click()
@@ -411,7 +413,8 @@ test('superadmin adds a beta module, then disables it for everyone', async ({ pa
   await expect(page.getByText('Guardaste el módulo Lista de espera: desactivado para todos.')).toBeVisible()
   expect(bodies).toEqual([
     { key: 'waitlist', name: 'Lista de espera', description: '', stage: 'beta' },
-    { name: 'Lista de espera', description: '', stage: 'disabled' },
+    // Only what this form changed: a stale form never undoes a change made meanwhile.
+    { stage: 'disabled' },
   ])
 })
 
