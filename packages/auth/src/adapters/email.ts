@@ -79,10 +79,12 @@ export function smtpSender({
 }): SendEmail {
   const tls = auth ? { auth, secure: port === 465, requireTLS: port !== 465 } : plaintext ? { secure: false, ignoreTLS: true } : { secure: port === 465 }
   return async (message) => {
-    // One connection per message, watched: whether the server took the message (its 354 answer to DATA, after which
-    // the body goes out) tells a clear failure from an uncertain one, as nodemailer tags timeouts and cuts with "CONN"
-    // at any stage. With PIPELINING, DATA itself is sent along with the envelope, before any answer: not enough.
+    // One connection per message, watched: whether the server took the message (a 2xx or 3xx answer to DATA, usually
+    // 354, after which nodemailer sends the body) tells a clear failure from an uncertain one, as nodemailer tags
+    // timeouts and cuts with "CONN" at any stage. Answers come in the order of the commands, also with PIPELINING,
+    // where DATA leaves with the envelope before any answer: each answer is matched to its command.
     let messageStarted = false
+    const awaiting: string[] = []
     const watch = () => {}
     // The connection is ours (opened here, then handed to nodemailer), so a deadline can close it at any stage.
     let socket: Socket | undefined
@@ -112,7 +114,8 @@ export function smtpSender({
       },
       logger: {
         debug: (entry: { tnx?: string }, line: unknown) => {
-          if (entry?.tnx === 'server' && /^354\b/.test(String(line))) messageStarted = true
+          if (entry?.tnx === 'client') awaiting.push(String(line).split(' ')[0]!.toUpperCase())
+          else if (entry?.tnx === 'server' && awaiting.shift() === 'DATA' && /^[23]\d\d\b/.test(String(line))) messageStarted = true
         },
         trace: watch,
         info: watch,
@@ -135,7 +138,7 @@ export function smtpSender({
 }
 
 /**
- * Whether an SMTP failure may still have delivered the email: only once the server took the message (354), and only if the
+ * Whether an SMTP failure may still have delivered the email: only once the server took the message (2xx/3xx to DATA), and only if the
  * server did not refuse it (a 4xx/5xx code). A dropped connection or a timeout after that is uncertain, so the worker
  * never hands the message to another provider (SMTP has no idempotency key). Anything before it delivered nothing.
  */

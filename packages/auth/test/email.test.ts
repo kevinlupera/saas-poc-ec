@@ -162,7 +162,7 @@ test('SMTP: only a cut or timeout after the message was handed over is uncertain
 })
 
 /** A scripted SMTP server: greets, accepts the envelope, then does `atData` once DATA comes (or `atEhlo` before). */
-async function fakeSmtp(script: { atEhlo?: 'close'; atData: 'close-after-body' | 'refuse'; pipeliningCutAtMail?: boolean }) {
+async function fakeSmtp(script: { atEhlo?: 'close'; atData: 'close-after-body' | 'refuse'; pipeliningCutAtMail?: boolean; pipelining?: boolean; dataReply?: string }) {
   const { createServer } = await import('node:net')
   const server = createServer((socket) => {
     let inBody = false
@@ -176,14 +176,14 @@ async function fakeSmtp(script: { atEhlo?: 'close'; atData: 'close-after-body' |
       for (const line of text.split('\r\n').filter(Boolean)) {
         if (/^(EHLO|HELO)/i.test(line)) {
           if (script.atEhlo === 'close') return void socket.destroy()
-          socket.write(script.pipeliningCutAtMail ? '250-fake\r\n250 PIPELINING\r\n' : '250 fake\r\n')
+          socket.write(script.pipeliningCutAtMail || script.pipelining ? '250-fake\r\n250 PIPELINING\r\n' : '250 fake\r\n')
         } else if (/^MAIL/i.test(line) && script.pipeliningCutAtMail) return void socket.destroy() // MAIL, RCPT and DATA came together
         else if (/^(MAIL|RCPT)/i.test(line)) socket.write('250 ok\r\n')
         else if (/^DATA/i.test(line)) {
           if (script.atData === 'refuse') socket.write('554 no\r\n')
           else {
             inBody = true
-            socket.write('354 go\r\n')
+            socket.write(`${script.dataReply ?? '354 go'}\r\n`)
           }
         } else if (/^QUIT/i.test(line)) socket.end('221 bye\r\n')
       }
@@ -201,6 +201,14 @@ test('SMTP against a real socket: a cut after the message is uncertain; a cut be
   const beforeMessage = await fakeSmtp({ atEhlo: 'close', atData: 'refuse' })
   await assert.rejects(send(beforeMessage.port), (e) => !(e instanceof DeliveryUncertainError))
   await beforeMessage.close()
+  // Some servers answer DATA with 250, and nodemailer sends the body all the same.
+  const answers250 = await fakeSmtp({ atData: 'close-after-body', dataReply: '250 send it' })
+  await assert.rejects(send(answers250.port), DeliveryUncertainError)
+  await answers250.close()
+  // With PIPELINING each answer still goes to its command: the 354 is DATA's, after the envelope's.
+  const pipelinedBody = await fakeSmtp({ atData: 'close-after-body', pipelining: true })
+  await assert.rejects(send(pipelinedBody.port), DeliveryUncertainError)
+  await pipelinedBody.close()
   const pipelined = await fakeSmtp({ atData: 'close-after-body', pipeliningCutAtMail: true })
   await assert.rejects(send(pipelined.port), (e) => !(e instanceof DeliveryUncertainError))
   await pipelined.close()

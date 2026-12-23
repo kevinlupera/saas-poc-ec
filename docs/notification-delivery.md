@@ -15,7 +15,7 @@ When any is enabled, `createNotifications` uses the enabled ones in their order 
 the start of each run. Enabling a second provider is an explicit opt-in to a fallback: it is used only when the first
 fails clearly (never after `DeliveryUncertainError`), and it brings back D6 and D7 for that chain, including the case
 where a message is sent twice. SMTP counts as uncertain only when the connection drops or times out after the
-server took the message (its 354 to DATA, `smtpMayHaveDelivered`); a server refusal or any failure before that is a
+server took the message (a 2xx or 3xx answer to DATA, `smtpMayHaveDelivered`); a server refusal or any failure before that is a
 clear failure. An uncertain delivery pins the message to that provider (`notification.pinned_provider`, the
 provider's `<kind>:<id>:<credentials version>` name): later attempts go to it alone, even if staff reorder or turn
 off providers meanwhile, as turned-off providers and the mail config stay on standby for messages pinned to them.
