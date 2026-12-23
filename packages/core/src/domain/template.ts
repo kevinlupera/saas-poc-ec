@@ -93,6 +93,14 @@ export class TemplateNotFoundError extends Error {
 export class TemplateKeyTakenError extends Error {
   override readonly name = 'TemplateKeyTakenError'
 }
+/** Someone published another version since the editor opened this one: publishing would drop their change. */
+export class TemplateVersionConflictError extends Error {
+  override readonly name = 'TemplateVersionConflictError'
+  readonly code = 'template_version_stale' as const
+  constructor() {
+    super('Another version was published since this one was opened: reload it and apply the change again')
+  }
+}
 
 const LIMITS = { services: 30, fields: 30, options: 30, reminders: 5, message: 1000 }
 

@@ -164,15 +164,16 @@ R=$(call POST /api/platform/templates "$SA" "$TPL_BODY"); expect "templates: sup
 TPL=$(echo "$R" | field "d['id']")
 TPL_V1=$(echo "$R" | field "d['current']['id']")
 R=$(call POST /api/platform/templates "$SA" "$TPL_BODY"); expect "templates: one per business type" "409 template_key_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
-BAD_TPL="{\"name\":\"Uñas\",\"content\":${TPL_CONTENT/\"durationMin\":45/\"durationMin\":1}}"
+BAD_TPL="{\"baseVersionId\":\"$TPL_V1\",\"name\":\"Uñas\",\"content\":${TPL_CONTENT/\"durationMin\":45/\"durationMin\":1}}"
 R=$(call PUT "/api/platform/templates/$TPL" "$SA" "$BAD_TPL"); expect "templates: the message names the field" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'services[0].durationMin' in d['message']")"
-NOPE_MOD="{\"name\":\"Uñas\",\"content\":${TPL_CONTENT/\"modules\":[]/\"modules\":[\"nope-$S\"]}}"
+NOPE_MOD="{\"baseVersionId\":\"$TPL_V1\",\"name\":\"Uñas\",\"content\":${TPL_CONTENT/\"modules\":[]/\"modules\":[\"nope-$S\"]}}"
 R=$(call PUT "/api/platform/templates/$TPL" "$SA" "$NOPE_MOD"); expect "templates: modules must be in the catalog" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'nope-$S' in d['message']")"
 # No business creation flow uses templates yet (SA-05, NA-01): mark the e2e business as created from version 1.
 $PSQL -c "INSERT INTO tenant_account (organization_id, template_version_id) VALUES ('$ORG', '$TPL_V1') ON CONFLICT (organization_id) DO UPDATE SET template_version_id = EXCLUDED.template_version_id" >/dev/null
-V2_TPL="{\"name\":\"Uñas y spa\",\"content\":${TPL_CONTENT/Manicure/Pedicure}}"
+V2_TPL="{\"baseVersionId\":\"$TPL_V1\",\"name\":\"Uñas y spa\",\"content\":${TPL_CONTENT/Manicure/Pedicure}}"
 R=$(call PUT "/api/platform/templates/$TPL" "$SA" "$V2_TPL"); expect "templates: version 2 published, the business stays on 1" "200 2 0 1" "$(echo "$R" | code) $(echo "$R" | field "d['current']['version']") $(echo "$R" | field "d['businesses']['current']") $(echo "$R" | field "d['businesses']['outdated']")"
 expect "templates: the business still points to version 1" "$TPL_V1" "$($PSQL -c "SELECT template_version_id FROM tenant_account WHERE organization_id = '$ORG'")"
+R=$(call PUT "/api/platform/templates/$TPL" "$SA" "$V2_TPL"); expect "templates: an edit from version 1 after version 2 is refused, not overwritten" "409 template_version_stale" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 R=$(call GET "/api/platform/templates/$TPL" "$SUP"); expect "templates: soporte reads the versions, newest first" "200 [2, 1] Pedicure" "$(echo "$R" | code) $(echo "$R" | field "[v['version'] for v in d['versions']]") $(echo "$R" | field "d['current']['content']['services'][0]['name']")"
 R=$(call GET "/api/platform/templates/00000000-0000-0000-0000-000000000000" "$SUP"); expect "templates: unknown template" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 

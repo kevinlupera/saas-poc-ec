@@ -470,7 +470,7 @@ test('soporte previews a template booking page but cannot edit it', async ({ pag
 })
 
 test('superadmin publishes a new template version; the preview follows the editor', async ({ page }) => {
-  let body: { name: string; content: typeof barberiaContent } | undefined
+  let body: { name: string; content: typeof barberiaContent; baseVersionId: string } | undefined
   await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
   await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
   await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
@@ -500,4 +500,6 @@ test('superadmin publishes a new template version; the preview follows the edito
     { name: 'Barba', durationMin: 20, priceCents: 550 },
   ])
   expect(body?.content.policies.reminderHoursBefore).toEqual([24, 2])
+  // Published from the version that was open, so a version published meanwhile is refused instead of overwritten.
+  expect(body?.baseVersionId).toBe('tv-1')
 })
