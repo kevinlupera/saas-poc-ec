@@ -21,7 +21,7 @@ function setup(over: Partial<ProviderRegistry> = {}) {
     update: async (id, i) => (calls.push(['update', id, i]), stored),
     history: async () => [],
     withSecrets: async (id) => (id === 'p1' ? withSecrets : null),
-    enabledWithSecrets: async () => [withSecrets],
+    channelWithSecrets: async () => ({ enabled: [withSecrets], disabled: [] }),
     ...over,
   }
   const uc = makeProviderUseCases(registry, { test: async (p, to) => (tests.push([p.id, to]), { ok: true }) })

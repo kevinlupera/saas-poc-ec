@@ -84,7 +84,7 @@ test('the enabled providers of a channel, in order, decrypted', async () => {
   const first = await registry.create(smtp({ name: `a-${run}`, priority: 6, enabled: true }))
   const off = await registry.create(smtp({ name: `c-${run}`, priority: 5, enabled: false }))
   ids.push(second.id, first.id, off.id)
-  const mine = (await registry.enabledWithSecrets('email')).filter((p) => p.name.endsWith(run))
+  const mine = (await registry.channelWithSecrets('email')).enabled.filter((p) => p.name.endsWith(run))
   assert.deepEqual(mine.map((p) => p.name).slice(0, 2), [`a-${run}`, `b-${run}`])
   assert.ok(!mine.some((p) => p.name === `c-${run}`))
   assert.equal(mine[0]!.secrets.password, 'super-secret-password')
@@ -97,7 +97,7 @@ test('a provider sealed with another key is skipped and reported, not the end of
   const unreadable: string[] = []
   // Only this test's row counts: rows left by earlier runs of this test are unreadable too.
   const strict = makeProviderRegistry(app, { ...box, open: (s: string) => (s === 'v1.not-sealed-with-this-key' ? (() => { throw new Error('auth tag') })() : box.open(s)) }, (id) => void (id === bad.id && unreadable.push(id)))
-  const names = (await strict.enabledWithSecrets('email')).map((p) => p.name)
+  const names = (await strict.channelWithSecrets('email')).enabled.map((p) => p.name)
   assert.ok(!names.includes(`0-bad-${run}`))
   assert.deepEqual(unreadable, [bad.id])
   assert.equal(await strict.withSecrets(bad.id), 'unreadable')

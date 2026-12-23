@@ -178,10 +178,6 @@ export function makeProviderRegistry<K extends string = string>(
       }
     },
 
-    async enabledWithSecrets(channel: Channel) {
-      return (await readable(channel)).enabled
-    },
-
     /**
      * The sending view of a channel, decrypted: the enabled providers in order, and the turned-off ones, only for
      * messages already pinned to one of them.

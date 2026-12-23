@@ -34,8 +34,11 @@ export interface ProviderRegistry {
   history(id: string): Promise<ProviderChange[] | 'not_found'>
   /** `unreadable` when its credentials were sealed with another key and must be entered again. */
   withSecrets(id: string): Promise<ProviderWithSecrets | 'unreadable' | null>
-  /** The enabled providers of a channel, in order, decrypted: what the sending code uses. */
-  enabledWithSecrets(channel: ProviderChannel): Promise<ProviderWithSecrets[]>
+  /**
+   * What the sending code uses, decrypted: a channel's enabled providers in order, and the turned-off ones, on standby
+   * for messages already pinned to one of them. Providers whose credentials cannot be read are left out of both.
+   */
+  channelWithSecrets(channel: ProviderChannel): Promise<{ enabled: ProviderWithSecrets[]; disabled: ProviderWithSecrets[] }>
 }
 
 /** Driven port: sealing secrets (SA-17). An authenticated cipher, so a changed value fails to open. */
