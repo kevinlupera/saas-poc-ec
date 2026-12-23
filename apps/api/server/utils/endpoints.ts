@@ -7,6 +7,7 @@ import {
   type BookAppointment,
   type Plan,
   type PlanLimitReachedError,
+  type TenantSuspendedError,
   type PlanTerms,
   type PlanUseCases,
   type Principal,
@@ -27,6 +28,7 @@ import type {
   PublishPlanVersionRequest,
   TenantDetailView,
   TenantPageView,
+  TenantSuspended,
 } from '@saas/shared'
 
 export const health = (): HealthResponse => ({ status: 'ok', service: 'saas-api' })
@@ -125,6 +127,22 @@ export async function tenantDetail(tenants: TenantUseCases, principal: Principal
     usage: { ...d.usage, monthStart: d.usage.monthStart.toISOString() },
     staff: d.staff.map((m) => ({ ...m, joinedAt: m.joinedAt.toISOString() })),
     lastAccessAt: d.lastAccessAt?.toISOString() ?? null,
+    statusHistory: d.statusHistory.map((h) => ({ ...h, at: h.at.toISOString() })),
     subscriptionHistory: d.subscriptionHistory.map((h) => ({ ...h, at: h.at.toISOString() })),
   }
+}
+
+/** The 423 body (and the MCP tool error) when a suspended tenant tries to write (SA-03). */
+export const tenantSuspended = (e: TenantSuspendedError): TenantSuspended => ({ code: e.code, message: e.message })
+
+/** POST /api/platform/tenants/{tenantId}/suspension: the tenant turns read-only; nothing is deleted (SA-03). Superadmin. */
+export async function suspendTenant(tenants: TenantUseCases, principal: Principal, tenantId: string, body: { reason: string }) {
+  await tenants.suspend(principal, tenantId, body)
+  return { tenantId, status: 'suspended' as const }
+}
+
+/** POST /api/platform/tenants/{tenantId}/reactivation: lifts a suspension (SA-03). Superadmin. */
+export async function reactivateTenant(tenants: TenantUseCases, principal: Principal, tenantId: string, body: { reason: string }) {
+  await tenants.reactivate(principal, tenantId, body)
+  return { tenantId, status: 'reactivated' as const }
 }

@@ -1,6 +1,6 @@
 import type { Principal } from '../../domain/principal.ts'
 import { TenantNotFoundError } from '../../domain/plan.ts'
-import { parseTenantListFilter, type TenantDetail, type TenantPage } from '../../domain/tenant.ts'
+import { parseReason, parseTenantListFilter, TenantStatusConflictError, type TenantDetail, type TenantPage } from '../../domain/tenant.ts'
 import type { TenantAdmin } from '../ports/out/tenant-admin.ts'
 import { authorizePlatformAction } from './authorize-platform-action.ts'
 
@@ -19,6 +19,22 @@ export function makeTenantUseCases(tenants: TenantAdmin) {
       const detail = await tenants.detail(tenantId)
       if (detail === 'not_found') throw new TenantNotFoundError('Unknown tenant')
       return detail
+    },
+
+    /** SA-03: suspends a tenant (non-payment, abuse). Superadmin. Its panel turns read-only; nothing is deleted. */
+    async suspend(principal: Principal, tenantId: string, input: { reason: unknown }): Promise<void> {
+      authorizePlatformAction(principal, 'platform:tenants:manage')
+      const result = await tenants.suspend(tenantId, { actorId: principal.id, reason: parseReason(input.reason) })
+      if (result === 'not_found') throw new TenantNotFoundError('Unknown tenant')
+      if (result === 'already_suspended') throw new TenantStatusConflictError(result)
+    },
+
+    /** SA-03: lifts a suspension. Superadmin. */
+    async reactivate(principal: Principal, tenantId: string, input: { reason: unknown }): Promise<void> {
+      authorizePlatformAction(principal, 'platform:tenants:manage')
+      const result = await tenants.reactivate(tenantId, { actorId: principal.id, reason: parseReason(input.reason) })
+      if (result === 'not_found') throw new TenantNotFoundError('Unknown tenant')
+      if (result === 'not_suspended') throw new TenantStatusConflictError(result)
     },
   }
 }

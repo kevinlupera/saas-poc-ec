@@ -64,6 +64,13 @@
       "when": 1797984977332,
       "tag": "0008_tenant_list",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797989453137,
+      "tag": "0009_suspension",
+      "breakpoints": true
     }
   ]
 }

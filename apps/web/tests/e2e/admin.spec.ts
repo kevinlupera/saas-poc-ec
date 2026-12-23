@@ -250,6 +250,7 @@ const detail = {
   usage: { professionals: { used: 2, limit: 3 }, locations: { used: 1, limit: null }, bookingsThisMonth: { used: 40, limit: 500 }, monthStart: '2026-11-30T23:00:00.000Z', timeZone: 'Europe/Madrid' },
   staff: [{ userId: 'u1', name: 'Ana', email: 'ana@example.test', role: 'owner', joinedAt: '2026-11-02T15:00:00.000Z' }],
   lastAccessAt: null,
+  statusHistory: [],
   subscriptionHistory: [{ at: '2026-11-02T15:00:00.000Z', kind: 'assigned', from: null, to: { planCode: 'pro', version: 1 }, actor: 'sales@example.test', reason: 'Venta directa' }],
 }
 
@@ -306,4 +307,28 @@ test('a failed plans request shows next to the plan form, not over the tenant de
   await expect(page.getByRole('region', { name: 'Barbería Ana' }).getByRole('listitem').filter({ hasText: 'Dueño' })).toBeVisible()
   await expect(page.getByText('No pudimos cargar los planes para cambiarlo. Recarga la página.')).toBeVisible()
   await expect(page.getByText('No pudimos completar la solicitud', { exact: false })).toHaveCount(0)
+})
+
+test('superadmin suspends a tenant with a reason, then sees the audit', async ({ page }) => {
+  let current = detail
+  let body: unknown
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, current))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/suspension', route => {
+    body = route.request().postDataJSON()
+    current = { ...detail, status: 'suspended', statusHistory: [{ at: '2026-12-20T15:00:00.000Z', kind: 'suspended', actor: 'staff@example.test', reason: 'Impago' }] }
+    return json(route, { tenantId: 'org-1', status: 'suspended' })
+  })
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+  await page.getByRole('button', { name: 'Suspender negocio' }).click()
+  await expect(page.getByText('Escribe el motivo de la suspensión.')).toBeVisible()
+  await page.getByLabel('Motivo de la suspensión').fill('Impago')
+  await page.getByRole('button', { name: 'Suspender negocio' }).click()
+  await expect(page.getByText('Negocio suspendido: queda en solo lectura y sus datos se conservan.')).toBeVisible()
+  expect(body).toEqual({ reason: 'Impago' })
+  await expect(page.getByText(/suspendido \(staff@example.test\): Impago/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Reactivar negocio' })).toBeVisible()
 })

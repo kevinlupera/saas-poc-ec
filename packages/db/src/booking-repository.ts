@@ -148,9 +148,10 @@ export function makeBookingRepository(db: Db) {
      * (SQLSTATE 23P01, or 40P01 when two conflicting inserts deadlock: a concurrent booking won). In the same transaction, holds of the professional that overlap
      * and expired at or before `now` are cancelled first, each with a history row: the constraint cannot read the
      * clock, so an expired hold would block otherwise. If the insert fails, those cancellations roll back too.
-     * `'plan_limit'` when the tenant's plan allows no more appointments this month.
+     * `'plan_limit'` when the tenant's plan allows no more appointments this month. `'suspended'` when the tenant is
+     * suspended.
      */
-    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit'> {
+    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit' | 'suspended'> {
       try {
         return await withTenant(db, row.tenantId, async (tx) => {
           // A tenant with a monthly booking limit: take the plan-limit lock (`plan_limit_check`, SA-07) before touching
@@ -201,6 +202,8 @@ export function makeBookingRepository(db: Db) {
         if (code === '23P01' || code === '40P01') return 'taken'
         // The tenant's plan allows no more appointments this month (`appointment_plan_limit` trigger, SA-07).
         if (code === '23514' && constraintOf(e) === 'plan_limit_bookings') return 'plan_limit'
+        // Staff suspended the tenant: its data is read-only (`tenant_writable_check` trigger, SA-03).
+        if (code === '23514' && constraintOf(e) === 'tenant_suspended') return 'suspended'
         throw e
       }
     },

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02).
+# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02), suspension (SA-03).
 # Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
 # There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
 # owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
@@ -99,5 +99,22 @@ expect "detail: last access from the owner's session" True "$(echo "$R" | field 
 expect "detail: plan history, newest first" "migrated price change sa$S@t.co" "$(echo "$R" | field "d['subscriptionHistory'][0]['kind']") $(echo "$R" | field "d['subscriptionHistory'][0]['reason']") $(echo "$R" | field "d['subscriptionHistory'][0]['actor']")"
 R=$(call GET "/api/platform/tenants/nope-$S" "$SA"); expect "detail: unknown tenant" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 R=$(call GET "/api/platform/tenants/$ORG" "$OWNER"); expect "detail: the tenant's own owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+
+# --- SA-03: suspend and reactivate ---
+BEFORE=$($PSQL -c "SELECT count(*) FROM appointment WHERE tenant_id = '$ORG'")
+R=$(call POST "/api/platform/tenants/$ORG/suspension" "$SUP" '{"reason":"abuse"}'); expect "suspend: soporte cannot" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST "/api/platform/tenants/$ORG/suspension" "$SA" '{"reason":" "}'); expect "suspend: reason required" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'reason' in d['message']")"
+R=$(call POST "/api/platform/tenants/$ORG/suspension" "$SA" '{"reason":"unpaid"}'); expect "suspend: superadmin suspends" "200 suspended" "$(echo "$R" | code) $(echo "$R" | field "d['status']")"
+R=$(call POST "/api/platform/tenants/$ORG/suspension" "$SA" '{"reason":"again"}'); expect "suspend: twice is a conflict" "409 already_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(book 17); expect "suspended: booking refused" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+KEY_BODY='{"name":"k","scopes":["agenda:own"]}'
+R=$(call POST "/api/tenants/$ORG/api-keys" "$OWNER" "$KEY_BODY"); expect "suspended: no new API keys" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+expect "suspended: data kept" "$BEFORE" "$($PSQL -c "SELECT count(*) FROM appointment WHERE tenant_id = '$ORG'")"
+R=$(call GET "/api/platform/tenants?query=p$S-platform&status=suspended" "$SUP"); expect "suspended: listed as suspended" 1 "$(echo "$R" | field "d['total']")"
+R=$(call GET "/api/platform/tenants/$ORG" "$SUP"); expect "suspended: audited with its reason" "suspended unpaid sa$S@t.co" "$(echo "$R" | field "d['statusHistory'][0]['kind']") $(echo "$R" | field "d['statusHistory'][0]['reason']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
+R=$(call POST "/api/platform/tenants/$ORG/reactivation" "$SA" '{"reason":"paid"}'); expect "reactivate: superadmin reactivates" "200 reactivated" "$(echo "$R" | code) $(echo "$R" | field "d['status']")"
+R=$(call POST "/api/platform/tenants/$ORG/reactivation" "$SA" '{"reason":"again"}'); expect "reactivate: twice is a conflict" "409 not_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(book 17); expect "reactivated: booking works again" 201 "$(echo "$R" | code)"
+R=$(call POST "/api/platform/tenants/nope-$S/suspension" "$SA" '{"reason":"r"}'); expect "suspend: unknown tenant" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

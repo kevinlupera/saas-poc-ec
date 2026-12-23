@@ -31,14 +31,16 @@ defineRouteMeta({
       400: { description: 'Invalid body, or a scope that keys cannot hold' },
       401: { description: 'No valid credentials' },
       403: { description: 'Not allowed to manage keys in this tenant, or granting a scope the caller lacks' },
+      423: { description: '`tenant_suspended`: staff suspended the business; it cannot create keys until it is reactivated' },
     },
   },
 })
 
-import { GRANTABLE_SCOPES, SCOPE_RESOURCE, type Action } from '@saas/core'
+import { GRANTABLE_SCOPES, SCOPE_RESOURCE, TenantSuspendedError, type Action } from '@saas/core'
 import { API_KEY_CONFIG } from '@saas/auth'
 import { z } from 'zod'
 import { getContainer } from '../../../utils/container'
+import { tenantSuspended } from '../../../utils/endpoints'
 import { assertAllowed, requireAccess } from '../../../utils/principal'
 
 const Body = z.object({
@@ -58,6 +60,12 @@ export default defineEventHandler(async (event) => {
 
   // Nobody can hand out more than they hold.
   for (const scope of body.scopes) assertAllowed(config, principal, scope, tenantId)
+
+  // A suspended business is read-only (SA-03). Keys are Better Auth rows, outside the tables Postgres guards.
+  if (await getContainer(config).tenantSuspended(tenantId)) {
+    setResponseStatus(event, 423)
+    return tenantSuspended(new TenantSuspendedError())
+  }
 
   // No `headers` on purpose: Better Auth treats a call with headers as client-originated and
   // rejects `permissions`. `userId` names the creator; Better Auth re-checks their org permission.

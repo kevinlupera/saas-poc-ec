@@ -5,7 +5,7 @@ import { appointment } from './appointment-schema.ts'
 import { location, professional } from './scheduling-schema.ts'
 import { withTenant } from './tenant.ts'
 import type { Db } from './index.ts'
-import { plan, planVersion, subscriptionEvent, tenantAccount, tenantSubscription } from './platform-schema.ts'
+import { plan, planVersion, subscriptionEvent, tenantAccount, tenantStatusEvent, tenantSubscription } from './platform-schema.ts'
 
 /** Mirrors `TenantListFilter` in @saas/core (db does not depend on core). */
 export interface TenantListFilterRow {
@@ -38,6 +38,7 @@ export interface TenantDetailRow extends TenantSummaryRow {
   }
   staff: { userId: string; name: string; email: string; role: string; joinedAt: Date }[]
   lastAccessAt: Date | null
+  statusHistory: { at: Date; kind: 'suspended' | 'reactivated'; actor: string; reason: string }[]
   subscriptionHistory: {
     at: Date
     kind: 'assigned' | 'migrated'
@@ -48,7 +49,7 @@ export interface TenantDetailRow extends TenantSummaryRow {
   }[]
 }
 
-/** How many plan changes the detail shows (newest first). */
+/** How many plan changes, and how many suspensions and reactivations, the detail shows (newest first). */
 export const SUBSCRIPTION_HISTORY_LIMIT = 50
 
 /** `%` and `_` are LIKE wildcards: a search for `50%` must match the text `50%`. */
@@ -236,7 +237,14 @@ export function makeTenantAdmin(db: Db) {
             .where(eq(subscriptionEvent.organizationId, tenantId))
             .orderBy(desc(subscriptionEvent.at), desc(subscriptionEvent.id))
             .limit(SUBSCRIPTION_HISTORY_LIMIT)
-          return { row, limits, staff, access, history }
+          const statuses = await tx
+            .select({ at: tenantStatusEvent.at, kind: tenantStatusEvent.kind, actorId: tenantStatusEvent.actorId, actorEmail: user.email, reason: tenantStatusEvent.reason })
+            .from(tenantStatusEvent)
+            .leftJoin(user, eq(user.id, tenantStatusEvent.actorId))
+            .where(eq(tenantStatusEvent.organizationId, tenantId))
+            .orderBy(desc(tenantStatusEvent.at), desc(tenantStatusEvent.id))
+            .limit(SUBSCRIPTION_HISTORY_LIMIT)
+          return { row, limits, staff, access, history, statuses }
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       )
@@ -276,6 +284,7 @@ export function makeTenantAdmin(db: Db) {
         },
         staff: platform.staff,
         lastAccessAt: platform.access?.at ?? null,
+        statusHistory: platform.statuses.map((s) => ({ at: s.at, kind: s.kind, actor: s.actorEmail ?? s.actorId, reason: s.reason })),
         subscriptionHistory: platform.history.map((h) => ({
           at: h.at,
           kind: h.kind,
@@ -287,7 +296,45 @@ export function makeTenantAdmin(db: Db) {
         })),
       }
     },
+
+    /**
+     * SA-03: suspends the tenant. The organization row is locked FOR NO KEY UPDATE, which every write to the tenant's
+     * data waits for (`tenant_writable_check` locks it FOR SHARE), so no write slips in after the suspension commits.
+     */
+    async suspend(tenantId: string, input: { actorId: string; reason: string }): Promise<'ok' | 'not_found' | 'already_suspended'> {
+      return db.transaction(async (tx) => {
+        const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
+        if (!org) return 'not_found' as const
+        const [account] = await tx.select({ suspendedAt: tenantAccount.suspendedAt }).from(tenantAccount).where(eq(tenantAccount.organizationId, tenantId))
+        if (account?.suspendedAt) return 'already_suspended' as const
+        await tx
+          .insert(tenantAccount)
+          .values({ organizationId: tenantId, suspendedAt: sql`now()` })
+          .onConflictDoUpdate({ target: tenantAccount.organizationId, set: { suspendedAt: sql`now()`, updatedAt: sql`now()` } })
+        await tx.insert(tenantStatusEvent).values({ organizationId: tenantId, kind: 'suspended', actorId: input.actorId, reason: input.reason })
+        return 'ok' as const
+      })
+    },
+
+    /** SA-03: lifts a suspension, under the same lock as `suspend`. */
+    async reactivate(tenantId: string, input: { actorId: string; reason: string }): Promise<'ok' | 'not_found' | 'not_suspended'> {
+      return db.transaction(async (tx) => {
+        const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
+        if (!org) return 'not_found' as const
+        const [account] = await tx.select({ suspendedAt: tenantAccount.suspendedAt }).from(tenantAccount).where(eq(tenantAccount.organizationId, tenantId))
+        if (!account?.suspendedAt) return 'not_suspended' as const
+        await tx.update(tenantAccount).set({ suspendedAt: null, updatedAt: sql`now()` }).where(eq(tenantAccount.organizationId, tenantId))
+        await tx.insert(tenantStatusEvent).values({ organizationId: tenantId, kind: 'reactivated', actorId: input.actorId, reason: input.reason })
+        return 'ok' as const
+      })
+    },
   }
 }
 
 export type TenantAdminAdapter = ReturnType<typeof makeTenantAdmin>
+
+/** SA-03: whether staff suspended the tenant. For routes that write outside the guarded business tables (API keys). */
+export async function isTenantSuspended(db: Db, tenantId: string): Promise<boolean> {
+  const [row] = await db.select({ suspendedAt: tenantAccount.suspendedAt }).from(tenantAccount).where(eq(tenantAccount.organizationId, tenantId))
+  return Boolean(row?.suspendedAt)
+}

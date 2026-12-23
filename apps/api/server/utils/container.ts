@@ -3,7 +3,7 @@
 // has no Nitro auto-imports and typechecks the same from api and web.
 import { betterAuthIdentity, createAuth, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
 import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makePlanUseCases, makeTenantUseCases } from '@saas/core'
-import { createDb, findMemberRole, makeBookingRepository, makePlanCatalog, makeTenantAdmin } from '@saas/db'
+import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makePlanCatalog, makeTenantAdmin } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -94,6 +94,8 @@ function build(rawConfig: unknown) {
     plans: makePlanUseCases(makePlanCatalog(db)),
     /** SA-01 onward: tenants as platform staff see them. */
     tenants: makeTenantUseCases(makeTenantAdmin(db)),
+    /** SA-03: for writes outside the tables Postgres guards (API keys are Better Auth rows). */
+    tenantSuspended: (tenantId: string) => isTenantSuspended(db, tenantId),
   }
 }
 

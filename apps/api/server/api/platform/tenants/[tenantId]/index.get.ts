@@ -14,7 +14,7 @@ defineRouteMeta({
           'application/json': {
             schema: {
               type: 'object',
-              required: ['id', 'name', 'slug', 'createdAt', 'status', 'vertical', 'ownerEmail', 'plan', 'usage', 'staff', 'lastAccessAt', 'subscriptionHistory'],
+              required: ['id', 'name', 'slug', 'createdAt', 'status', 'vertical', 'ownerEmail', 'plan', 'usage', 'staff', 'lastAccessAt', 'statusHistory', 'subscriptionHistory'],
               properties: {
                 id: { type: 'string' },
                 name: { type: 'string' },
@@ -44,6 +44,20 @@ defineRouteMeta({
                   },
                 },
                 lastAccessAt: { type: 'string', format: 'date-time', nullable: true },
+                statusHistory: {
+                  type: 'array',
+                  description: 'Suspensions and reactivations, newest first (50 at most)',
+                  items: {
+                    type: 'object',
+                    required: ['at', 'kind', 'actor', 'reason'],
+                    properties: {
+                      at: { type: 'string', format: 'date-time' },
+                      kind: { type: 'string', enum: ['suspended', 'reactivated'] },
+                      actor: { type: 'string' },
+                      reason: { type: 'string' },
+                    },
+                  },
+                },
                 subscriptionHistory: {
                   type: 'array',
                   items: {

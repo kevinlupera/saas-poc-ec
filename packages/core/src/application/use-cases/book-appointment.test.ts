@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { ExistingAppointment, LocalBlock } from '../../domain/availability.ts'
 import { localToUtc } from '../../domain/time.ts'
 import { PlanLimitReachedError } from '../../domain/plan.ts'
+import { TenantSuspendedError } from '../../domain/tenant.ts'
 import { ForbiddenError } from '../errors.ts'
 import type { BookingContext, BookingRepository, NewAppointment } from '../ports/out/booking-repository.ts'
 import {
@@ -31,7 +32,7 @@ function context(over: { appointments?: ExistingAppointment[]; userId?: string |
 }
 
 /** In-memory repository: `contexts` are returned in order (last one repeats), `taken` answers the insert. */
-function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', opts: { taken?: boolean; planLimit?: boolean } = {}) {
+function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', opts: { taken?: boolean; planLimit?: boolean; suspended?: boolean } = {}) {
   const inserted: NewAppointment[] = []
   let loads = 0
   const bookings: BookingRepository = {
@@ -42,6 +43,7 @@ function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', op
     },
     insert: async (row) => {
       inserted.push(row)
+      if (opts.suspended) return 'suspended'
       if (opts.planLimit) return 'plan_limit'
       return opts.taken ? 'taken' : { id: 'apt-1', status: 'confirmed', startsAt: row.startsAt, endsAt: row.endsAt }
     },
@@ -129,6 +131,13 @@ test('a full monthly plan limit: plan_limit_reached, after the slot re-check, wi
   assert.equal(err.code, 'plan_limit_reached')
   assert.equal(err.limit, 'maxBookingsPerMonth')
   assert.equal(inserted.length, 1)
+})
+
+test('a suspended tenant: tenant_suspended, nothing booked', async () => {
+  const { book } = setup([context()], { suspended: true })
+  const err = await book(input('10:00')).catch((e: unknown) => e)
+  assert.ok(err instanceof TenantSuspendedError)
+  assert.equal(err.code, 'tenant_suspended')
 })
 
 test('nothing nearby: still taken, with an empty list', async () => {

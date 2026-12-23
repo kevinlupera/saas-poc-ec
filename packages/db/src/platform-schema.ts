@@ -131,3 +131,26 @@ export const subscriptionEvent = pgTable(
     check('subscription_event_reason_check', sql`length(btrim(${t.reason})) between 1 and 500`),
   ],
 )
+
+/**
+ * Audit of suspensions and reactivations (SA-03): who, when and why. Append-only (trigger). A suspension changes
+ * access only: no business row is deleted or changed.
+ */
+export const tenantStatusEvent = pgTable(
+  'tenant_status_event',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: text('organization_id').notNull(),
+    kind: text('kind').$type<'suspended' | 'reactivated'>().notNull(),
+    actorId: text('actor_id').notNull(),
+    reason: text('reason').notNull(),
+    // When the change happened, not when its transaction started.
+    at: timestamp('at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    index('tenant_status_event_organization_idx').on(t.organizationId, t.at),
+    check('tenant_status_event_kind_check', sql`${t.kind} in ('suspended', 'reactivated')`),
+    check('tenant_status_event_actor_check', sql`length(${t.actorId}) > 0`),
+    check('tenant_status_event_reason_check', sql`length(btrim(${t.reason})) between 1 and 500`),
+  ],
+)

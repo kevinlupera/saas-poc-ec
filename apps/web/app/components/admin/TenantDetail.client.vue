@@ -3,8 +3,8 @@ import type { PlanView, TenantDetailView } from '@saas/shared'
 import { LoaderCircle } from 'lucide-vue-next'
 import { limitText, memberRoleLabel, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 
-// SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route);
-// the API enforces the same rule.
+// SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route) and
+// suspend or reactivate it (SA-03); the API enforces the same rule.
 const props = defineProps<{ tenantId: string; canManage: boolean }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 const { $api } = useNuxtApp()
@@ -16,6 +16,7 @@ const reason = ref('')
 const notice = ref('')
 const invalid = ref('')
 const plansFailed = ref(false)
+const statusReason = ref('')
 // Saving a plan change (not the first load): closing then would drop the list refresh that follows the change.
 const saving = ref(false)
 const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
@@ -55,6 +56,39 @@ async function changePlan() {
   if (!done) return
   notice.value = 'Plan actualizado. Los límites aplican desde ya.'
   reason.value = ''
+  emit('changed')
+  try {
+    await load()
+  } catch {
+    invalid.value = 'El cambio se guardó, pero no pudimos recargar el detalle.'
+  }
+}
+
+// SA-03: a suspended tenant is read-only (its data is kept); the reason goes to the audit.
+async function changeStatus(action: 'suspension' | 'reactivation') {
+  notice.value = ''
+  invalid.value = ''
+  error.value = ''
+  if (!statusReason.value.trim()) {
+    invalid.value = action === 'suspension' ? 'Escribe el motivo de la suspensión.' : 'Escribe el motivo de la reactivación.'
+    return
+  }
+  let done = false
+  saving.value = true
+  try {
+    await run(async () => {
+      await $api(`/api/platform/tenants/${props.tenantId}/${action}`, { method: 'POST', body: { reason: statusReason.value.trim() } })
+      done = true
+    })
+  } finally {
+    saving.value = false
+  }
+  if (!done) return
+  notice.value =
+    action === 'suspension'
+      ? 'Negocio suspendido: queda en solo lectura y sus datos se conservan.'
+      : 'Negocio reactivado: puede volver a trabajar con normalidad.'
+  statusReason.value = ''
   emit('changed')
   try {
     await load()
@@ -119,6 +153,16 @@ onMounted(async () => {
       </div>
 
       <div class="space-y-2">
+        <h4 class="font-medium">Suspensiones</h4>
+        <ul class="space-y-1 text-sm">
+          <li v-for="(h, i) in detail.statusHistory" :key="i">
+            {{ dateTime.format(new Date(h.at)) }}: {{ h.kind === 'suspended' ? 'suspendido' : 'reactivado' }} ({{ h.actor }}): {{ h.reason }}
+          </li>
+          <li v-if="!detail.statusHistory.length" class="text-muted-foreground">Nunca se suspendió.</li>
+        </ul>
+      </div>
+
+      <div class="space-y-2">
         <h4 class="font-medium">Historial de suscripción</h4>
         <ul class="space-y-1 text-sm">
           <li v-for="(h, i) in detail.subscriptionHistory" :key="i">
@@ -139,6 +183,14 @@ onMounted(async () => {
         </div>
         <div class="min-w-56 flex-1"><AuthField id="tenant-plan-reason" v-model="reason" label="Motivo del cambio" maxlength="500" :disabled="pending" /></div>
         <Button type="submit" :disabled="pending">Cambiar plan</Button>
+      </form>
+      <form v-if="props.canManage" class="flex flex-wrap items-end gap-3" :aria-busy="pending" @submit.prevent="changeStatus(detail.status === 'suspended' ? 'reactivation' : 'suspension')">
+        <div class="min-w-56 flex-1">
+          <AuthField id="tenant-status-reason" v-model="statusReason" :label="detail.status === 'suspended' ? 'Motivo de la reactivación' : 'Motivo de la suspensión'" maxlength="500" :disabled="pending" />
+        </div>
+        <Button type="submit" :variant="detail.status === 'suspended' ? 'default' : 'destructive'" :disabled="pending">
+          {{ detail.status === 'suspended' ? 'Reactivar negocio' : 'Suspender negocio' }}
+        </Button>
       </form>
       <AuthMessage v-if="props.canManage && plansFailed" error>No pudimos cargar los planes para cambiarlo. Recarga la página.</AuthMessage>
       <AuthMessage v-if="notice">{{ notice }}</AuthMessage>

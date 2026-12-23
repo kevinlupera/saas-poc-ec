@@ -3,10 +3,12 @@ import {
   ForbiddenError,
   InvalidBookingRequestError,
   InvalidPlanError,
+  InvalidTenantChangeError,
   InvalidTenantFilterError,
   PlanCodeTakenError,
   PlanNotFoundError,
   TenantNotFoundError,
+  TenantStatusConflictError,
   UnauthenticatedError,
   type Action,
   type Principal,
@@ -22,9 +24,10 @@ function toHttp(e: unknown): never {
   if (e instanceof BookingTargetNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof InvalidBookingRequestError) throw createError({ statusCode: 400, statusMessage: 'Bad request' })
   // Platform (staff) errors: only staff reach them, after authorization, so naming the problem leaks nothing.
-  if (e instanceof InvalidPlanError || e instanceof InvalidTenantFilterError) throw createError({ statusCode: 400, statusMessage: 'Bad request', message: e.message })
+  if (e instanceof InvalidPlanError || e instanceof InvalidTenantFilterError || e instanceof InvalidTenantChangeError) throw createError({ statusCode: 400, statusMessage: 'Bad request', message: e.message })
   if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof PlanCodeTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'plan_code_taken' } })
+  if (e instanceof TenantStatusConflictError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: e.code } })
   throw e
 }
 
