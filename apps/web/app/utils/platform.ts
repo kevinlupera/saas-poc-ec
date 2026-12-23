@@ -56,6 +56,17 @@ export function formatMoney(minor: number, currency: string) {
   }
 }
 
+/** '19,50' or '19.50' -> the currency's smallest unit (1950 for USD); NaN when it is not an amount in that currency. */
+export function parseMoney(text: string, currency: string) {
+  const digits = minorDigits(currency)
+  const amount = text.trim().replace(',', '.')
+  const pattern = digits ? new RegExp(`^\\d+(\\.\\d{1,${digits}})?$`) : /^\d+$/
+  return pattern.test(amount) ? Math.round(Number(amount) * 10 ** digits) : Number.NaN
+}
+
+/** How a subscription payment was made (SA-18), as staff call it. */
+export const PAYMENT_METHOD_LABELS = { transfer: 'Transferencia', cash: 'Efectivo', card: 'Tarjeta' } as const
+
 /** Tenant status (SA-01) as staff call it. */
 export const TENANT_STATUS_LABELS = { trial: 'En prueba', active: 'Activo', past_due: 'Moroso', suspended: 'Suspendido' } as const
 

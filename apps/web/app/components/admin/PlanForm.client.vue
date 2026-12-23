@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PlanTermsInput, PlanView } from '@saas/shared'
-import { minorDigits } from '../../utils/platform'
+import { minorDigits, parseMoney } from '../../utils/platform'
 
 // Creates a plan, or publishes a new version of one (`plan` given): tenants keep their version until migrated.
 // `moduleKeys`: the catalog's keys (SA-14), to name unknown ones before the API refuses them; unset if not loaded.
@@ -37,10 +37,7 @@ const limit = (v: string) => (v.trim() === '' ? null : whole(v))
 function submit() {
   invalid.value = ''
   // The API stores the price in the currency's smallest unit (cents for USD, yen for JPY).
-  const digits = minorDigits(form.currency.trim().toUpperCase())
-  const price = form.price.trim().replace(',', '.')
-  const pattern = digits ? new RegExp(`^\\d+(\\.\\d{1,${digits}})?$`) : /^\d+$/
-  const priceCents = pattern.test(price) ? Math.round(Number(price) * 10 ** digits) : Number.NaN
+  const priceCents = parseMoney(form.price, form.currency.trim().toUpperCase())
   const terms = {
     priceCents,
     currency: form.currency.trim().toUpperCase(),
