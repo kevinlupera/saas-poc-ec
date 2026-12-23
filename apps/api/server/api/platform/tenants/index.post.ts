@@ -29,17 +29,22 @@ defineRouteMeta({
     },
     responses: {
       201: {
-        description: 'Created; `emailSent` says whether the owner was emailed',
+        description: 'Created; `email` says what became of the owner\'s email',
         content: {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['tenantId', 'ownerEmail', 'ownerHasPassword', 'emailSent'],
+              required: ['tenantId', 'ownerEmail', 'ownerHasPassword', 'email'],
               properties: {
                 tenantId: { type: 'string' },
                 ownerEmail: { type: 'string' },
                 ownerHasPassword: { type: 'boolean', description: 'True when the owner already had a password: they got an email to sign in, not a link to set one' },
-                emailSent: { type: 'boolean', description: 'False when the email could not be sent: the business exists anyway; send it again with `POST /api/platform/tenants/{tenantId}/owner-invitation`' },
+                email: {
+                  type: 'string',
+                  enum: ['sent', 'failed', 'uncertain'],
+                  description:
+                    'The business exists either way. `failed`: the email did not go; send it again with `POST /api/platform/tenants/{tenantId}/owner-invitation`. `uncertain`: the mail service did not confirm it (it may still arrive, and a new one voids the earlier link)',
+                },
               },
             },
           },

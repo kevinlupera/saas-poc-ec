@@ -6,7 +6,7 @@ import { limitText, memberRoleLabel, TENANT_STATUS_LABELS, usePlatformAction } f
 // SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route) and
 // suspend or reactivate it (SA-03), and start its one trial (SA-08); the API enforces the same rule.
 const props = defineProps<{ tenantId: string; canManage: boolean }>()
-const emit = defineEmits<{ close: []; changed: [] }>()
+const emit = defineEmits<{ close: []; changed: []; invited: [] }>()
 const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction()
 const detail = ref<TenantDetailView | null>(null)
@@ -45,9 +45,13 @@ async function resendInvitation() {
   error.value = ''
   statusAction.error.value = ''
   trialAction.error.value = ''
+  // A note from the creation about this email is outdated now.
+  emit('invited')
   await inviteAction.run(async () => {
     const sent = await $api(`/api/platform/tenants/${props.tenantId}/owner-invitation`, { method: 'POST' })
-    if (!sent.emailSent) return void (inviteAction.error.value = `No pudimos enviar el email a ${sent.ownerEmail}. Inténtalo de nuevo en un momento.`)
+    if (sent.email === 'failed') return void (inviteAction.error.value = `No pudimos enviar el email a ${sent.ownerEmail}. Inténtalo de nuevo en un momento.`)
+    if (sent.email === 'uncertain')
+      return void (inviteAction.error.value = `El servicio de correo no confirmó el email a ${sent.ownerEmail}: puede llegar igual. Pregúntale antes de enviarlo de nuevo, porque un email nuevo anula el enlace anterior.`)
     notice.value = sent.ownerHasPassword
       ? `Enviamos a ${sent.ownerEmail} un email para iniciar sesión: ya tiene contraseña.`
       : `Enviamos a ${sent.ownerEmail} un nuevo enlace para crear su contraseña (vence en 7 días).`

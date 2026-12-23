@@ -642,7 +642,7 @@ test('superadmin creates a business from a template and a plan; its detail opens
   await page.route('http://localhost:3001/api/platform/templates', route => json(route, [template]))
   await page.route('http://localhost:3001/api/platform/tenants', route => {
     body = route.request().postDataJSON()
-    return json(route, { tenantId: 'org-1', ownerEmail: 'ana@example.test', ownerHasPassword: false, emailSent: true }, 201)
+    return json(route, { tenantId: 'org-1', ownerEmail: 'ana@example.test', ownerHasPassword: false, email: 'sent' }, 201)
   })
   await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
   await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, detail))
@@ -686,14 +686,17 @@ test('a taken slug says so', async ({ page }) => {
   await expect(page.getByText('Ya existe un negocio con ese slug. Elige otro.')).toBeVisible()
 })
 
-test('an owner email that could not be sent is said, on create and on sending it again', async ({ page }) => {
+test('an owner email that could not be sent is said, on create and on sending it again, and the old note goes', async ({ page }) => {
+  let sends = 0
   await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
   await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
   await page.route('http://localhost:3001/api/platform/templates', route => json(route, [template]))
-  await page.route('http://localhost:3001/api/platform/tenants', route => json(route, { tenantId: 'org-1', ownerEmail: 'ana@example.test', ownerHasPassword: false, emailSent: false }, 201))
+  await page.route('http://localhost:3001/api/platform/tenants', route => json(route, { tenantId: 'org-1', ownerEmail: 'ana@example.test', ownerHasPassword: false, email: 'failed' }, 201))
   await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
   await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, detail))
-  await page.route('http://localhost:3001/api/platform/tenants/org-1/owner-invitation', route => json(route, { ownerEmail: 'ana@example.test', ownerHasPassword: false, emailSent: false }))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/owner-invitation', route =>
+    json(route, { ownerEmail: 'ana@example.test', ownerHasPassword: false, email: ['failed', 'uncertain', 'sent'][sends++] }),
+  )
   await page.goto('/admin')
   await page.getByRole('button', { name: 'Nuevo negocio' }).click()
   const form = page.getByRole('form', { name: 'Nuevo negocio' })
@@ -704,9 +707,16 @@ test('an owner email that could not be sent is said, on create and on sending it
   await form.getByLabel('Plan', { exact: true }).selectOption(plan.id)
   await form.getByLabel('Motivo (queda en el historial)').fill('Vendido')
   await form.getByRole('button', { name: 'Crear negocio' }).click()
-  await expect(page.getByText('Creaste Barbería Ana, pero no pudimos enviar el email a ana@example.test.', { exact: false })).toBeVisible()
-  await page.getByRole('button', { name: 'Enviar de nuevo el email al dueño' }).click()
+  const createdNote = page.getByText('Creaste Barbería Ana, pero no pudimos enviar el email a ana@example.test.', { exact: false })
+  await expect(createdNote).toBeVisible()
+  const resend = page.getByRole('button', { name: 'Enviar de nuevo el email al dueño' })
+  await resend.click()
+  await expect(createdNote).toHaveCount(0)
   await expect(page.getByText('No pudimos enviar el email a ana@example.test. Inténtalo de nuevo en un momento.')).toBeVisible()
+  await resend.click()
+  await expect(page.getByText('El servicio de correo no confirmó el email a ana@example.test', { exact: false })).toBeVisible()
+  await resend.click()
+  await expect(page.getByText('Enviamos a ana@example.test un nuevo enlace para crear su contraseña', { exact: false })).toBeVisible()
 })
 
 test('soporte sees no button to create a business', async ({ page }) => {
@@ -723,7 +733,7 @@ test('superadmin emails the owner again from the detail', async ({ page }) => {
   await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
   await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
   await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, detail))
-  await page.route('http://localhost:3001/api/platform/tenants/org-1/owner-invitation', route => json(route, { ownerEmail: 'ana@example.test', ownerHasPassword: false, emailSent: true }))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/owner-invitation', route => json(route, { ownerEmail: 'ana@example.test', ownerHasPassword: false, email: 'sent' }))
   await page.goto('/admin')
   await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
   await page.getByRole('button', { name: 'Enviar de nuevo el email al dueño' }).click()

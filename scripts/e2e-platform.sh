@@ -232,7 +232,7 @@ biz(){ python3 -c "import json,sys;print(json.dumps(dict(name=sys.argv[1],slug=s
 NEW_OWNER="biz$S@t.co"
 BIZ=$(biz "Barbería $S" "biz-$S" "$NEW_OWNER" barberia "$PLAN" 0)
 R=$(call POST /api/platform/tenants "$SUP" "$BIZ"); expect "business: soporte cannot create one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
-R=$(call POST /api/platform/tenants "$SA" "$BIZ"); expect "business: superadmin creates it, the owner is new and emailed" "201 False True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']") $(echo "$R" | field "d['emailSent']")"
+R=$(call POST /api/platform/tenants "$SA" "$BIZ"); expect "business: superadmin creates it, the owner is new and emailed" "201 False sent" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']") $(echo "$R" | field "d['email']")"
 BIZ_ID=$(echo "$R" | field "d['tenantId']")
 R=$(call POST /api/platform/tenants "$SA" "$BIZ"); expect "business: the slug is unique" "409 slug_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 NO_TPL=$(biz X "biz2-$S" "x$S@t.co" "nope-$S" "$PLAN" 0)
@@ -253,7 +253,7 @@ SIGNIN="{\"email\":\"$NEW_OWNER\",\"password\":\"ownerpass1234\"}"
 expect "business: and signs in" 200 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/sign-in/email" -H "$J" -H "$O" -d "$SIGNIN")"
 expect "business: the used link no longer works" 400 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/reset-password" -H "$J" -H "$O" -d "$SETPW")"
 R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SUP"); expect "business: soporte cannot email the owner again" 403 "$(echo "$R" | code)"
-R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SA"); expect "business: emailed again, now to sign in" "200 True True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']") $(echo "$R" | field "d['emailSent']")"
+R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SA"); expect "business: emailed again, now to sign in" "200 True sent" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']") $(echo "$R" | field "d['email']")"
 expect "business: the email sent again does not say staff created it" 1 "$(mail_count_subject "$NEW_OWNER" "Tu acceso a")"
 R=$(call POST "/api/platform/tenants/nope-$S/owner-invitation" "$SA"); expect "business: unknown tenant" 404 "$(echo "$R" | code)"
 # An account nobody verified is not made owner; nothing is created.

@@ -6,7 +6,7 @@ import { resolvePlatformAccess } from '../../domain/platform.ts'
 import type { Principal } from '../../domain/principal.ts'
 import { TemplateNotFoundError } from '../../domain/template.ts'
 import { ForbiddenError } from '../errors.ts'
-import type { BusinessOwner, BusinessProvisioning } from '../ports/out/business-provisioning.ts'
+import type { BusinessOwner, BusinessProvisioning, OwnerEmailResult } from '../ports/out/business-provisioning.ts'
 import { makeBusinessUseCases } from './businesses.ts'
 
 const DAY = 86_400_000
@@ -15,7 +15,7 @@ const staff = (role: string): Principal => ({ kind: 'user', id: `id-${role}`, ..
 const owner: BusinessOwner = { userId: 'u1', email: 'ana@example.test', name: 'Ana', hasPassword: false }
 const input = { name: 'Barbería Ana', slug: 'barberia-ana', ownerEmail: 'ana@example.test', ownerName: 'Ana', templateKey: 'barberia', planId: 'p1', reason: 'Vendido' }
 
-function setup(over: Partial<BusinessProvisioning> = {}, emailSent = true) {
+function setup(over: Partial<BusinessProvisioning> = {}, email: OwnerEmailResult = 'sent') {
   const created: unknown[] = []
   const invited: unknown[] = []
   const store: BusinessProvisioning = {
@@ -31,7 +31,7 @@ function setup(over: Partial<BusinessProvisioning> = {}, emailSent = true) {
     {
       invite: async (i) => {
         invited.push(i)
-        return emailSent
+        return email
       },
     },
     { getPolicy: async () => ({ days: 14 }) as never },
@@ -51,7 +51,7 @@ test('only a superadmin creates a business or invites its owner again', async ()
 
 test('create: on the plan, or on it as a trial for the policy days; then the owner is invited', async () => {
   const { uc, created, invited } = setup()
-  assert.deepEqual(await uc.create(staff('superadmin'), input, now), { tenantId: 't1', ownerEmail: 'ana@example.test', ownerHasPassword: false, emailSent: true })
+  assert.deepEqual(await uc.create(staff('superadmin'), input, now), { tenantId: 't1', ownerEmail: 'ana@example.test', ownerHasPassword: false, email: 'sent' })
   await uc.create(staff('superadmin'), { ...input, trial: true }, now)
   assert.deepEqual(
     created.map((c) => [(c as { trial: boolean }).trial, (c as { trialEndsAt: Date | null }).trialEndsAt, (c as { actorId: string }).actorId]),
@@ -73,15 +73,17 @@ test('create: a taken slug, an unknown plan or template is named, and nobody is 
 
 test('invite again: the first owner of the business', async () => {
   const { uc, invited } = setup()
-  assert.deepEqual(await uc.resendInvitation(staff('superadmin'), 't1'), { ownerEmail: 'ana@example.test', ownerHasPassword: false, emailSent: true })
+  assert.deepEqual(await uc.resendInvitation(staff('superadmin'), 't1'), { ownerEmail: 'ana@example.test', ownerHasPassword: false, email: 'sent' })
   assert.deepEqual(invited, [{ owner, businessName: 'Barbería Ana', justCreated: false }])
   await assert.rejects(setup({ firstOwner: async () => 'tenant_not_found' }).uc.resendInvitation(staff('superadmin'), 't9'), TenantNotFoundError)
   await assert.rejects(setup({ firstOwner: async () => ({ owner: null, businessName: 'x' }) }).uc.resendInvitation(staff('superadmin'), 't1'), OwnerNotFoundError)
 })
 
-test('an email that could not be sent leaves the business created and says so, on create and on invite again', async () => {
-  const { uc, created } = setup({}, false)
-  assert.deepEqual(await uc.create(staff('superadmin'), input, now), { tenantId: 't1', ownerEmail: 'ana@example.test', ownerHasPassword: false, emailSent: false })
-  assert.equal(created.length, 1)
-  assert.deepEqual(await uc.resendInvitation(staff('superadmin'), 't1'), { ownerEmail: 'ana@example.test', ownerHasPassword: false, emailSent: false })
+test('an email that failed or was not confirmed leaves the business created and says so, on create and on invite again', async () => {
+  for (const email of ['failed', 'uncertain'] as const) {
+    const { uc, created } = setup({}, email)
+    assert.deepEqual(await uc.create(staff('superadmin'), input, now), { tenantId: 't1', ownerEmail: 'ana@example.test', ownerHasPassword: false, email })
+    assert.equal(created.length, 1)
+    assert.deepEqual(await uc.resendInvitation(staff('superadmin'), 't1'), { ownerEmail: 'ana@example.test', ownerHasPassword: false, email })
+  }
 })

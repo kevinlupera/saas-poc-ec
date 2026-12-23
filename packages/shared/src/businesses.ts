@@ -15,9 +15,13 @@ export const CreateBusinessRequestSchema = z.object({
 })
 export type CreateBusinessRequest = z.infer<typeof CreateBusinessRequestSchema>
 
-/** `emailSent` false: the business exists, but the owner's email could not be sent; staff send it again. */
-export const CreatedBusinessSchema = z.object({ tenantId: z.string(), ownerEmail: z.string(), ownerHasPassword: z.boolean(), emailSent: z.boolean() })
+/**
+ * What became of the owner's email; the business exists either way. `failed`: staff send it again. `uncertain`: the
+ * mail service did not confirm it, so it may still arrive, and a new one voids the earlier link.
+ */
+export const OwnerEmailResultSchema = z.enum(['sent', 'failed', 'uncertain'])
+export const CreatedBusinessSchema = z.object({ tenantId: z.string(), ownerEmail: z.string(), ownerHasPassword: z.boolean(), email: OwnerEmailResultSchema })
 export type CreatedBusinessView = z.infer<typeof CreatedBusinessSchema>
 
-export const OwnerInvitationSchema = z.object({ ownerEmail: z.string(), ownerHasPassword: z.boolean(), emailSent: z.boolean() })
+export const OwnerInvitationSchema = z.object({ ownerEmail: z.string(), ownerHasPassword: z.boolean(), email: OwnerEmailResultSchema })
 export type OwnerInvitationView = z.infer<typeof OwnerInvitationSchema>

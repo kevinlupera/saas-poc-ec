@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { DeliveryUncertainError, type OwnerEmailResult } from '@saas/core'
 import type { SendEmail } from './email.ts'
 
 const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -57,18 +58,21 @@ export function makeOwnerInvitations(
     now?: () => Date
   },
 ) {
-  /** True once the mail service took the message; false (logged) when it refused or failed. */
-  const send = (message: ReturnType<typeof ownerInvitationEmail>) =>
+  /**
+   * `sent` once the mail service took the message; `uncertain` when it did not confirm (a timeout: it may still be
+   * delivered); else `failed`. Both are logged.
+   */
+  const send = (message: ReturnType<typeof ownerInvitationEmail>): Promise<OwnerEmailResult> =>
     options.sendEmail(message).then(
-      () => true,
+      () => 'sent' as const,
       (error: unknown) => {
-        // The failure kind only: never the link, token or recipient. Staff are told and can send it again.
+        // The failure kind only: never the link, token or recipient. Staff are told.
         console.error(JSON.stringify({ level: 'error', msg: 'email failed', subject: 'owner invitation', error: error instanceof Error ? error.name : 'unknown' }))
-        return false
+        return error instanceof DeliveryUncertainError ? ('uncertain' as const) : ('failed' as const)
       },
     )
   return {
-    async invite({ owner, businessName, justCreated }: { owner: { userId: string; email: string; hasPassword: boolean }; businessName: string; justCreated: boolean }): Promise<boolean> {
+    async invite({ owner, businessName, justCreated }: { owner: { userId: string; email: string; hasPassword: boolean }; businessName: string; justCreated: boolean }): Promise<OwnerEmailResult> {
       if (owner.hasPassword) return send(ownerAccessEmail(owner.email, businessName, options.webOrigin, justCreated))
       let link: string
       try {
@@ -83,10 +87,10 @@ export function makeOwnerInvitations(
         })
         link = `${ctx.baseURL}/reset-password/${token}?callbackURL=${encodeURIComponent(`${options.webOrigin}/restablecer-contrasena`)}`
       } catch (error) {
-        // The business already exists: a failed link must not read as a failed creation. Logged, and answered as not
-        // sent, so staff are told to send it again.
+        // The business already exists: a failed link must not read as a failed creation. Logged, and answered as
+        // failed (no email went), so staff are told to send it again.
         console.error(JSON.stringify({ level: 'error', msg: 'owner invitation link failed', error: error instanceof Error ? error.name : 'unknown' }))
-        return false
+        return 'failed'
       }
       return send(ownerInvitationEmail(owner.email, businessName, link, justCreated))
     },

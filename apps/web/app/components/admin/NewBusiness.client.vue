@@ -5,7 +5,7 @@ import { usePlatformAction } from '../../utils/platform'
 // SA-05: a superadmin creates a business for a customer they sold to: its template (business type), its plan (or that
 // plan as its trial) and its owner, who gets an email to set a password. The API checks every field again.
 const props = defineProps<{ plans: PlanView[] }>()
-const emit = defineEmits<{ created: [tenantId: string, notice: string]; cancel: [] }>()
+const emit = defineEmits<{ created: [tenantId: string, notice: string, emailFailed: boolean]; cancel: [] }>()
 const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction('', { showRefusal: true })
 const CONFLICTS: Record<string, string> = {
@@ -56,12 +56,16 @@ async function submit() {
       if (code && CONFLICTS[code]) return void (error.value = CONFLICTS[code])
       throw cause
     }
-    const notice = !created.emailSent
-      ? `Creaste ${form.name.trim()}, pero no pudimos enviar el email a ${created.ownerEmail}. Envíalo de nuevo con "Enviar de nuevo el email al dueño".`
-      : created.ownerHasPassword
-        ? `Creaste ${form.name.trim()}. ${created.ownerEmail} ya tenía cuenta: le enviamos un email para que inicie sesión.`
-        : `Creaste ${form.name.trim()}. Enviamos a ${created.ownerEmail} un enlace para crear su contraseña (vence en 7 días).`
-    emit('created', created.tenantId, notice)
+    const name = form.name.trim()
+    const notice =
+      created.email === 'failed'
+        ? `Creaste ${name}, pero no pudimos enviar el email a ${created.ownerEmail}. Envíalo de nuevo con "Enviar de nuevo el email al dueño".`
+        : created.email === 'uncertain'
+          ? `Creaste ${name}, pero el servicio de correo no confirmó el email a ${created.ownerEmail}: puede llegar igual. Pregúntale antes de enviarlo de nuevo, porque un email nuevo anula el enlace anterior.`
+          : created.ownerHasPassword
+            ? `Creaste ${name}. ${created.ownerEmail} ya tenía cuenta: le enviamos un email para que inicie sesión.`
+            : `Creaste ${name}. Enviamos a ${created.ownerEmail} un enlace para crear su contraseña (vence en 7 días).`
+    emit('created', created.tenantId, notice, created.email !== 'sent')
   })
 }
 

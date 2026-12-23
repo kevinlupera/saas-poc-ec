@@ -9,13 +9,13 @@ defineRouteMeta({
     parameters: [{ in: 'path', name: 'tenantId', required: true, description: 'Organization id', schema: { type: 'string' } }],
     responses: {
       200: {
-        description: 'Done; `emailSent` false when the email could not be sent (try again)',
+        description: 'Done; `email` is `sent`, `failed` (try again) or `uncertain` (the mail service did not confirm it: it may still arrive)',
         content: {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['ownerEmail', 'ownerHasPassword', 'emailSent'],
-              properties: { ownerEmail: { type: 'string' }, ownerHasPassword: { type: 'boolean' }, emailSent: { type: 'boolean' } },
+              required: ['ownerEmail', 'ownerHasPassword', 'email'],
+              properties: { ownerEmail: { type: 'string' }, ownerHasPassword: { type: 'boolean' }, email: { type: 'string', enum: ['sent', 'failed', 'uncertain'] } },
             },
           },
         },
