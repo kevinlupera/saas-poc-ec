@@ -295,12 +295,26 @@ test('a clear refusal clears the provider being tried, so a worker dying after i
   await makeEnqueueNotification(queue)('t1', reminder('appt-9:clear-then-die'))
   let clock = NOW
   const refusing = sender('resend:A', 'HTTP 401')
-  const dying: NotificationSender = { provider: 'smtp:B', send: async () => new Promise(() => {}) }
+  const dying: NotificationSender = { provider: 'resend:B', send: async () => new Promise(() => {}) }
   makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [refusing, dying] }, retry: policy, leaseMs: 60_000, now: () => clock })().catch(() => {})
   await new Promise((r) => setTimeout(r, 10))
   clock = new Date(NOW.getTime() + 2 * 60_000)
-  const b = sender('smtp:B')
+  const b = sender('resend:B')
   await makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [sender('resend:A', 'HTTP 401'), b] }, retry: policy, leaseMs: 60_000, now: () => clock })()
   // It died while B was sending: pinned to B (which may have sent), never to A, which refused.
-  assert.deepEqual([messages[0]!.pinnedProvider, b.sent.length], ['smtp:B', 1])
+  assert.deepEqual([messages[0]!.pinnedProvider, b.sent.length], ['resend:B', 1])
+})
+
+test('a worker that dies while sending through SMTP: the message is not sent again, as SMTP cannot tell a repeat', async () => {
+  const { queue, messages } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:smtp-crash'))
+  let clock = NOW
+  const dying: NotificationSender = { provider: 'smtp:B', idempotent: false, send: async () => new Promise(() => {}) }
+  makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [dying] }, retry: policy, leaseMs: 60_000, now: () => clock })().catch(() => {})
+  await new Promise((r) => setTimeout(r, 10))
+  clock = new Date(NOW.getTime() + 2 * 60_000)
+  let calls = 0
+  const smtp: NotificationSender = { provider: 'smtp:B', idempotent: false, send: async () => void calls++ }
+  await makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [smtp] }, retry: policy, leaseMs: 60_000, now: () => clock })()
+  assert.deepEqual([messages[0]!.status, calls], ['failed', 0])
 })

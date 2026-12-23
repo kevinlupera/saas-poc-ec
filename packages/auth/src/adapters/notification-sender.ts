@@ -26,7 +26,7 @@ export type MailConfig =
  * messages, `process` for one worker run (to be scheduled, e.g. EventBridge on Lambda).
  * The email providers come from the global providers staff configure (SA-17, `emailProviders`), read at the start of
  * each run, in their order: the next is a fallback used only when one fails clearly. Staff opt into a fallback by
- * enabling a second provider; it can send an email twice in one crash case (docs/notification-delivery.md, D7).
+ * enabling a second provider; an uncertain or interrupted send stays with its provider, so none is sent twice.
  * With none enabled, the API mail config is the one provider, never a fallback chain: Resend when configured
  * (production), else SMTP (Mailpit).
  */

@@ -13,8 +13,9 @@ has no idempotency (D7). The worker in core still supports a chain; D6 and D7 de
 **Update (SA-17): global providers.** Staff can configure the email providers in the console (`platform_provider`).
 When any is enabled, `createNotifications` uses the enabled ones in their order instead of the API mail config, read at
 the start of each run. Enabling a second provider is an explicit opt-in to a fallback: it is used only when the first
-fails clearly (never after `DeliveryUncertainError`), and it brings back D6 and D7 for that chain, including the case
-where a message is sent twice. SMTP has no idempotency key, so an uncertain SMTP delivery is not retried at all: the message ends `failed`
+fails clearly (never after `DeliveryUncertainError`), which brings back D6 for that chain. With the pinning below it
+does not send a message twice: where a send may have gone out through a provider that cannot tell a repeat (SMTP),
+the message ends `failed` (not confirmed) instead. SMTP has no idempotency key, so an uncertain SMTP delivery is not retried at all: the message ends `failed`
 (not confirmed) rather than risk a second copy, also with SMTP as the only provider. SMTP counts as uncertain only when the connection drops or times out after the
 server took the message (a 2xx or 3xx answer to DATA, `smtpMayHaveDelivered`); a server refusal or any failure before that is a
 clear failure. An uncertain delivery pins the message to that provider (`notification.pinned_provider`, the
@@ -48,7 +49,7 @@ run reclaims the message as the next attempt.
 | D4 | Dies after Resend accepted, before `recordAttempt` | Same as D2 | 1 | `test-db` D4 |
 | D5 | Resend does not answer in 30 s (it may have sent) | `DeliveryUncertainError`: retried on Resend with the same key, never on SMTP | 1 | `test-db` D5 |
 | D6 | Resend fails clearly (4xx other than 409, or it cannot be reached); a 5xx or a connection lost once the request went out is uncertain, like D5 | Production: retried on Resend with backoff (`test-db` wiring). With a fallback chain: SMTP in the same attempt | 1 | `test-db` wiring, D6 |
-| D7 | With a fallback chain only: dies after SMTP accepted, before `recordAttempt` | The next attempt is pinned to that SMTP provider (`sending_provider`), which has no idempotency, so it sends again. Reachable only when staff enable a second global provider (SA-17 opt-in) and SMTP is in the chain | **2** | `test-db` D7 (todo: known gap) |
+| D7 | Dies after SMTP accepted, before `recordAttempt` | The next attempt is pinned to that SMTP provider (`sending_provider`); SMTP cannot tell a repeat, so the message ends `failed` (not confirmed) instead of being sent again | 1 | `test-db` D7 |
 | D8 | A provider hangs longer than the lease (5 min) | Another run reclaims and sends while the first may still deliver. Bounded: Resend times out at 30 s, SMTP at 30 s per connect, greeting and idle socket, and a global SMTP provider's whole send at 90 s | 1 | `test` smtp timeout |
 | D9 | The last allowed attempt ends uncertain (D3/D5, or the worker dies in flight) | Message ends `failed`; the log shows the uncertain error | 0 or 1 | `test-db` D9 |
 | D10 | Two runs overlap, or a batch outlives its lease | `SKIP LOCKED` claims + `renewLease` right before each send: only the attempt that holds the message sends | 1 | `test-db` D10 |

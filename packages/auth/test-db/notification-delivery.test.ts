@@ -227,13 +227,14 @@ test('D6: a clear Resend failure falls back to SMTP in the same attempt', async 
   ])
 })
 
-test('D7: a worker that dies after SMTP accepted sends the email once', { todo: 'known gap: SMTP has no idempotency, so the next attempt, pinned to SMTP, sends again (docs/notification-delivery.md)' }, async (t) => {
+test('D7: a worker that dies after SMTP accepted sends the email once: the next attempt ends failed, not sent again', async (t) => {
   const s = await setup(t)
   s.resend.next = 'down'
   await assert.rejects(s.run(0, dyingQueue('recordAttempt')), /worker died/)
   assert.equal(await mailpitCount(s.subject), 1)
   await s.run(later(0))
   assert.equal(await s.emails(), 1)
+  assert.deepEqual(await s.row(), { status: 'failed', attempts: 2 })
 })
 
 test('D9: an uncertain last attempt ends failed, and the delivery log says why', async (t) => {

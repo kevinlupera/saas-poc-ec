@@ -44,14 +44,14 @@ CREATE TRIGGER platform_provider_event_no_truncate BEFORE TRUNCATE ON "platform_
 -- the table owner for this statement only, and forced again right after.
 ALTER TABLE "notification" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "notification_delivery" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
--- Pinned when any attempt may have delivered (anything but a Resend 4xx other than 409, like a revoked key), as at
--- runtime a pin is never cleared: to the provider of the latest such attempt. The others are free to go through the
+-- Pinned when any Resend attempt may have delivered (anything but a 4xx other than 409, like a revoked key), as at
+-- runtime a pin is never cleared (the old SMTP sender only ever reached Mailpit, so its failures pin nothing): to the provider of the latest such attempt. The others are free to go through the
 -- providers staff turn on.
 UPDATE "notification" n SET "pinned_provider" = maybe."provider"
 FROM (
   SELECT DISTINCT ON (d."notification_id") d."notification_id", d."provider"
   FROM "notification_delivery" d
-  WHERE d."outcome" = 'failed'
+  WHERE d."outcome" = 'failed' AND d."provider" <> 'smtp'
     AND NOT (coalesce(d."error", '') ~ '^Resend rejected the email: HTTP 4[0-9][0-9]' AND coalesce(d."error", '') NOT LIKE '%HTTP 409%')
   ORDER BY d."notification_id", d."attempt" DESC, d."attempted_at" DESC
 ) maybe

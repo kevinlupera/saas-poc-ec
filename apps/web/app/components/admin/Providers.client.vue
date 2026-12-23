@@ -54,8 +54,10 @@ async function save() {
   }
   const settings = Object.fromEntries(spec.settings.map((f) => [f.key, (form.settings[f.key] ?? '').trim()]).filter(([, v]) => v))
   const secrets = Object.fromEntries(spec.secrets.map((f) => [f.key, form.secrets[f.key] ?? '']).filter(([, v]) => v))
-  const body = { kind: form.kind, name: form.name.trim(), settings, priority, enabled: form.enabled, ...(form.replaceSecrets ? { secrets } : {}) }
   const id = editing.value.id
+  // On a change, "replace" with every field empty keeps the stored credentials: removing them is not a slip of a tick.
+  const sendSecrets = form.replaceSecrets && (!id || Object.keys(secrets).length > 0)
+  const body = { kind: form.kind, name: form.name.trim(), settings, priority, enabled: form.enabled, ...(sendSecrets ? { secrets } : {}) }
   let done = false
   await run(async () => {
     if (id) await $api(`/api/platform/providers/${id}`, { method: 'PUT', body })
@@ -102,8 +104,8 @@ onMounted(() => run(load))
   <div class="space-y-6">
     <p class="text-sm text-muted-foreground">
       Por ahora solo el email usa estos proveedores: los de WhatsApp, SMS y almacenamiento se guardan, pero aún no se usan para enviar. En email se
-      usa primero el proveedor activo con el número de prioridad más bajo (1 va primero). Si falla con claridad, se intenta el siguiente activo; en un caso de caída del servidor justo
-      después del envío, ese respaldo puede enviar un mensaje dos veces. Las credenciales se guardan cifradas y no se vuelven a mostrar.
+      usa primero el proveedor activo con el número de prioridad más bajo (1 va primero). Si falla con claridad, se intenta el siguiente activo. Si no se sabe si un envío por SMTP llegó,
+      el mensaje no se reenvía y queda como no confirmado, para no mandarlo dos veces. Las credenciales se guardan cifradas y no se vuelven a mostrar.
     </p>
     <div v-if="props.canManage && !editing"><Button :disabled="pending" @click="startNew">Agregar proveedor</Button></div>
     <form v-if="editing" class="space-y-4 rounded-lg border border-border p-4" :aria-busy="pending" @submit.prevent="save">

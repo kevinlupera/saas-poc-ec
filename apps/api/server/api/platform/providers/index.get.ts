@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'listProviders',
     summary: 'List the global providers',
     description:
-      "Platform staff only (any staff role with a verified second factor). The platform's email, WhatsApp, SMS and storage providers (SA-17), by channel and order. Credentials never come back: only `secretHints` (the last characters of a long key or token, none of a password). Only email sends through them for now (WhatsApp, SMS and storage are stored but not used yet): the first enabled email provider is used and the next ones only when it fails clearly (a fallback, which can send a message twice in one crash case).",
+      "Platform staff only (any staff role with a verified second factor). The platform's email, WhatsApp, SMS and storage providers (SA-17), by channel and order. Credentials never come back: only `secretHints` (the last characters of a long key or token, none of a password). Only email sends through them for now (WhatsApp, SMS and storage are stored but not used yet): the first enabled email provider is used and the next ones only when it fails clearly (a fallback; a message whose delivery is uncertain stays with its provider and is never sent twice).",
     security: [{ sessionCookie: [] }],
     responses: {
       200: { description: 'Providers by channel and order', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Provider' } } } } },

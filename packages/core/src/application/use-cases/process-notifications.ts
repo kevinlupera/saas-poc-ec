@@ -68,6 +68,12 @@ export const makeProcessNotifications = ({
     if (pinned && !chain.length) {
       deliveries.push({ provider: pinned, outcome: 'failed', error: 'Provider no longer configured; not sent through another one, which could deliver it twice', at: now() })
     }
+    // Pinned to a provider that cannot tell a repeat (SMTP), after a worker died sending through it: it may have
+    // sent the message, and sending again would be a second copy. It ends here, not confirmed.
+    if (pinned && chain[0]?.idempotent === false) {
+      deliveries.push({ provider: pinned, outcome: 'failed', error: 'An earlier attempt may have sent it and this provider cannot tell a repeat; not sent again', at: now() })
+      return { deliveries, result: { status: 'failed' } }
+    }
     for (const sender of chain) {
       // Renewed before each provider, noting which one: a worker that dies mid-send leaves the message pinned to it.
       // Lost to another run (the batch outlived its lease): that run sends it, not this one.
