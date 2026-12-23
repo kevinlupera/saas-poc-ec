@@ -23,7 +23,7 @@ const RESEND_TIMEOUT_MS = 30_000
  * once the request went out: DeliveryUncertainError, retried on Resend alone with the same key. Only a failure to
  * connect, or a 4xx, is a clear failure.
  */
-export function resendSender({ apiKey, from }: { apiKey: string; from: string }): SendEmail {
+export function resendSender({ apiKey, from, timeoutMs = RESEND_TIMEOUT_MS }: { apiKey: string; from: string; timeoutMs?: number }): SendEmail {
   return async (message, { idempotencyKey } = {}) => {
     let response: Response
     try {
@@ -35,10 +35,10 @@ export function resendSender({ apiKey, from }: { apiKey: string; from: string })
           ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
         },
         body: JSON.stringify({ from, ...message }),
-        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       })
     } catch (error) {
-      if (error instanceof Error && error.name === 'TimeoutError') throw new DeliveryUncertainError(`Resend did not answer in ${RESEND_TIMEOUT_MS / 1000}s`)
+      if (error instanceof Error && error.name === 'TimeoutError') throw new DeliveryUncertainError(`Resend did not answer in ${timeoutMs / 1000}s`)
       const cause = (error as { cause?: { code?: unknown } })?.cause?.code
       // No network cause (a malformed header, say) or a failure to connect: the request never went out.
       if (typeof cause !== 'string' || NEVER_CONNECTED.has(cause) || /^(CERT_|ERR_TLS_|ERR_SSL_)|SELF_SIGNED|UNABLE_TO_/.test(cause)) throw error

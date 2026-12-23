@@ -40,3 +40,10 @@ test('a fingerprint is stable for the same text, differs by text and by key, and
   assert.notEqual(box.fingerprint('re_key'), makeSecretBox(Buffer.alloc(32, 2)).fingerprint('re_key'))
   assert.equal(box.fingerprint('re_key').includes('re_key'), false)
 })
+
+test('a sealed value with a shortened tag is refused, not checked against fewer bits', () => {
+  const box = makeSecretBox(Buffer.alloc(32, 1))
+  const [v, iv, tag, data] = box.seal('re_key').split('.')
+  const short = Buffer.from(tag!, 'base64url').subarray(0, 4).toString('base64url')
+  assert.throws(() => box.open([v, iv, short, data].join('.')), /Not a sealed value/)
+})

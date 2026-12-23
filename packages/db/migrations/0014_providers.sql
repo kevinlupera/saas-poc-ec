@@ -26,6 +26,7 @@ CREATE TABLE "platform_provider_event" (
 );
 --> statement-breakpoint
 ALTER TABLE "notification" ADD COLUMN "pinned_provider" text;--> statement-breakpoint
+ALTER TABLE "notification" ADD COLUMN "sending_provider" text;--> statement-breakpoint
 ALTER TABLE "platform_provider_event" ADD CONSTRAINT "platform_provider_event_provider_id_platform_provider_id_fk" FOREIGN KEY ("provider_id") REFERENCES "public"."platform_provider"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "platform_provider_channel_idx" ON "platform_provider" USING btree ("channel","priority");--> statement-breakpoint
 CREATE INDEX "platform_provider_event_provider_idx" ON "platform_provider_event" USING btree ("provider_id","at");

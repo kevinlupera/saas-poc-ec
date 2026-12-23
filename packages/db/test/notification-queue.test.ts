@@ -211,6 +211,23 @@ test('a provider pin set by an uncertain attempt comes back with the message and
   assert.equal(third?.pinnedProvider, 'resend:p1')
 })
 
+test('an attempt that dies while sending through a provider leaves the message pinned to it on the next claim', async () => {
+  const t = await newTenant()
+  const { notification } = await queue.enqueue(t, reminder('in-flight'))
+  await queue.claimDue(t, { now: T0, limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  assert.equal(await queue.renewLease(t, notification.id, 1, { now: T0, leaseMs: LEASE, sendingThrough: 'resend:a:v1' }), true)
+  // The worker dies; after the lease, another run claims it.
+  const [reclaimed] = await queue.claimDue(t, { now: at(LEASE + 1), limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  assert.deepEqual([reclaimed?.attempts, reclaimed?.pinnedProvider], [2, 'resend:a:v1'])
+  // An attempt that records its result clears the mark: a clear failure leaves the message unpinned.
+  const other = (await queue.enqueue(t, reminder('clear'))).notification
+  await queue.claimDue(t, { now: at(LEASE + 2), limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  await queue.renewLease(t, other.id, 1, { now: at(LEASE + 2), leaseMs: LEASE, sendingThrough: 'smtp:b:v1' })
+  await queue.recordAttempt(t, other.id, 1, [{ provider: 'smtp:b:v1', outcome: 'failed', error: 'refused', at: at(LEASE + 2) }], { status: 'pending', nextAttemptAt: at(LEASE + 3) })
+  const [again] = await queue.claimDue(t, { now: at(LEASE + 3), limit: 10, leaseMs: LEASE, maxAttempts: 5 })
+  assert.deepEqual([again?.id, again?.pinnedProvider], [other.id, null])
+})
+
 test('tenant isolation: a tenant never claims or logs against another tenant messages', async () => {
   const a = await newTenant()
   const b = await newTenant()

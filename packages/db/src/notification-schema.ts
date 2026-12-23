@@ -24,6 +24,8 @@ export const notification = pgTable(
      * with the same idempotency key, never to another provider (SA-17).
      */
     pinnedProvider: text('pinned_provider'),
+    /** The provider an attempt is sending through right now; a claim that finds it set (the worker died) pins to it. */
+    sendingProvider: text('sending_provider'),
     sentAt: at('sent_at'),
     createdAt: at('created_at').notNull().defaultNow(),
     updatedAt: at('updated_at').notNull().defaultNow(),

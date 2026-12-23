@@ -108,6 +108,9 @@ export function createNotificationQueue(db: Db) {
             status: 'processing',
             attempts: sql`${notification.attempts} + 1`,
             lockedUntil: new Date(now.getTime() + leaseMs),
+            // The last attempt died while sending through a provider: it may have sent, so only that one may retry.
+            pinnedProvider: sql`coalesce(${notification.pinnedProvider}, ${notification.sendingProvider})`,
+            sendingProvider: null,
             updatedAt: now,
           })
           .where(inArray(notification.id, due))
@@ -119,11 +122,11 @@ export function createNotificationQueue(db: Db) {
      * Extends the lease of attempt `attempt`; false when another run reclaimed the message. The row lock
      * of this update serializes it with a concurrent reclaim, so exactly one of them wins.
      */
-    renewLease: (tenantId: string, id: string, attempt: number, { now, leaseMs }: { now: Date; leaseMs: number }) =>
+    renewLease: (tenantId: string, id: string, attempt: number, { now, leaseMs, sendingThrough }: { now: Date; leaseMs: number; sendingThrough?: string }) =>
       withTenant(db, tenantId, async (tx) => {
         const renewed = await tx
           .update(notification)
-          .set({ lockedUntil: new Date(now.getTime() + leaseMs), updatedAt: now })
+          .set({ lockedUntil: new Date(now.getTime() + leaseMs), updatedAt: now, ...(sendingThrough ? { sendingProvider: sendingThrough } : {}) })
           .where(and(eq(notification.id, id), eq(notification.status, 'processing'), eq(notification.attempts, attempt)))
           .returning({ id: notification.id })
         return renewed.length > 0
@@ -153,6 +156,7 @@ export function createNotificationQueue(db: Db) {
             nextAttemptAt: result.status === 'pending' ? result.nextAttemptAt : undefined,
             // Once pinned, a message stays pinned: a later attempt never clears it.
             pinnedProvider: result.status === 'pending' && result.pinProvider ? result.pinProvider : undefined,
+            sendingProvider: null,
             sentAt: result.status === 'sent' ? (deliveries.findLast((d) => d.outcome === 'sent')?.at ?? sql`now()`) : undefined,
             updatedAt: sql`now()`,
           })

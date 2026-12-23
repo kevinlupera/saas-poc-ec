@@ -88,7 +88,7 @@ function build(rawConfig: unknown) {
     mail: cfg.mail,
     emailProviders: async () => {
       const { enabled, disabled } = await providerRegistry.channelWithSecrets('email')
-      return { chain: enabled.map(providerEmailSender), standby: disabled.map(providerEmailSender) }
+      return { chain: enabled.map((p) => providerEmailSender(p)), standby: disabled.map((p) => providerEmailSender(p)) }
     },
   })
   const auth = createAuth({

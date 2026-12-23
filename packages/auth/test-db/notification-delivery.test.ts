@@ -80,7 +80,9 @@ function fakeResend() {
       }
     }
   }
-  return { fetch, sent, replayed, finishInFlight, set next(mode: typeof next) { next = mode } }
+  /** Requests Resend received so far, settled or not. */
+  const received = () => keys.size
+  return { fetch, sent, replayed, finishInFlight, received, set next(mode: typeof next) { next = mode } }
 }
 
 /** Emails Mailpit received with this exact subject: the external count for the SMTP path. */
@@ -179,7 +181,8 @@ test('D3: a request still in flight at Resend makes the next attempt wait, never
   const s = await setup(t)
   s.resend.next = 'stay-in-flight'
   abandoned.push(s.run(0))
-  await waitFor(async () => (await s.row()).status === 'processing')
+  // The request must be at Resend before the lease runs out, as in production (the lease covers the send).
+  await waitFor(() => s.resend.received() === 1)
   assert.deepEqual(await s.run(later(0)), { sent: 0, retrying: 1, failed: 0 }) // 409 concurrent: uncertain
   assert.equal(await mailpitCount(s.subject), 0)
   s.resend.finishInFlight()
@@ -224,7 +227,7 @@ test('D6: a clear Resend failure falls back to SMTP in the same attempt', async 
   ])
 })
 
-test('D7: a worker that dies after SMTP accepted sends the email once', { todo: 'known gap: SMTP has no idempotency, so the next attempt sends again through Resend (docs/notification-delivery.md)' }, async (t) => {
+test('D7: a worker that dies after SMTP accepted sends the email once', { todo: 'known gap: SMTP has no idempotency, so the next attempt, pinned to SMTP, sends again (docs/notification-delivery.md)' }, async (t) => {
   const s = await setup(t)
   s.resend.next = 'down'
   await assert.rejects(s.run(0, dyingQueue('recordAttempt')), /worker died/)

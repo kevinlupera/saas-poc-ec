@@ -21,7 +21,9 @@ provider's `<kind>:<id>:<credentials version>` name): later attempts go to it al
 off providers meanwhile, as turned-off providers and the mail config stay on standby for messages pinned to them.
 Changing a provider's credentials or server settings (not the sender address) changes its version, so pinned
 messages never go to the new account or server: like a provider whose credentials cannot be read, it gets no substitute, and the message fails after its
-retries rather than arrive twice. Messages already being retried when this shipped, whose last attempt was
+retries rather than arrive twice. The worker also notes the provider it is about to try (`notification.sending_provider`, cleared when the attempt is
+recorded): if the worker dies mid-send, the next claim pins the message to that provider, so a crash never moves a
+message to another one either. Messages already being retried when this shipped, whose last attempt was
 uncertain, were pinned to that provider. The server's own mail config is pinned by name only (`resend` or `smtp`):
 while messages are pinned to it, change `NITRO_RESEND_API_KEY` only to a key of the same Resend account. When the
 provider list cannot be read, the run sends nothing and the queue waits for the next one. With one provider enabled, or none, the guarantee above holds.
@@ -44,7 +46,7 @@ run reclaims the message as the next attempt.
 | D4 | Dies after Resend accepted, before `recordAttempt` | Same as D2 | 1 | `test-db` D4 |
 | D5 | Resend does not answer in 30 s (it may have sent) | `DeliveryUncertainError`: retried on Resend with the same key, never on SMTP | 1 | `test-db` D5 |
 | D6 | Resend fails clearly (4xx other than 409, or it cannot be reached); a 5xx or a connection lost once the request went out is uncertain, like D5 | Production: retried on Resend with backoff (`test-db` wiring). With a fallback chain: SMTP in the same attempt | 1 | `test-db` wiring, D6 |
-| D7 | With a fallback chain only: dies after SMTP accepted, before `recordAttempt` | Next attempt tries Resend first; the key was never used there, so it sends again. Reachable only when staff enable a second global provider (SA-17 opt-in) | **2** | `test-db` D7 (todo: known gap) |
+| D7 | With a fallback chain only: dies after SMTP accepted, before `recordAttempt` | The next attempt is pinned to that SMTP provider (`sending_provider`), which has no idempotency, so it sends again. Reachable only when staff enable a second global provider (SA-17 opt-in) and SMTP is in the chain | **2** | `test-db` D7 (todo: known gap) |
 | D8 | A provider hangs longer than the lease (5 min) | Another run reclaims and sends while the first may still deliver. Bounded: Resend times out at 30 s, SMTP at 30 s per connect, greeting and idle socket | 1 | `test` smtp timeout |
 | D9 | The last allowed attempt ends uncertain (D3/D5, or the worker dies in flight) | Message ends `failed`; the log shows the uncertain error | 0 or 1 | `test-db` D9 |
 | D10 | Two runs overlap, or a batch outlives its lease | `SKIP LOCKED` claims + `renewLease` right before each send: only the attempt that holds the message sends | 1 | `test-db` D10 |

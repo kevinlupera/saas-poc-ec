@@ -25,7 +25,10 @@ export interface Notification extends NotificationContent {
   /** Attempts started so far; a claim starts the next one. */
   attempts: number
   nextAttemptAt: Date
-  /** Set once a provider's delivery was uncertain: later attempts go to that provider alone. */
+  /**
+   * Set once a provider's delivery was uncertain, or when an attempt ended while sending through it (its worker died
+   * before recording the result): later attempts go to that provider alone.
+   */
   pinnedProvider: string | null
 }
 
@@ -52,8 +55,10 @@ export interface NotificationQueue {
   /**
    * Extends the lease of attempt `attempt` to `now + leaseMs`. Returns false when that attempt no longer
    * holds the message (another run reclaimed it after the lease expired): the caller must not send it.
+   * `sendingThrough` notes the provider about to be tried: if the attempt never records its result, the next claim
+   * pins the message to that provider, as it may have sent it.
    */
-  renewLease(tenantId: string, id: string, attempt: number, options: { now: Date; leaseMs: number }): Promise<boolean>
+  renewLease(tenantId: string, id: string, attempt: number, options: { now: Date; leaseMs: number; sendingThrough?: string }): Promise<boolean>
   /**
    * Logs every delivery of attempt `attempt` and moves the message to `result`. The state change is
    * ignored when the message was reclaimed meanwhile (its lease expired), so a late worker never

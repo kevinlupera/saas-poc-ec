@@ -56,7 +56,7 @@ export const makeProcessNotifications = ({
    * substitute (the message could arrive twice): the attempt fails and the message runs out of retries.
    * ponytail: a provider without idempotency (SMTP) can still send twice if the worker dies after it accepted.
    */
-  async function deliver(message: Notification): Promise<{ deliveries: DeliveryAttempt[]; result: AttemptResult }> {
+  async function deliver(message: Notification): Promise<{ deliveries: DeliveryAttempt[]; result: AttemptResult | 'lease_lost' }> {
     const deliveries: DeliveryAttempt[] = []
     // Per message, not per attempt; message ids are unique, so the key fits Resend's 256 characters.
     const idempotencyKey = `notification/${message.tenantId}/${message.id}`
@@ -69,6 +69,11 @@ export const makeProcessNotifications = ({
       deliveries.push({ provider: pinned, outcome: 'failed', error: 'Provider no longer configured; not sent through another one, which could deliver it twice', at: now() })
     }
     for (const sender of chain) {
+      // Renewed before each provider, noting which one: a worker that dies mid-send leaves the message pinned to it.
+      // Lost to another run (the batch outlived its lease): that run sends it, not this one.
+      if (!(await queue.renewLease(message.tenantId, message.id, message.attempts, { now: now(), leaseMs, sendingThrough: sender.provider }))) {
+        return { deliveries, result: 'lease_lost' }
+      }
       try {
         await sender.send({ to: message.to, subject: message.subject, text: message.text, html: message.html }, { idempotencyKey })
         deliveries.push({ provider: sender.provider, outcome: 'sent', at: now() })
@@ -96,6 +101,11 @@ export const makeProcessNotifications = ({
         // reclaimed this one meanwhile, it sends it, not us.
         if (!(await queue.renewLease(tenantId, message.id, message.attempts, { now: now(), leaseMs }))) continue
         const { deliveries, result } = await deliver(message)
+        if (result === 'lease_lost') {
+          // Only the tries made are logged: the message is the other run's now, so its state is not touched.
+          if (deliveries.length) await queue.recordAttempt(tenantId, message.id, message.attempts, deliveries, { status: 'pending', nextAttemptAt: now() })
+          continue
+        }
         await queue.recordAttempt(tenantId, message.id, message.attempts, deliveries, result)
         if (result.status === 'sent') summary.sent++
         else if (result.status === 'pending') summary.retrying++

@@ -20,8 +20,12 @@ export function makeSecretBox(key: Buffer) {
     open(sealed: string) {
       const [version, iv, tag, data] = sealed.split('.')
       if (version !== 'v1' || !iv || !tag || data === undefined) throw new Error('Not a sealed value')
-      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'))
-      decipher.setAuthTag(Buffer.from(tag, 'base64url'))
+      const ivBytes = Buffer.from(iv, 'base64url')
+      const tagBytes = Buffer.from(tag, 'base64url')
+      // Exactly what seal writes: a shorter tag would be far easier to forge.
+      if (ivBytes.length !== 12 || tagBytes.length !== 16) throw new Error('Not a sealed value')
+      const decipher = createDecipheriv('aes-256-gcm', key, ivBytes, { authTagLength: 16 })
+      decipher.setAuthTag(tagBytes)
       return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8')
     },
   }

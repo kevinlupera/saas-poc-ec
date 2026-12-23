@@ -25,7 +25,7 @@ const reminder = (key: string): NewNotification => ({
 
 /** In-memory queue with the port's lease semantics: the real one (Postgres) is tested in packages/db. */
 function memoryQueue() {
-  const messages: (Notification & { lockedUntil?: Date })[] = []
+  const messages: (Notification & { lockedUntil?: Date; sendingThrough?: string | null })[] = []
   const recorded: { tenantId: string; id: string; attempt: number; deliveries: DeliveryAttempt[]; result: AttemptResult }[] = []
   const claims: string[] = []
   const queue: NotificationQueue = {
@@ -44,13 +44,18 @@ function memoryQueue() {
       const due = messages
         .filter((m) => m.tenantId === tenantId && ((m.status === 'pending' && m.nextAttemptAt <= now) || expired(m)))
         .slice(0, limit)
-      for (const m of due) Object.assign(m, { status: 'processing', attempts: m.attempts + 1, lockedUntil: new Date(now.getTime() + leaseMs) })
-      return due.map(({ lockedUntil: _, ...m }) => ({ ...m }))
+      for (const m of due) {
+        Object.assign(m, { status: 'processing', attempts: m.attempts + 1, lockedUntil: new Date(now.getTime() + leaseMs) })
+        m.pinnedProvider = m.pinnedProvider ?? m.sendingThrough ?? null
+        m.sendingThrough = null
+      }
+      return due.map(({ lockedUntil: _, sendingThrough: __, ...m }) => ({ ...m }))
     },
-    async renewLease(tenantId, id, attempt, { now, leaseMs }) {
+    async renewLease(tenantId, id, attempt, { now, leaseMs, sendingThrough }) {
       const m = messages.find((x) => x.tenantId === tenantId && x.id === id && x.status === 'processing' && x.attempts === attempt)
       if (!m) return false
       m.lockedUntil = new Date(now.getTime() + leaseMs)
+      if (sendingThrough) m.sendingThrough = sendingThrough
       return true
     },
     async recordAttempt(tenantId, id, attempt, deliveries, result) {
@@ -58,6 +63,7 @@ function memoryQueue() {
       const m = messages.find((x) => x.id === id)!
       if (m.status !== 'processing' || m.attempts !== attempt) return
       m.status = result.status
+      m.sendingThrough = null
       if (result.status === 'pending') {
         m.nextAttemptAt = result.nextAttemptAt
         if (result.pinProvider) m.pinnedProvider = result.pinProvider
@@ -255,4 +261,21 @@ test('an uncertain delivery pins the message to that provider: later attempts ne
   const recovered: NotificationSender = { provider: 'resend:A', send: async (_c, o) => void keys.push(o.idempotencyKey) }
   await run([backup], [recovered])
   assert.deepEqual([messages[0]!.status, keys, backup.sent], ['sent', [`notification/t1/${messages[0]!.id}`], []])
+})
+
+test('a worker that dies while sending leaves the message pinned to that provider: no other provider ever gets it', async () => {
+  const { queue, messages } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:crash'))
+  let clock = NOW
+  const crashing: NotificationSender = { provider: 'resend:A', send: async () => new Promise(() => {}) } // accepted; the worker dies
+  const worker = (chain: NotificationSender[], standby: NotificationSender[] = []) =>
+    makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: chain }, standby: { email: standby }, retry: policy, leaseMs: 60_000, now: () => clock })()
+  worker([crashing, sender('smtp:B')]).catch(() => {}) // never settles: the worker is gone
+  await new Promise((r) => setTimeout(r, 10))
+  // Staff turn A off; after the lease, the next run reclaims the message.
+  clock = new Date(NOW.getTime() + 2 * 60_000)
+  const b = sender('smtp:B')
+  const a = sender('resend:A')
+  await worker([b], [a])
+  assert.deepEqual([messages[0]!.pinnedProvider, b.sent.length, a.sent.length, messages[0]!.status], ['resend:A', 0, 1, 'sent'])
 })
