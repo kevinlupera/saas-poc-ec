@@ -208,7 +208,9 @@ export function createAuth(config: AuthConfig) {
         // anyway (`apikey_tenant_writable_check`); this answers 423 instead of a 500. Only for a member of that
         // business: anyone else gets Better Auth's own refusal, so neither is readable from outside.
         if (ctx.path === '/api-key/create') {
-          const organizationId = (ctx.body as { organizationId?: unknown } | undefined)?.organizationId
+          // Coerced the way Better Auth's own body schema does (`z.coerce.string()`), so no other shape skips the checks.
+          const rawOrganizationId = (ctx.body as { organizationId?: unknown } | undefined)?.organizationId
+          const organizationId = rawOrganizationId === undefined || rawOrganizationId === null ? undefined : String(rawOrganizationId)
           const userId = typeof organizationId === 'string' ? (await getSessionFromCtx(ctx))?.user.id : undefined
           if (typeof organizationId === 'string' && userId && (await findMemberRole(config.db, userId, organizationId))) {
             if (await isTenantSuspended(config.db, organizationId)) {
