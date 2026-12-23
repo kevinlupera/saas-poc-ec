@@ -75,7 +75,7 @@ onMounted(() => run(load))
       <p class="text-xs text-muted-foreground">Último cambio: {{ dateTime.format(new Date(policy.updatedAt)) }} ({{ policy.updatedBy }})</p>
       <Button v-if="props.canManage" variant="outline" size="sm" :disabled="pending" @click="edit">Cambiar política</Button>
     </template>
-    <form v-if="editing" class="flex flex-wrap items-end gap-3" :aria-busy="pending" @submit.prevent="save">
+    <form v-if="editing" class="flex flex-wrap items-end gap-3" :aria-busy="pending" novalidate @submit.prevent="save">
       <div class="w-32"><AuthField id="trial-days" v-model="days" label="Días de prueba" type="number" min="1" max="90" :disabled="pending" /></div>
       <div class="space-y-2">
         <Label for="trial-expiry">Al terminar</Label>

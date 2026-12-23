@@ -22,7 +22,7 @@ defineRouteMeta({
               onExpiry: { type: 'string', enum: ['free', 'block'] },
               freePlanId: { type: 'string', description: 'The free plan (price 0): where a business with no plan of its own lands, active or suspended' },
               freePlanName: { type: 'string' },
-              freePlanIsFree: { type: 'boolean', description: "Whether the free plan's current version still costs 0; if not, trials that would end on it end read-only" },
+              freePlanIsFree: { type: 'boolean', description: "Whether the free plan's current version still costs 0; if not, trials that would end on it move to its latest version that cost 0 (and, with `free`, stay active)" },
               updatedAt: { type: 'string', format: 'date-time' },
               updatedBy: { type: 'string', description: "The staff member's email, or `migration` for the seed" },
             },
