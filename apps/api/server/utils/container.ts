@@ -75,10 +75,15 @@ export function parseConfig(rawConfig: unknown, env: Env = { production: process
 
 let cached: ReturnType<typeof build> | undefined
 
+/** The longest one email may take while a request waits for it. */
+const REQUEST_SEND_LIMIT_MS = 20_000
+
 function build(rawConfig: unknown) {
   const cfg = parseConfig(rawConfig)
   const db = createDb(cfg.databaseUrl)
-  const sendEmail = cfg.mail.kind === 'resend' ? resendSender(cfg.mail) : smtpSender(cfg.mail)
+  // Sent while a request waits (Better Auth's emails, the owner's invitation, SA-05): bounded well under an edge's
+  // limit (API Gateway answers 504 at about 29 s), so a slow mail service ends as an uncertain send the API can report.
+  const sendEmail = cfg.mail.kind === 'resend' ? resendSender({ ...cfg.mail, timeoutMs: REQUEST_SEND_LIMIT_MS }) : smtpSender({ ...cfg.mail, timeoutMs: REQUEST_SEND_LIMIT_MS, deadlineMs: REQUEST_SEND_LIMIT_MS })
   const providerRegistry = makeProviderRegistry<ProviderKind>(db, makeSecretBox(secretsKey(cfg.providerSecretsKey, cfg.authSecret)), (providerId) =>
     // Sealed with another key (NITRO_PROVIDER_SECRETS_KEY changed): skipped until staff enter its credentials again.
     console.error(JSON.stringify({ level: 'error', msg: 'provider credentials unreadable', providerId })),
