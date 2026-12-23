@@ -97,7 +97,10 @@ export interface TenantDetail extends TenantSummary {
   }
   /** Members with their tenant role. */
   staff: { userId: string; name: string; email: string; role: string; joinedAt: Date }[]
-  /** Latest activity of a session working in this tenant; null when no session is left (sign-out deletes them). */
+  /**
+   * Latest session activity of any member (staff impersonation left out); null when none is left (sign-out deletes
+   * sessions). A member of several tenants counts in each: a session does not record which tenant it worked in.
+   */
   lastAccessAt: Date | null
   /** Plan changes, newest first: who, when, why, from which version to which. */
   subscriptionHistory: {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PlanView, TenantDetailView } from '@saas/shared'
 import { LoaderCircle } from 'lucide-vue-next'
-import { limitText, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
+import { limitText, memberRoleLabel, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 
 // SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route);
 // the API enforces the same rule.
@@ -81,7 +81,7 @@ onMounted(async () => {
         <dd>{{ detail.plan ? `${detail.plan.name} v${detail.plan.version}${detail.plan.outdated ? ' (versión anterior)' : ''}` : 'Sin plan' }}</dd>
         <dt class="text-muted-foreground">Tipo</dt><dd>{{ detail.vertical ?? '—' }}</dd>
         <dt class="text-muted-foreground">Alta</dt><dd>{{ date.format(new Date(detail.createdAt)) }}</dd>
-        <dt class="text-muted-foreground">Último acceso</dt><dd>{{ detail.lastAccessAt ? dateTime.format(new Date(detail.lastAccessAt)) : 'Sin datos' }}</dd>
+        <dt class="text-muted-foreground">Último acceso del equipo</dt><dd>{{ detail.lastAccessAt ? dateTime.format(new Date(detail.lastAccessAt)) : 'Sin datos' }}</dd>
       </dl>
 
       <div class="space-y-2">
@@ -96,7 +96,7 @@ onMounted(async () => {
       <div class="space-y-2">
         <h4 class="font-medium">Equipo del negocio</h4>
         <ul class="space-y-1 text-sm">
-          <li v-for="m in detail.staff" :key="m.userId"><span class="font-medium">{{ m.name }}</span> · <span class="break-all">{{ m.email }}</span> · {{ m.role }}</li>
+          <li v-for="m in detail.staff" :key="m.userId"><span class="font-medium">{{ m.name }}</span> · <span class="break-all">{{ m.email }}</span> · {{ memberRoleLabel(m.role) }}</li>
           <li v-if="!detail.staff.length" class="text-muted-foreground">Sin miembros.</li>
         </ul>
       </div>

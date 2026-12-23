@@ -291,3 +291,18 @@ test('superadmin changes a tenant plan with a reason', async ({ page }) => {
   await expect(page.getByText('Plan actualizado. Los límites aplican desde ya.')).toBeVisible()
   expect(body).toEqual({ planId: plan.id, reason: 'Upgrade pedido por el dueño' })
 })
+
+test('a failed plans request shows next to the plan form, not over the tenant detail', async ({ page }) => {
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  let plansCalls = 0
+  // The list's plan filter loads first and works; the detail's request for plans fails.
+  await page.route('http://localhost:3001/api/platform/plans', route => (plansCalls++ === 0 ? json(route, [plan]) : route.fulfill({ status: 500, body: '' })))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, detail))
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+  await expect(page.getByText('Profesionales: 2 de 3')).toBeVisible()
+  await expect(page.getByText('Dueño', { exact: false })).toBeVisible()
+  await expect(page.getByText('No pudimos cargar los planes para cambiarlo. Recarga la página.')).toBeVisible()
+  await expect(page.getByText('No pudimos completar la solicitud', { exact: false })).toHaveCount(0)
+})

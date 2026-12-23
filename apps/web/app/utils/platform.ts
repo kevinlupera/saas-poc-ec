@@ -54,5 +54,9 @@ export function formatMoney(minor: number, currency: string) {
 /** Tenant status (SA-01) as staff call it. */
 export const TENANT_STATUS_LABELS = { trial: 'En prueba', active: 'Activo', past_due: 'Moroso', suspended: 'Suspendido' } as const
 
+/** A tenant member's role (core ROLES) as staff call it; an unknown role shows as stored. */
+const MEMBER_ROLE_LABELS: Record<string, string> = { owner: 'Dueño', admin: 'Administrador', recepcion: 'Recepción', profesional: 'Profesional' }
+export const memberRoleLabel = (role: string) => MEMBER_ROLE_LABELS[role] ?? role
+
 /** null -> 'Ilimitado'. */
 export const limitText = (value: number | null) => (value === null ? 'Ilimitado' : String(value))

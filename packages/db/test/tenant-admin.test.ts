@@ -177,10 +177,17 @@ test('detail: usage against the plan limits, staff, last access and plan history
     [t, agenda.locationId, agenda.professionalId, agenda.serviceId, at, new Date(at.getTime() + 1_800_000)],
   )
   const ownerId = (await owner.query('SELECT user_id FROM member WHERE organization_id = $1 ORDER BY created_at LIMIT 1', [t])).rows[0].user_id
-  await owner.query(
-    `INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id, active_organization_id) VALUES ($1, now() + interval '1 day', $2, now() - interval '2 days', now() - interval '1 hour', $3, $4)`,
-    [`s-${randomUUID()}`, randomUUID(), ownerId, t],
-  )
+  const addSession = (userId: string, updatedAgo: string, activeOrg: string | null, impersonatedBy: string | null = null) =>
+    owner.query(
+      `INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id, active_organization_id, impersonated_by)
+       VALUES ($1, now() + interval '1 day', $2, now() - interval '2 days', now() - $3::interval, $4, $5, $6)`,
+      [`s-${randomUUID()}`, randomUUID(), updatedAgo, userId, activeOrg, impersonatedBy],
+    )
+  // The owner an hour ago, with another tenant active: still this tenant's team.
+  await addSession(ownerId, '1 hour', `org-${randomUUID()}`)
+  // Staff impersonating the owner a minute ago, and a non-member: neither counts.
+  await addSession(ownerId, '1 minute', t, staffId)
+  await addSession(staffId, '30 seconds', t)
 
   const detail = await admin.detail(t)
   assert.notEqual(detail, 'not_found')

@@ -207,7 +207,14 @@ export function makeTenantAdmin(db: Db) {
             .innerJoin(user, eq(user.id, member.userId))
             .where(eq(member.organizationId, tenantId))
             .orderBy(asc(member.createdAt), asc(member.id))
-          const [access] = await tx.select({ at: max(session.updatedAt) }).from(session).where(eq(session.activeOrganizationId, tenantId))
+          // Last access of the tenant's team: the latest session activity of any member, through the indexed user_id.
+          // A session does not say which tenant it worked in (tenant routes take it from the path), so a member of
+          // several tenants counts in each. Staff impersonating a member are not the customer: left out.
+          const [access] = await tx
+            .select({ at: max(session.updatedAt) })
+            .from(session)
+            .innerJoin(member, and(eq(member.userId, session.userId), eq(member.organizationId, tenantId)))
+            .where(isNull(session.impersonatedBy))
           const history = await tx
             .select({
               at: subscriptionEvent.at,

@@ -36,18 +36,7 @@ defineRouteMeta({
                       status: { type: 'string', enum: ['trial', 'active', 'past_due', 'suspended'] },
                       vertical: { type: 'string', nullable: true },
                       ownerEmail: { type: 'string', nullable: true },
-                      plan: {
-                        type: 'object',
-                        nullable: true,
-                        required: ['id', 'code', 'name', 'version', 'outdated'],
-                        properties: {
-                          id: { type: 'string' },
-                          code: { type: 'string' },
-                          name: { type: 'string' },
-                          version: { type: 'integer' },
-                          outdated: { type: 'boolean', description: 'On an older version than the plan current one' },
-                        },
-                      },
+                      plan: { $ref: '#/components/schemas/TenantPlan' },
                     },
                   },
                 },
@@ -63,6 +52,25 @@ defineRouteMeta({
       400: { description: 'Invalid filter; the message names it' },
       401: { description: 'No valid session' },
       403: { description: 'Not platform staff, or staff without a verified second factor' },
+    },
+    $global: {
+      components: {
+        schemas: {
+          TenantPlan: {
+            type: 'object',
+            nullable: true,
+            description: 'The plan version the tenant is on; null without a plan (no limits apply)',
+            required: ['id', 'code', 'name', 'version', 'outdated'],
+            properties: {
+              id: { type: 'string' },
+              code: { type: 'string' },
+              name: { type: 'string' },
+              version: { type: 'integer' },
+              outdated: { type: 'boolean', description: 'On an older version than the plan current one' },
+            },
+          },
+        },
+      },
     },
   },
 })
