@@ -15,7 +15,13 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1'])
  * message pinned to a provider (an uncertain delivery) must find the same one, and different once its account or
  * server changes, where a retry could send a second copy. SMTP to anything but this machine uses TLS when the server offers it.
  */
-export function providerEmailSender(p: ProviderWithSecrets, { timeoutMs, deadlineMs }: { timeoutMs?: number; deadlineMs?: number } = {}): NotificationSender {
+/**
+ * A whole SMTP send's limit in the queue: well under the worker's 5-minute lease, as staff can point a provider at any
+ * server, and one that answers slowly line by line would otherwise never trip nodemailer's idle timeout (D8).
+ */
+export const QUEUE_SEND_DEADLINE_MS = 90_000
+
+export function providerEmailSender(p: ProviderWithSecrets, { timeoutMs, deadlineMs = QUEUE_SEND_DEADLINE_MS }: { timeoutMs?: number; deadlineMs?: number } = {}): NotificationSender {
   const provider = `${p.kind}:${p.id}:${p.credentialsVersion}`
   if (p.kind === 'resend') return emailNotificationSender(provider, resendSender({ apiKey: p.secrets.apiKey!, from: p.settings.from!, timeoutMs }))
   if (p.kind === 'smtp') {
@@ -72,7 +78,8 @@ export const providerTester = {
       return { ok: true }
     } catch (error) {
       // SMTP goes to any host staff type: its errors say only whether a mail server answered, and with which code,
-      // never the socket error, which would tell an open port from a closed one on an internal network.
+      // never the socket error. How long the answer takes can still tell an open port from a closed one, so the test
+      // stays a superadmin's, behind a second factor.
       if (p.kind === 'smtp') {
         if (error instanceof DeliveryUncertainError) return { ok: false, error: 'The SMTP server took the message but did not confirm it: check whether it arrived' }
         const code = (error as { responseCode?: unknown })?.responseCode

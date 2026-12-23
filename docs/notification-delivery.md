@@ -48,7 +48,7 @@ run reclaims the message as the next attempt.
 | D5 | Resend does not answer in 30 s (it may have sent) | `DeliveryUncertainError`: retried on Resend with the same key, never on SMTP | 1 | `test-db` D5 |
 | D6 | Resend fails clearly (4xx other than 409, or it cannot be reached); a 5xx or a connection lost once the request went out is uncertain, like D5 | Production: retried on Resend with backoff (`test-db` wiring). With a fallback chain: SMTP in the same attempt | 1 | `test-db` wiring, D6 |
 | D7 | With a fallback chain only: dies after SMTP accepted, before `recordAttempt` | The next attempt is pinned to that SMTP provider (`sending_provider`), which has no idempotency, so it sends again. Reachable only when staff enable a second global provider (SA-17 opt-in) and SMTP is in the chain | **2** | `test-db` D7 (todo: known gap) |
-| D8 | A provider hangs longer than the lease (5 min) | Another run reclaims and sends while the first may still deliver. Bounded: Resend times out at 30 s, SMTP at 30 s per connect, greeting and idle socket | 1 | `test` smtp timeout |
+| D8 | A provider hangs longer than the lease (5 min) | Another run reclaims and sends while the first may still deliver. Bounded: Resend times out at 30 s, SMTP at 30 s per connect, greeting and idle socket, and a global SMTP provider's whole send at 90 s | 1 | `test` smtp timeout |
 | D9 | The last allowed attempt ends uncertain (D3/D5, or the worker dies in flight) | Message ends `failed`; the log shows the uncertain error | 0 or 1 | `test-db` D9 |
 | D10 | Two runs overlap, or a batch outlives its lease | `SKIP LOCKED` claims + `renewLease` right before each send: only the attempt that holds the message sends | 1 | `test-db` D10 |
 

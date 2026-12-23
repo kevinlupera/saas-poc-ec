@@ -8,7 +8,7 @@ import { CHANNEL_LABELS, PROVIDER_FORMS, type ProviderKindView } from '../../uti
 // hints); a superadmin (`canManage`) adds, changes, orders and tests them. The API enforces the same rule.
 const props = defineProps<{ canManage: boolean }>()
 const { $api } = useNuxtApp()
-const { pending, error, run } = usePlatformAction('', { showRefusal: true })
+const { pending, error, run } = usePlatformAction('Este proveedor aún no tiene envío de prueba.', { showRefusal: true })
 const providers = ref<ProviderView[]>([])
 const loaded = ref(false)
 const notice = ref('')
