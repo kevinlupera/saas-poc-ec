@@ -2,6 +2,7 @@
 // template only gives initial values; the business can change everything afterwards. Templates are versioned like
 // plans: publishing a version never changes a business created from an older one.
 
+import { MESSAGE_KINDS, validateMessageText, type MessageKind } from './message.ts'
 import { MODULE_KEY } from './plan.ts'
 
 /** The template key is the business type (`tenant_account.vertical`): same shape as a plan code. */
@@ -51,11 +52,6 @@ export interface TemplatePolicies {
   reminderHoursBefore: number[]
 }
 
-/** Messages to clients, by moment. SA-15 gives the platform defaults; a template may word them for its vertical. */
-export const MESSAGE_KINDS = ['confirmation', 'reminder', 'cancellation', 'rescheduled'] as const
-export type MessageKind = (typeof MESSAGE_KINDS)[number]
-/** Variables a message can use (SA-15), written as `{cliente}`. Any other `{...}` would reach clients as typed. */
-export const MESSAGE_VARIABLES = ['cliente', 'servicio', 'fecha', 'hora', 'profesional', 'link_gestion'] as const
 
 export interface TemplateContent {
   terminology: Terminology
@@ -64,7 +60,7 @@ export interface TemplateContent {
   policies: TemplatePolicies
   /** Module keys a business of this type starts with, within what its plan allows. */
   modules: string[]
-  /** Only the kinds the template words differently; the rest use the platform defaults. */
+  /** Only the kinds the template words differently, in Spanish; the rest use the platform defaults (SA-15). */
   messages: Partial<Record<MessageKind, string>>
 }
 
@@ -189,11 +185,7 @@ export function validateTemplateContent(input: unknown): TemplateContent {
   const messages: TemplateContent['messages'] = {}
   for (const [kind, value] of Object.entries(input.messages)) {
     if (!MESSAGE_KINDS.includes(kind as MessageKind)) throw new InvalidTemplateError(`messages: unknown kind ${kind}; use ${MESSAGE_KINDS.join(', ')}`)
-    const message = text(value, `messages.${kind}`, LIMITS.message)
-    const unknown = [...message.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!).filter((v) => !(MESSAGE_VARIABLES as readonly string[]).includes(v))
-    if (unknown.length) throw new InvalidTemplateError(`messages.${kind}: unknown variable {${unknown[0]}}; use ${MESSAGE_VARIABLES.map((v) => `{${v}}`).join(', ')}`)
-    // A brace left over once the variables are out ("{cliente" or "{{hora}}") would reach clients as typed.
-    if (/[{}]/.test(message.replace(/\{[a-z_]+\}/g, ''))) throw new InvalidTemplateError(`messages.${kind}: a { or } without its pair; write variables as {cliente}`)
+    const message = validateMessageText(value, `messages.${kind}`, LIMITS.message, (m) => new InvalidTemplateError(m))
     messages[kind as MessageKind] = message
   }
 

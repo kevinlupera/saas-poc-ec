@@ -5,6 +5,8 @@ import {
   authorizeAction,
   ForbiddenError,
   type BookAppointment,
+  type DefaultMessageUseCases,
+  type StoredDefaultMessage,
   type ModuleDisabledError,
   type ModuleUseCases,
   type TenantModule,
@@ -26,6 +28,9 @@ import type {
   BookedAppointment,
   BookingConflict,
   CreateModuleRequest,
+  DefaultMessageChangeView,
+  DefaultMessageView,
+  UpdateDefaultMessageRequest,
   CreateTemplateRequest,
   PublishTemplateVersionRequest,
   TemplateDetailView,
@@ -211,3 +216,17 @@ export const createTemplate = async (templates: TemplateUseCases, principal: Pri
 /** PUT /api/platform/templates/{templateId}: publishes the next version; businesses keep theirs. Superadmin. */
 export const publishTemplateVersion = async (templates: TemplateUseCases, principal: Principal, templateId: string, body: PublishTemplateVersionRequest): Promise<TemplateView> =>
   templateView(await templates.publishVersion(principal, templateId, { name: body.name, content: body.content }))
+
+const defaultMessageView = (m: StoredDefaultMessage): DefaultMessageView => ({ ...m, updatedAt: m.updatedAt.toISOString() })
+
+/** GET /api/platform/messages: every default message, Spanish and English (SA-15). Any staff member. */
+export const listDefaultMessages = async (messages: DefaultMessageUseCases, principal: Principal): Promise<DefaultMessageView[]> =>
+  (await messages.list(principal)).map(defaultMessageView)
+
+/** PUT /api/platform/messages/{kind}/{locale}: replaces one default message, audited. Superadmin. */
+export const updateDefaultMessage = async (messages: DefaultMessageUseCases, principal: Principal, kind: string, locale: string, body: UpdateDefaultMessageRequest): Promise<DefaultMessageView> =>
+  defaultMessageView(await messages.update(principal, { kind, locale, subject: body.subject, body: body.body }))
+
+/** GET /api/platform/messages/{kind}/{locale}/history: every text one default message has had, newest first. Any staff member. */
+export const defaultMessageHistory = async (messages: DefaultMessageUseCases, principal: Principal, kind: string, locale: string): Promise<DefaultMessageChangeView[]> =>
+  (await messages.history(principal, { kind, locale })).map((h) => ({ ...h, at: h.at.toISOString() }))

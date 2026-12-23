@@ -14,6 +14,8 @@ export const PLATFORM_ACTIONS = [
   'platform:modules:manage',
   /** Create vertical templates and publish new versions of them (SA-13). Every staff member reads them. */
   'platform:templates:manage',
+  /** Change the platform's default messages to clients (SA-15). Every staff member reads them. */
+  'platform:messages:manage',
   'platform:staff:manage',
   'platform:payments:read',
   /** Full payment data. Soporte never gets it. */

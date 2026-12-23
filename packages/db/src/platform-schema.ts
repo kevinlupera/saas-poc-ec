@@ -271,3 +271,45 @@ export const verticalTemplateVersion = pgTable(
     check('vertical_template_version_created_by_check', sql`length(${t.createdBy}) > 0`),
   ],
 )
+
+/**
+ * The platform's default messages to clients (SA-15): one per kind (`MESSAGE_KINDS` in @saas/core) and language.
+ * A business that has not worded a message itself, or through its template, sends this one.
+ */
+export const defaultMessage = pgTable(
+  'default_message',
+  {
+    kind: text('kind').$type<'confirmation' | 'reminder' | 'cancellation' | 'rescheduled'>().notNull(),
+    locale: text('locale').$type<'es' | 'en'>().notNull(),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    updatedBy: text('updated_by').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    primaryKey({ name: 'default_message_pk', columns: [t.kind, t.locale] }),
+    check('default_message_kind_check', sql`${t.kind} in ('confirmation', 'reminder', 'cancellation', 'rescheduled')`),
+    check('default_message_locale_check', sql`${t.locale} in ('es', 'en')`),
+    check('default_message_subject_check', sql`length(btrim(${t.subject})) between 1 and 150`),
+    check('default_message_body_check', sql`length(btrim(${t.body})) between 1 and 1000`),
+  ],
+)
+
+/** Every text a default message has had: who changed it, when, and to what. Append-only (trigger). */
+export const defaultMessageEvent = pgTable(
+  'default_message_event',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    locale: text('locale').notNull(),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    actorId: text('actor_id').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    foreignKey({ name: 'default_message_event_message_fk', columns: [t.kind, t.locale], foreignColumns: [defaultMessage.kind, defaultMessage.locale] }),
+    index('default_message_event_message_idx').on(t.kind, t.locale, t.at),
+    check('default_message_event_actor_check', sql`length(${t.actorId}) > 0`),
+  ],
+)

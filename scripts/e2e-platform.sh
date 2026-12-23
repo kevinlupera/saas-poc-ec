@@ -171,4 +171,15 @@ expect "templates: the business still points to version 1" "$TPL_V1" "$($PSQL -c
 R=$(call GET "/api/platform/templates/$TPL" "$SUP"); expect "templates: soporte reads the versions, newest first" "200 [2, 1] Pedicure" "$(echo "$R" | code) $(echo "$R" | field "[v['version'] for v in d['versions']]") $(echo "$R" | field "d['current']['content']['services'][0]['name']")"
 R=$(call GET "/api/platform/templates/00000000-0000-0000-0000-000000000000" "$SUP"); expect "templates: unknown template" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 
+# SA-15: default messages in Spanish and English, with variables; every change audited.
+R=$(call GET /api/platform/messages "$SUP"); expect "messages: four kinds in Spanish and English" "200 8 True" "$(echo "$R" | code) $(echo "$R" | field "len(d)") $(echo "$R" | field "all('{cliente}' in m['body'] for m in d)")"
+ORIGINAL=$(echo "$R" | sed '$d' | python3 -c "import json,sys;print(json.dumps([{'subject': m['subject'], 'body': m['body']} for m in json.load(sys.stdin) if m['kind'] == 'reminder' and m['locale'] == 'en'][0]))")
+MSG='{"subject":"Reminder","body":"Hi {cliente}, see you at {hora}."}'
+R=$(call PUT /api/platform/messages/reminder/en "$SUP" "$MSG"); expect "messages: soporte cannot change one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call PUT /api/platform/messages/reminder/en "$SA" '{"subject":"Reminder","body":"Hi {nombre}"}'); expect "messages: an unknown variable is refused, named" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'{nombre}' in d['message']")"
+R=$(call PUT /api/platform/messages/reminder/fr "$SA" "$MSG"); expect "messages: unknown language" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'locale' in d['message']")"
+R=$(call PUT /api/platform/messages/reminder/en "$SA" "$MSG"); expect "messages: superadmin changes one" "200 sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "d['updatedBy']")"
+R=$(call GET /api/platform/messages/reminder/en/history "$SUP"); expect "messages: audited, newest first" "200 Hi {cliente}, see you at {hora}. sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "d[0]['body']") $(echo "$R" | field "d[0]['actor']")"
+expect "messages: put back the seeded text" 200 "$(call PUT /api/platform/messages/reminder/en "$SA" "$ORIGINAL" | code)"
+
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

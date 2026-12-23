@@ -97,3 +97,16 @@ export function minutesText(min: number) {
   if (min % 60 === 0 && min >= 60) return `${min / 60} ${min === 60 ? 'hora' : 'horas'}`
   return `${min} min`
 }
+
+/** Variables a message can use (SA-15), with the sample values the previews show. */
+export const MESSAGE_SAMPLE: Record<string, string> = {
+  cliente: 'Ana',
+  servicio: 'Corte de cabello',
+  fecha: '12 de marzo',
+  hora: '10:30',
+  profesional: 'Luis',
+  link_gestion: 'https://reservas.example/c/abc123',
+}
+
+/** A message with the sample values in place of its variables, for previews only (the API sends the real ones). */
+export const renderSample = (text: string) => text.replace(/\{([a-z_]+)\}/g, (whole, name: string) => MESSAGE_SAMPLE[name] ?? whole)

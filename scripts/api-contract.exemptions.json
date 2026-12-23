@@ -74,5 +74,17 @@
   {
     "route": "PUT /api/platform/templates/{templateId}",
     "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "GET /api/platform/messages",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "PUT /api/platform/messages/{kind}/{locale}",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "GET /api/platform/messages/{kind}/{locale}/history",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
   }
 ]

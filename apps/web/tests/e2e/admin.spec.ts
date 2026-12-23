@@ -501,3 +501,45 @@ test('superadmin publishes a new template version; the preview follows the edito
   ])
   expect(body?.content.policies.reminderHoursBefore).toEqual([24, 2])
 })
+
+const reminderEs = { kind: 'reminder', locale: 'es', subject: 'Recordatorio de tu cita', body: 'Hola {cliente}, te esperamos a las {hora}.', updatedAt: '2026-12-01T15:00:00.000Z', updatedBy: 'migration' }
+const reminderEn = { kind: 'reminder', locale: 'en', subject: 'Appointment reminder', body: 'Hi {cliente}, see you at {hora}.', updatedAt: '2026-12-01T15:00:00.000Z', updatedBy: 'migration' }
+
+test('superadmin edits a default message with a live preview; a refused text names the variable', async ({ page }) => {
+  const bodies: unknown[] = []
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/messages', route => json(route, [reminderEs, reminderEn]))
+  await page.route('http://localhost:3001/api/platform/messages/reminder/es', route => {
+    const body = route.request().postDataJSON()
+    bodies.push(body)
+    if (body.body.includes('{nombre}')) return json(route, { statusCode: 400, statusMessage: 'Bad request', message: 'body: unknown variable {nombre}' }, 400)
+    return json(route, { ...reminderEs, ...body, updatedBy: 'staff@example.test' })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Mensajes' }).click()
+  const es = page.getByRole('article', { name: 'Recordatorio en español' })
+  await expect(es.getByText('Así se lee: Hola Ana, te esperamos a las 10:30.')).toBeVisible()
+  await es.getByRole('button', { name: 'Editar' }).click()
+  await es.getByLabel('Texto').fill('Hola {nombre}, mañana a las {hora}.')
+  await expect(es.getByText('Así se lee: Hola {nombre}, mañana a las 10:30.')).toBeVisible()
+  await es.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('unknown variable {nombre}', { exact: false })).toBeVisible()
+  await es.getByLabel('Texto').fill('Hola {cliente}, mañana a las {hora}.')
+  await es.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Guardaste el mensaje de recordatorio en español.', { exact: false })).toBeVisible()
+  await expect(es.getByText('Último cambio', { exact: false })).toContainText('staff@example.test')
+  expect(bodies.at(-1)).toEqual({ subject: 'Recordatorio de tu cita', body: 'Hola {cliente}, mañana a las {hora}.' })
+})
+
+test('soporte reads the default messages but cannot edit them', async ({ page }) => {
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/messages', route => json(route, [reminderEs, reminderEn]))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Mensajes' }).click()
+  await expect(page.getByRole('article', { name: 'Recordatorio en inglés' }).getByText('Appointment reminder')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Editar' })).toHaveCount(0)
+})
