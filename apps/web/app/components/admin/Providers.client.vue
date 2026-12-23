@@ -15,7 +15,7 @@ const notice = ref('')
 const invalid = ref('')
 // One form at a time: a new provider (`kind` chosen) or a change to one (its id).
 const editing = ref<{ id: string | null; kind?: ProviderKindView; settings?: Record<string, string>; hadSecrets?: boolean } | null>(null)
-const form = reactive({ kind: 'smtp' as ProviderKindView, name: '', priority: '1', enabled: false, settings: {} as Record<string, string>, secrets: {} as Record<string, string>, replaceSecrets: true })
+const form = reactive({ kind: 'smtp' as ProviderKindView, name: '', priority: '1', enabled: false, settings: {} as Record<string, string>, secrets: {} as Record<string, string>, replaceSecrets: true, noLogin: false })
 const testing = ref<string | null>(null)
 const testTo = ref('')
 const channels = computed(() => [...new Set(providers.value.map((p) => p.channel))])
@@ -28,14 +28,14 @@ async function load() {
 }
 
 function startNew() {
-  Object.assign(form, { kind: 'smtp', name: '', priority: '1', enabled: false, settings: {}, secrets: {}, replaceSecrets: true })
+  Object.assign(form, { kind: 'smtp', name: '', priority: '1', enabled: false, settings: {}, secrets: {}, replaceSecrets: true, noLogin: false })
   notice.value = ''
   invalid.value = ''
   editing.value = { id: null }
 }
 
 function startEdit(p: ProviderView) {
-  Object.assign(form, { kind: p.kind, name: p.name, priority: String(p.priority), enabled: p.enabled, settings: { ...p.settings }, secrets: {}, replaceSecrets: false })
+  Object.assign(form, { kind: p.kind, name: p.name, priority: String(p.priority), enabled: p.enabled, settings: { ...p.settings }, secrets: {}, replaceSecrets: false, noLogin: false })
   notice.value = ''
   invalid.value = ''
   editing.value = { id: p.id, kind: p.kind, settings: { ...p.settings }, hadSecrets: Object.keys(p.secretHints).length > 0 }
@@ -53,20 +53,27 @@ async function save() {
     return
   }
   const settings = Object.fromEntries(spec.settings.map((f) => [f.key, (form.settings[f.key] ?? '').trim()]).filter(([, v]) => v))
-  const secrets = Object.fromEntries(spec.secrets.map((f) => [f.key, form.secrets[f.key] ?? '']).filter(([, v]) => v))
+  // "No login" (SMTP only) sends no credentials on purpose, which removes any stored ones.
+  const noLogin = form.kind === 'smtp' && form.replaceSecrets && form.noLogin
+  const secrets = noLogin ? {} : Object.fromEntries(spec.secrets.map((f) => [f.key, form.secrets[f.key] ?? '']).filter(([, v]) => v))
   const id = editing.value.id
   const before = editing.value
   // Another kind, or another server for the credentials (SMTP host or port, S3 endpoint): the API asks for them again,
   // so the stored ones never go to a server nobody entered them for.
   const moved = Boolean(id) && (form.kind !== before.kind || (spec.destination ?? []).some((k) => (settings[k] ?? '') !== (before.settings?.[k] ?? '')))
-  // Empty fields there would erase the stored credentials, not keep them: with some stored, they must be typed.
-  if (moved && (!form.replaceSecrets || (before.hadSecrets && !Object.keys(secrets).length))) {
+  if (moved && !form.replaceSecrets) {
     invalid.value = 'Cambiaste el tipo o el servidor del proveedor: marca "Reemplazar las credenciales guardadas" y escríbelas de nuevo.'
+    return
+  }
+  // Empty fields there would erase the stored credentials, not keep them: with some stored, they are typed, or "no
+  // login" is ticked on purpose.
+  if (moved && before.hadSecrets && !noLogin && !Object.keys(secrets).length) {
+    invalid.value = 'Escribe las credenciales para el nuevo servidor: sin ellas se borrarían las guardadas. Si ese servidor no pide usuario ni contraseña, marca "Sin usuario ni contraseña".'
     return
   }
   // On a change, "replace" with every field empty keeps the stored credentials: removing them is not a slip of a tick.
   // A move always sends them (an SMTP provider may have none), as the API asks for new ones.
-  const sendSecrets = form.replaceSecrets && (!id || moved || Object.keys(secrets).length > 0)
+  const sendSecrets = form.replaceSecrets && (!id || moved || noLogin || Object.keys(secrets).length > 0)
   const body = { kind: form.kind, name: form.name.trim(), settings, priority, enabled: form.enabled, ...(sendSecrets ? { secrets } : {}) }
   let done = false
   await run(async () => {
@@ -134,7 +141,10 @@ onMounted(() => run(load))
       <label v-if="editing.id" class="flex items-center gap-2 text-sm">
         <input v-model="form.replaceSecrets" type="checkbox" class="h-4 w-4" :disabled="pending" /> Reemplazar las credenciales guardadas
       </label>
-      <div v-if="form.replaceSecrets" class="grid gap-3 sm:grid-cols-2">
+      <label v-if="form.replaceSecrets && form.kind === 'smtp'" class="flex items-center gap-2 text-sm">
+        <input v-model="form.noLogin" type="checkbox" class="h-4 w-4" :disabled="pending" /> Sin usuario ni contraseña (el servidor no pide login)
+      </label>
+      <div v-if="form.replaceSecrets && !(form.kind === 'smtp' && form.noLogin)" class="grid gap-3 sm:grid-cols-2">
         <AuthField
           v-for="f in PROVIDER_FORMS[form.kind].secrets"
           :id="`provider-secret-${f.key}`"

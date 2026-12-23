@@ -815,9 +815,9 @@ test('moving a provider to another server asks for its credentials again; a new 
   await expect(page.getByText('Cambiaste el tipo o el servidor del proveedor', { exact: false })).toBeVisible()
   expect(bodies).toHaveLength(1)
   await page.getByLabel('Reemplazar las credenciales guardadas').check()
-  // Ticked with the fields empty would erase the stored password: still refused.
+  // Ticked with the fields empty would erase the stored password: refused unless "no login" is chosen on purpose.
   await page.getByRole('button', { name: 'Guardar' }).click()
-  await expect(page.getByText('Cambiaste el tipo o el servidor del proveedor', { exact: false })).toBeVisible()
+  await expect(page.getByText('Escribe las credenciales para el nuevo servidor', { exact: false })).toBeVisible()
   expect(bodies).toHaveLength(1)
   await page.getByLabel('Usuario (opcional)', { exact: true }).fill('mailer')
   await page.getByLabel('Contraseña (opcional)', { exact: true }).fill('nueva-clave')
@@ -827,4 +827,26 @@ test('moving a provider to another server asks for its credentials again; a new 
     { kind: 'smtp', name: 'Mailpit', settings: { host: 'localhost', port: '1025', from: 'no-reply@citas.test' }, priority: 1, enabled: true },
     { kind: 'smtp', name: 'Mailpit', settings: { host: 'smtp.otro.test', port: '1025', from: 'a@b.test' }, priority: 1, enabled: true, secrets: { user: 'mailer', password: 'nueva-clave' } },
   ])
+})
+
+test('a provider moved to a server with no login drops its credentials only when that is chosen', async ({ page }) => {
+  const bodies: unknown[] = []
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => json(route, { users: [], total: 0 }))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/providers', route => json(route, [provider]))
+  await page.route('http://localhost:3001/api/platform/providers/p1', route => {
+    bodies.push(route.request().postDataJSON())
+    return json(route, provider)
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Proveedores' }).click()
+  await page.getByRole('button', { name: 'Cambiar', exact: true }).click()
+  await page.getByLabel('Servidor').fill('relay.interno.test')
+  await page.getByLabel('Reemplazar las credenciales guardadas').check()
+  await page.getByLabel('Sin usuario ni contraseña', { exact: false }).check()
+  await expect(page.getByLabel('Contraseña (opcional)', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Proveedor actualizado.')).toBeVisible()
+  expect(bodies).toEqual([{ kind: 'smtp', name: 'Mailpit', settings: { host: 'relay.interno.test', port: '1025', from: 'a@b.test' }, priority: 1, enabled: true, secrets: {} }])
 })
