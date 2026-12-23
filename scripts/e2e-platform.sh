@@ -114,6 +114,10 @@ R=$(call POST "/api/tenants/$ORG/api-keys" "$OWNER" "$KEY_BODY"); expect "suspen
 AUTH_KEY_BODY="{\"name\":\"k\",\"configId\":\"org-keys\",\"organizationId\":\"$ORG\"}"
 R=$(call POST /api/auth/api-key/create "$OWNER" "$AUTH_KEY_BODY"); expect "suspended: no new API keys through Better Auth either" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
 R=$(call POST /api/auth/api-key/create "" "$AUTH_KEY_BODY"); expect "suspended: not readable without a session" "401 UNAUTHORIZED_SESSION" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+# Deleting the business would drop its suspension (tenant_account cascades) while its data and keys stay: refused.
+DELETE_ORG_BODY="{\"organizationId\":\"$ORG\"}"
+R=$(call POST /api/auth/organization/delete "$OWNER" "$DELETE_ORG_BODY"); expect "suspended: the owner cannot delete the business" "404 ORGANIZATION_DELETION_DISABLED" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+expect "suspended: still suspended after the delete attempt" "1" "$($PSQL -c "SELECT count(*) FROM tenant_account WHERE organization_id = '$ORG' AND suspended_at IS NOT NULL")"
 expect "suspended: data kept" "$BEFORE" "$($PSQL -c "SELECT count(*) FROM appointment WHERE tenant_id = '$ORG'")"
 R=$(call GET "/api/platform/tenants?query=p$S-platform&status=suspended" "$SUP"); expect "suspended: listed as suspended" 1 "$(echo "$R" | field "d['total']")"
 R=$(call GET "/api/platform/tenants/$ORG" "$SUP"); expect "suspended: audited with its reason" "suspended unpaid sa$S@t.co" "$(echo "$R" | field "d['statusHistory'][0]['kind']") $(echo "$R" | field "d['statusHistory'][0]['reason']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
@@ -143,6 +147,7 @@ APIKEY=$(echo "$R" | field "d['key']")
 R=$(curl -s -m 30 -w '\n%{http_code}' -H "x-api-key: $APIKEY" "$B/api/tenants/$ORG/modules"); expect "modules: the key reads them" 200 "$(echo "$R" | code)"
 R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"name":"Lista de espera","description":"Avisa si se libera un turno","stage":"beta"}'); expect "modules: describe it" 200 "$(echo "$R" | code)"
 R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"name":"Lista de espera","stage":"disabled"}'); expect "modules: disable for everyone, description kept" "200 disabled Avisa si se libera un turno" "$(echo "$R" | code) $(echo "$R" | field "d['stage']") $(echo "$R" | field "d['description']")"
+R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"description":"Avisa si se libera una hora"}'); expect "modules: a description change keeps the stage someone else set" "200 disabled" "$(echo "$R" | code) $(echo "$R" | field "d['stage']")"
 R=$(call GET "/api/tenants/$ORG/modules" "$OWNER"); expect "modules: disabled wins over the business's access" "['api-access']" "$(echo "$R" | field "d['modules']")"
 R=$(call PUT "/api/platform/tenants/$ORG/modules/api-access" "$SA" '{"enabled":null,"reason":"fin"}'); expect "modules: back to the plan" "200 False not_in_plan" "$(echo "$R" | code) $(echo "$R" | field "[m['enabled'] for m in d if m['key'] == 'api-access'][0]") $(echo "$R" | field "[m['source'] for m in d if m['key'] == 'api-access'][0]")"
 R=$(curl -s -m 30 -w '\n%{http_code}' -H "x-api-key: $APIKEY" "$B/api/tenants/$ORG/modules"); expect "modules: without api-access the existing key stops working" "403 module_disabled api-access" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']") $(echo "$R" | field "d['data']['module']")"

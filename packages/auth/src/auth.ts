@@ -283,7 +283,9 @@ export function createAuth(config: AuthConfig) {
     },
     plugins: [
       jwt(),
-      organization({ ac, roles }),
+      // No business is deleted from the client: deleting it would drop its suspension (tenant_account cascades) while its
+      // data and API keys stay. Removing a business is a platform action, not an owner's.
+      organization({ ac, roles, disableOrganizationDeletion: true }),
       admin({ ac: platformAc, roles: platformRoles, adminRoles: ['superadmin'], defaultRole: 'user' }),
       // TOTP. `twoFactorEnabled` turns true only after the first code is verified.
       twoFactor({ issuer: 'CitasSaaS' }),

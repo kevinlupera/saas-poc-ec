@@ -41,7 +41,14 @@ async function save() {
     invalid.value = 'Escribe el nombre del módulo.'
     return
   }
-  const body = { name: form.name.trim(), description: form.description.trim(), stage: form.stage }
+  const fields = { name: form.name.trim(), description: form.description.trim(), stage: form.stage }
+  // A change sends only what this form changed, so it never undoes someone else's change (a module disabled meanwhile).
+  const before = editingKey.value ? modules.value.find((m) => m.key === editingKey.value) : undefined
+  const body = before ? Object.fromEntries(Object.entries(fields).filter(([k, v]) => before[k as keyof typeof fields] !== v)) : fields
+  if (before && Object.keys(body).length === 0) {
+    editing.value = null
+    return
+  }
   let done = false
   await run(async () => {
     if (editing.value?.mode === 'new') {
