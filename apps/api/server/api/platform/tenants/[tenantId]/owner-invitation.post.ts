@@ -15,7 +15,16 @@ defineRouteMeta({
             schema: {
               type: 'object',
               required: ['ownerEmail', 'ownerHasPassword', 'email'],
-              properties: { ownerEmail: { type: 'string' }, ownerHasPassword: { type: 'boolean' }, email: { type: 'string', enum: ['sent', 'failed', 'uncertain'] } },
+              properties: {
+                ownerEmail: { type: 'string' },
+                ownerHasPassword: { type: 'boolean' },
+                email: {
+                  type: 'string',
+                  enum: ['sent', 'failed', 'uncertain'],
+                  description:
+                    '`failed`: the email did not go (the link could not be made, or the mail service could not be reached or refused it); try again. `uncertain`: the mail service did not confirm it, so it may still arrive; for an owner with no password a new email voids the earlier link, so ask the owner before sending it again',
+                },
+              },
             },
           },
         },
