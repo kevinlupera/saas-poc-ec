@@ -19,6 +19,8 @@ const plansFailed = ref(false)
 const statusReason = ref('')
 // Its own request state: a 409 here means another staff member changed the status first.
 const statusAction = usePlatformAction('Otra persona del equipo ya cambió el estado de este negocio. Te mostramos el estado actual.')
+// One change at a time: the plan and status forms share `saving`, which keeps the detail open until the list is refreshed.
+const busy = computed(() => pending.value || statusAction.pending.value)
 // Saving a plan change (not the first load): closing then would drop the list refresh that follows the change.
 const saving = ref(false)
 const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
@@ -41,6 +43,7 @@ async function changePlan() {
   notice.value = ''
   invalid.value = ''
   error.value = ''
+  statusAction.error.value = ''
   if (!planId.value || !reason.value.trim()) {
     invalid.value = 'Elige un plan y escribe el motivo del cambio.'
     return
@@ -71,11 +74,11 @@ async function changeStatus(action: 'suspension' | 'reactivation') {
   notice.value = ''
   invalid.value = ''
   error.value = ''
+  statusAction.error.value = ''
   if (!statusReason.value.trim()) {
     invalid.value = action === 'suspension' ? 'Escribe el motivo de la suspensión.' : 'Escribe el motivo de la reactivación.'
     return
   }
-  statusAction.error.value = ''
   let done = false
   saving.value = true
   try {
@@ -187,22 +190,22 @@ onMounted(async () => {
         </ul>
       </div>
 
-      <form v-if="props.canManage" class="flex flex-wrap items-end gap-3" :aria-busy="pending" @submit.prevent="changePlan">
+      <form v-if="props.canManage" class="flex flex-wrap items-end gap-3" :aria-busy="busy" @submit.prevent="changePlan">
         <div class="space-y-2">
           <Label for="tenant-plan">Cambiar plan</Label>
-          <select id="tenant-plan" v-model="planId" class="h-10 rounded-md border border-input bg-background px-3 text-sm" :disabled="pending">
+          <select id="tenant-plan" v-model="planId" class="h-10 rounded-md border border-input bg-background px-3 text-sm" :disabled="busy">
             <option value="" disabled>Elige un plan</option>
             <option v-for="p in plans" :key="p.id" :value="p.id">{{ p.name }} (v{{ p.current.version }})</option>
           </select>
         </div>
-        <div class="min-w-56 flex-1"><AuthField id="tenant-plan-reason" v-model="reason" label="Motivo del cambio" maxlength="500" :disabled="pending" /></div>
-        <Button type="submit" :disabled="pending">Cambiar plan</Button>
+        <div class="min-w-56 flex-1"><AuthField id="tenant-plan-reason" v-model="reason" label="Motivo del cambio" maxlength="500" :disabled="busy" /></div>
+        <Button type="submit" :disabled="busy">Cambiar plan</Button>
       </form>
-      <form v-if="props.canManage" class="flex flex-wrap items-end gap-3" :aria-busy="pending" @submit.prevent="changeStatus(detail.status === 'suspended' ? 'reactivation' : 'suspension')">
+      <form v-if="props.canManage" class="flex flex-wrap items-end gap-3" :aria-busy="busy" @submit.prevent="changeStatus(detail.status === 'suspended' ? 'reactivation' : 'suspension')">
         <div class="min-w-56 flex-1">
-          <AuthField id="tenant-status-reason" v-model="statusReason" :label="detail.status === 'suspended' ? 'Motivo de la reactivación' : 'Motivo de la suspensión'" maxlength="500" :disabled="pending" />
+          <AuthField id="tenant-status-reason" v-model="statusReason" :label="detail.status === 'suspended' ? 'Motivo de la reactivación' : 'Motivo de la suspensión'" maxlength="500" :disabled="busy" />
         </div>
-        <Button type="submit" :variant="detail.status === 'suspended' ? 'default' : 'destructive'" :disabled="pending || statusAction.pending.value">
+        <Button type="submit" :variant="detail.status === 'suspended' ? 'default' : 'destructive'" :disabled="busy">
           {{ detail.status === 'suspended' ? 'Reactivar negocio' : 'Suspender negocio' }}
         </Button>
       </form>
