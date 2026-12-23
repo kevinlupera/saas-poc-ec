@@ -140,17 +140,53 @@ test('existing account notice links to sign-in and escapes it in HTML', async ()
   assert.match(mail.html, /href="http:\/\/a&quot;&lt;b&gt;\/login"/)
 })
 
-test('SMTP: a refusal or a failure before the message is a clear failure; a cut while sending it is uncertain', () => {
-  // The shapes nodemailer 10 gives its errors (smtp-connection _formatError).
-  assert.equal(smtpMayHaveDelivered({ code: 'ESOCKET', originalCode: 'ECONNREFUSED', command: 'CONN' }), false)
-  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', timeoutType: 'CONNECT_TIMEOUT', command: 'CONN' }), false)
-  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', timeoutType: 'GREETING_TIMEOUT', command: 'CONN' }), false)
-  assert.equal(smtpMayHaveDelivered({ code: 'EAUTH', command: 'AUTH PLAIN', responseCode: 535 }), false)
-  assert.equal(smtpMayHaveDelivered({ code: 'EENVELOPE', command: 'RCPT TO', responseCode: 550 }), false)
-  assert.equal(smtpMayHaveDelivered({ code: 'EMESSAGE', command: 'DATA', responseCode: 554 }), false)
-  // A timeout or a dropped connection is tagged "CONN" at any stage: it may have come after the message.
-  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', timeoutType: 'SOCKET_TIMEOUT', command: 'CONN' }), true)
-  assert.equal(smtpMayHaveDelivered({ code: 'ESOCKET', originalCode: 'ECONNRESET', command: 'CONN' }), true)
-  assert.equal(smtpMayHaveDelivered({ code: 'ECONNECTION', command: 'CONN', message: 'Connection closed unexpectedly' }), true)
-  assert.equal(smtpMayHaveDelivered(new Error('socket hang up')), true)
+test('SMTP: only a cut or timeout after the message was handed over is uncertain', () => {
+  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', command: 'CONN' }, false), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'EMESSAGE', command: 'DATA', responseCode: 554 }, true), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', timeoutType: 'SOCKET_TIMEOUT', command: 'CONN' }, true), true)
+  assert.equal(smtpMayHaveDelivered({ code: 'ECONNECTION', command: 'CONN' }, true), true)
+})
+
+/** A scripted SMTP server: greets, accepts the envelope, then does `atData` once DATA comes (or `atEhlo` before). */
+async function fakeSmtp(script: { atEhlo?: 'close'; atData: 'close-after-body' | 'refuse' }) {
+  const { createServer } = await import('node:net')
+  const server = createServer((socket) => {
+    let inBody = false
+    socket.write('220 fake ESMTP\r\n')
+    socket.on('data', (chunk) => {
+      const text = chunk.toString()
+      if (inBody) {
+        if (text.includes('\r\n.\r\n')) socket.destroy() // the message arrived; the answer never comes
+        return
+      }
+      for (const line of text.split('\r\n').filter(Boolean)) {
+        if (/^(EHLO|HELO)/i.test(line)) {
+          if (script.atEhlo === 'close') return void socket.destroy()
+          socket.write('250 fake\r\n')
+        } else if (/^(MAIL|RCPT)/i.test(line)) socket.write('250 ok\r\n')
+        else if (/^DATA/i.test(line)) {
+          if (script.atData === 'refuse') socket.write('554 no\r\n')
+          else {
+            inBody = true
+            socket.write('354 go\r\n')
+          }
+        } else if (/^QUIT/i.test(line)) socket.end('221 bye\r\n')
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return { port: (server.address() as { port: number }).port, close: () => new Promise((r) => server.close(r)) }
+}
+
+test('SMTP against a real socket: a cut after the message is uncertain; a cut before it or a refusal is not', { timeout: 10_000 }, async () => {
+  const send = (port: number) => smtpSender({ host: '127.0.0.1', port, from: 'a@b.co', timeoutMs: 2_000 })(message)
+  const afterBody = await fakeSmtp({ atData: 'close-after-body' })
+  await assert.rejects(send(afterBody.port), DeliveryUncertainError)
+  await afterBody.close()
+  const beforeMessage = await fakeSmtp({ atEhlo: 'close', atData: 'refuse' })
+  await assert.rejects(send(beforeMessage.port), (e) => !(e instanceof DeliveryUncertainError))
+  await beforeMessage.close()
+  const refused = await fakeSmtp({ atData: 'refuse' })
+  await assert.rejects(send(refused.port), (e) => !(e instanceof DeliveryUncertainError) && /554/.test((e as Error).message))
+  await refused.close()
 })

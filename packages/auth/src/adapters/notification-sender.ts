@@ -31,7 +31,11 @@ export type MailConfig =
  */
 export function createNotifications(
   db: Db,
-  { mail, emailProviders, ...options }: Omit<ProcessNotificationsDeps, 'queue' | 'tenants' | 'senders'> & { mail: MailConfig; emailProviders?: () => Promise<NotificationSender[]> },
+  { mail, emailProviders, ...options }: Omit<ProcessNotificationsDeps, 'queue' | 'tenants' | 'senders'> & {
+    mail: MailConfig
+    /** The enabled global email providers in order (`chain`), and the turned-off ones (`standby`, for pinned messages). */
+    emailProviders?: () => Promise<{ chain: NotificationSender[]; standby?: NotificationSender[] }>
+  },
 ) {
   const queue = createNotificationQueue(db)
   const tenants = createTenantDirectory(db)
@@ -39,17 +43,18 @@ export function createNotifications(
   return {
     enqueue: makeEnqueueNotification(queue),
     process: async () => {
-      let fromRegistry: NotificationSender[] = []
+      let fromRegistry: { chain: NotificationSender[]; standby?: NotificationSender[] } = { chain: [] }
       try {
-        fromRegistry = emailProviders ? await emailProviders() : []
+        fromRegistry = emailProviders ? await emailProviders() : { chain: [] }
       } catch (error) {
         // The registry could not be read: the mail config still sends, rather than nothing at all.
         console.error(JSON.stringify({ level: 'error', msg: 'email providers unreadable', error: error instanceof Error ? error.name : 'unknown' }))
       }
-      const email = fromRegistry.length ? fromRegistry : [configured]
-      // The mail config stays on standby, so a message pinned to it (an uncertain Resend delivery before global
-      // providers were turned on) keeps going to it alone.
-      return makeProcessNotifications({ ...options, senders: { email }, standby: { email: [configured] }, queue, tenants })()
+      const email = fromRegistry.chain.length ? fromRegistry.chain : [configured]
+      // Turned-off providers and the mail config stay on standby: a message pinned to one of them (an uncertain
+      // delivery) keeps going to it alone, and is never handed to the chain.
+      const standby = [...(fromRegistry.standby ?? []), configured]
+      return makeProcessNotifications({ ...options, senders: { email }, standby: { email: standby }, queue, tenants })()
     },
   }
 }

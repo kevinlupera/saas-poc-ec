@@ -286,7 +286,7 @@ test('wiring: enabled global providers (SA-17) replace the mail config, in their
   ]
   const { process } = createNotifications(app, {
     mail: { kind: 'resend', apiKey: 're_test', from: 'Citas <no-reply@example.com>' },
-    emailProviders: async () => providers,
+    emailProviders: async () => ({ chain: providers }),
     retry: policy,
     leaseMs: LEASE,
     now: () => T0,

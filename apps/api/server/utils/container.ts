@@ -84,7 +84,13 @@ function build(rawConfig: unknown) {
     console.error(JSON.stringify({ level: 'error', msg: 'provider credentials unreadable', providerId })),
   )
   // The queue's email providers: the enabled global providers in order (SA-17), else the mail config.
-  const notifications = createNotifications(db, { mail: cfg.mail, emailProviders: async () => (await providerRegistry.enabledWithSecrets('email')).map(providerEmailSender) })
+  const notifications = createNotifications(db, {
+    mail: cfg.mail,
+    emailProviders: async () => ({
+      chain: (await providerRegistry.enabledWithSecrets('email')).map(providerEmailSender),
+      standby: (await providerRegistry.disabledWithSecrets('email')).map(providerEmailSender),
+    }),
+  })
   const auth = createAuth({
     db,
     secret: cfg.authSecret,

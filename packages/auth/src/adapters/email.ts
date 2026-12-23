@@ -66,43 +66,49 @@ export function smtpSender({
   timeoutMs?: number
 }): SendEmail {
   const tls = auth ? { auth, secure: port === 465, requireTLS: port !== 465 } : plaintext ? { secure: false, ignoreTLS: true } : { secure: port === 465 }
-  const transport = createTransport({
-    host,
-    port,
-    ...tls,
-    connectionTimeout: timeoutMs,
-    greetingTimeout: timeoutMs,
-    socketTimeout: timeoutMs,
-  })
   return async (message) => {
+    // One connection per message, watched: whether the message itself was handed over (DATA or BDAT sent) is what
+    // tells a clear failure from an uncertain one, as nodemailer tags timeouts and cuts with "CONN" at any stage.
+    let messageStarted = false
+    const watch = () => {}
+    const transport = createTransport({
+      host,
+      port,
+      ...tls,
+      connectionTimeout: timeoutMs,
+      greetingTimeout: timeoutMs,
+      socketTimeout: timeoutMs,
+      transactionLog: true,
+      logger: {
+        debug: (entry: { tnx?: string }, line: unknown) => {
+          if (entry?.tnx === 'client' && /^(DATA|BDAT)\b/i.test(String(line))) messageStarted = true
+        },
+        trace: watch,
+        info: watch,
+        warn: watch,
+        error: watch,
+        fatal: watch,
+        level: watch,
+      },
+    })
     try {
       await transport.sendMail({ from, ...message })
     } catch (error) {
-      if (smtpMayHaveDelivered(error)) throw new DeliveryUncertainError(`SMTP did not confirm the email: ${(error as Error).message.split('\n')[0]}`)
+      if (smtpMayHaveDelivered(error, messageStarted)) throw new DeliveryUncertainError(`SMTP did not confirm the email: ${(error as Error).message.split('\n')[0]}`)
       throw error
+    } finally {
+      transport.close()
     }
   }
 }
 
-/** Commands sent before the message itself: a failure on one of them means nothing was delivered. */
-const BEFORE_DATA = new Set(['EHLO', 'HELO', 'LHLO', 'STARTTLS', 'MAIL FROM', 'RCPT TO'])
-/** nodemailer's timeouts while connecting or waiting for the greeting, before any command. */
-const SETUP_TIMEOUTS = new Set(['CONNECT_TIMEOUT', 'GREETING_TIMEOUT'])
-/** Network errors from opening the connection: it never existed. */
-const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
-
 /**
- * Whether an SMTP failure may still have delivered the email. A refusal from the server (a 4xx/5xx code), a failure to
- * connect or to sign in, a rejected envelope and a failure on a command before the message did not. Anything else may
- * have, as nodemailer reports a timeout or a dropped connection with the command "CONN" whatever stage it was in: it
- * counts as uncertain, so the worker never hands the message to another provider (SMTP has no idempotency key).
+ * Whether an SMTP failure may still have delivered the email: only once the message itself was sent, and only if the
+ * server did not refuse it (a 4xx/5xx code). A dropped connection or a timeout after that is uncertain, so the worker
+ * never hands the message to another provider (SMTP has no idempotency key). Anything before it delivered nothing.
  */
-export function smtpMayHaveDelivered(error: unknown): boolean {
-  const e = error as { responseCode?: unknown; command?: unknown; code?: unknown; originalCode?: unknown; timeoutType?: unknown }
-  if (typeof e?.responseCode === 'number' && e.responseCode >= 400) return false
-  if (typeof e?.command === 'string' && (BEFORE_DATA.has(e.command) || e.command.startsWith('AUTH '))) return false
-  if (e?.code === 'EAUTH' || e?.code === 'EENVELOPE' || e?.code === 'EDNS' || e?.code === 'ETLS') return false
-  if (typeof e?.timeoutType === 'string' && SETUP_TIMEOUTS.has(e.timeoutType)) return false
-  if (typeof e?.originalCode === 'string' && NEVER_CONNECTED.has(e.originalCode)) return false
-  return true
+export function smtpMayHaveDelivered(error: unknown, messageStarted: boolean): boolean {
+  if (!messageStarted) return false
+  const code = (error as { responseCode?: unknown })?.responseCode
+  return !(typeof code === 'number' && code >= 400)
 }

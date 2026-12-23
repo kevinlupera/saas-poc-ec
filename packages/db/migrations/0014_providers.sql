@@ -39,10 +39,16 @@ CREATE TRIGGER platform_provider_event_no_truncate BEFORE TRUNCATE ON "platform_
 --> statement-breakpoint
 -- Hand-written. Messages already being retried were tried on the configured provider, whose last answer may have been
 -- uncertain: they stay pinned to it, so turning on a global provider never sends them a second time elsewhere.
+-- Both tables force row-level security, which would hide every row from a migration with no tenant set: lifted for
+-- the table owner for this statement only, and forced again right after.
+ALTER TABLE "notification" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "notification_delivery" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 UPDATE "notification" n SET "pinned_provider" = (
   SELECT d."provider" FROM "notification_delivery" d
   WHERE d."notification_id" = n."id"
   ORDER BY d."attempt" DESC, d."attempted_at" DESC
   LIMIT 1
 )
-WHERE n."status" IN ('pending', 'processing') AND n."attempts" > 0;
+WHERE n."status" IN ('pending', 'processing') AND n."attempts" > 0;--> statement-breakpoint
+ALTER TABLE "notification" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "notification_delivery" FORCE ROW LEVEL SECURITY;

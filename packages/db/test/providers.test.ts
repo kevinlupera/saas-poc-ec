@@ -102,6 +102,9 @@ test('a provider sealed with another key is skipped and reported, not the end of
   assert.equal(await strict.withSecrets(bad.id), 'unreadable')
   assert.deepEqual(unreadable, [bad.id, bad.id])
   await owner.query('UPDATE platform_provider SET enabled = false WHERE id = $1', [bad.id])
+  // Turned off, it is on standby for pinned messages, still skipped while unreadable.
+  assert.ok(!(await strict.disabledWithSecrets('email')).some((p) => p.id === bad.id))
+  assert.ok((await registry.disabledWithSecrets('email')).every((p) => p.channel === 'email'))
 })
 
 test('the credentials version changes with the settings or the credentials, not with the name or the order', async () => {

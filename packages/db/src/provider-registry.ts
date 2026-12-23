@@ -66,6 +66,21 @@ export function makeProviderRegistry<K extends string = string>(
     credentialsVersion: createHash('sha256').update(canonical(row.settings)).update('\n').update(row.secrets).digest('hex').slice(0, 12),
   })
   const full = { id: platformProvider.id, kind: platformProvider.kind, channel: platformProvider.channel, name: platformProvider.name, settings: platformProvider.settings, secrets: platformProvider.secrets }
+  const readable = async (channel: Channel, enabled: boolean) => {
+    const rows = await db
+      .select(full)
+      .from(platformProvider)
+      .where(and(eq(platformProvider.channel, channel), eq(platformProvider.enabled, enabled)))
+      .orderBy(asc(platformProvider.priority), asc(platformProvider.name), asc(platformProvider.id))
+    return rows.flatMap((row) => {
+      try {
+        return [opened(row)]
+      } catch {
+        onUnreadable(row.id)
+        return []
+      }
+    })
+  }
 
   return {
     async list() {
@@ -157,19 +172,12 @@ export function makeProviderRegistry<K extends string = string>(
     },
 
     async enabledWithSecrets(channel: Channel) {
-      const rows = await db
-        .select(full)
-        .from(platformProvider)
-        .where(and(eq(platformProvider.channel, channel), eq(platformProvider.enabled, true)))
-        .orderBy(asc(platformProvider.priority), asc(platformProvider.name), asc(platformProvider.id))
-      return rows.flatMap((row) => {
-        try {
-          return [opened(row)]
-        } catch {
-          onUnreadable(row.id)
-          return []
-        }
-      })
+      return readable(channel, true)
+    },
+
+    /** The turned-off providers of a channel, decrypted: only for messages already pinned to one of them. */
+    async disabledWithSecrets(channel: Channel) {
+      return readable(channel, false)
     },
   }
 }
