@@ -3,7 +3,8 @@ import type { PlanTermsInput, PlanView } from '@saas/shared'
 import { minorDigits } from '../../utils/platform'
 
 // Creates a plan, or publishes a new version of one (`plan` given): tenants keep their version until migrated.
-const props = defineProps<{ plan?: PlanView; pending: boolean }>()
+// `moduleKeys`: the catalog's keys (SA-14), to name unknown ones before the API refuses them; unset if not loaded.
+const props = defineProps<{ plan?: PlanView; pending: boolean; moduleKeys?: string[] }>()
 const emit = defineEmits<{ submit: [body: { code: string; name: string; terms: PlanTermsInput }]; cancel: [] }>()
 
 const current = props.plan?.current
@@ -21,6 +22,12 @@ const form = reactive({
   modules: current?.modules.join(', ') ?? '',
 })
 const invalid = ref('')
+// Without the catalog the keys cannot be checked here, and the API's refusal reads as a generic error: say so up front.
+const modulesHint = computed(() =>
+  props.moduleKeys
+    ? 'Claves del catálogo de módulos, separadas por comas'
+    : 'Claves del catálogo de módulos, separadas por comas. No pudimos cargar el catálogo: revisa en la pestaña Módulos que cada clave exista.',
+)
 const prefix = props.plan ? `plan-${props.plan.id}` : 'plan-new'
 
 // Empty limit = unlimited. Counts are whole numbers; the API checks ranges again.
@@ -46,7 +53,12 @@ function submit() {
   }
   // Same key shape as the API (MODULE_KEY in core), checked here so the message can name the field.
   if (!terms.modules.every((m) => /^[a-z0-9][a-z0-9-]{1,39}$/.test(m))) {
-    invalid.value = 'Cada módulo es una clave de 2 a 40 letras minúsculas, números o guiones, sin espacios (p. ej. recordatorios-whatsapp).'
+    invalid.value = 'Cada módulo es una clave de 2 a 40 letras minúsculas, números o guiones, sin espacios (p. ej. api-access).'
+    return
+  }
+  const unknown = props.moduleKeys ? terms.modules.filter((m) => !props.moduleKeys!.includes(m)) : []
+  if (unknown.length) {
+    invalid.value = `Estos módulos no están en el catálogo: ${unknown.join(', ')}. Agrégalos en la pestaña Módulos o quítalos del plan.`
     return
   }
   const numbers = [terms.priceCents, terms.maxProfessionals, terms.maxLocations, terms.maxBookingsPerMonth, terms.whatsappCredits, terms.smsCredits]
@@ -86,7 +98,7 @@ function submit() {
       <AuthField :id="`${prefix}-bookings`" v-model="form.maxBookingsPerMonth" label="Reservas al mes" hint="Vacío = ilimitado" inputmode="numeric" :disabled="pending" />
       <AuthField :id="`${prefix}-whatsapp`" v-model="form.whatsappCredits" label="Créditos de WhatsApp al mes" inputmode="numeric" :disabled="pending" />
       <AuthField :id="`${prefix}-sms`" v-model="form.smsCredits" label="Créditos de SMS al mes" inputmode="numeric" :disabled="pending" />
-      <AuthField :id="`${prefix}-modules`" v-model="form.modules" label="Módulos incluidos" hint="Separados por comas" :disabled="pending" />
+      <AuthField :id="`${prefix}-modules`" v-model="form.modules" label="Módulos incluidos" :hint="modulesHint" :disabled="pending" />
     </div>
     <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
     <div class="flex gap-2">

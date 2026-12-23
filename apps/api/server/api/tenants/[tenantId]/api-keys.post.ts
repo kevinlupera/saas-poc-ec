@@ -30,18 +30,21 @@ defineRouteMeta({
       200: { description: 'The created key. The `key` field is shown only now.' },
       400: { description: 'Invalid body, or a scope that keys cannot hold' },
       401: { description: 'No valid credentials' },
-      403: { description: 'Not allowed to manage keys in this tenant, or granting a scope the caller lacks' },
+      403: {
+        description:
+          "Not allowed to manage keys in this tenant, or granting a scope the caller lacks. Or `module_disabled` (`data: { code, module, message }`): the business's plan does not include the `api-access` module (SA-14), which also stops existing keys",
+      },
       423: { description: '`tenant_suspended`: staff suspended the business; it cannot create keys until it is reactivated' },
     },
   },
 })
 
-import { GRANTABLE_SCOPES, SCOPE_RESOURCE, TenantSuspendedError, type Action } from '@saas/core'
+import { BUILT_IN_MODULES, GRANTABLE_SCOPES, SCOPE_RESOURCE, TenantSuspendedError, type Action } from '@saas/core'
 import { API_KEY_CONFIG } from '@saas/auth'
 import { z } from 'zod'
 import { getContainer, isTenantSuspendedError } from '../../../utils/container'
 import { tenantSuspended } from '../../../utils/endpoints'
-import { assertAllowed, requireAccess } from '../../../utils/principal'
+import { asHttpAsync, assertAllowed, requireAccess } from '../../../utils/principal'
 
 const Body = z.object({
   name: z.string().min(1).max(100),
@@ -68,6 +71,9 @@ export default defineEventHandler(async (event) => {
     return tenantSuspended(new TenantSuspendedError())
   }
 
+  // API keys are the `api-access` module (SA-14): off when the business's plan does not list it.
+  await asHttpAsync(() => getContainer(config).modules.requireEnabled(tenantId, BUILT_IN_MODULES.apiAccess))
+
   // No `headers` on purpose: Better Auth treats a call with headers as client-originated and
   // rejects `permissions`. `userId` names the creator; Better Auth re-checks their org permission.
   try {
@@ -81,9 +87,12 @@ export default defineEventHandler(async (event) => {
       },
     })
   } catch (e) {
-    // The insert trigger, or Better Auth's own hook, refused it: the tenant was suspended after the check above.
-    if (!isTenantSuspendedError(e) && !(await getContainer(config).tenantSuspended(tenantId))) throw e
-    setResponseStatus(event, 423)
-    return tenantSuspended(new TenantSuspendedError())
+    // Postgres refused the insert: the tenant was suspended, or lost `api-access`, after the checks above.
+    if (isTenantSuspendedError(e) || (await getContainer(config).tenantSuspended(tenantId))) {
+      setResponseStatus(event, 423)
+      return tenantSuspended(new TenantSuspendedError())
+    }
+    await asHttpAsync(() => getContainer(config).modules.requireEnabled(tenantId, BUILT_IN_MODULES.apiAccess))
+    throw e
   }
 })

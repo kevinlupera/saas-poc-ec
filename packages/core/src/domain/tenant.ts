@@ -131,6 +131,8 @@ export interface TenantDetail extends TenantSummary {
    * Approximate to the day: Better Auth refreshes a session's `updated_at` at most once a day (`updateAge`).
    */
   lastAccessAt: Date | null
+  /** SA-08: when the running trial ends (null when not on trial), and whether the business ever had one. */
+  trial: { endsAt: Date | null; used: boolean }
   /** Suspensions and reactivations, newest first: who, when, why (SA-03). */
   statusHistory: { at: Date; kind: 'suspended' | 'reactivated'; actor: string; reason: string }[]
   /** Plan changes, newest first: who, when, why, from which version to which. */

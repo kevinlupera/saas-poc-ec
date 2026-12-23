@@ -21,10 +21,19 @@ watch(migrating, () => {
 })
 const notice = ref('')
 
+// The module catalog's keys, so the plan form names unknown ones (SA-14). Best effort: the API checks them anyway.
+const moduleKeys = ref<string[] | undefined>()
+
 async function load() {
   const list = await $api('/api/platform/plans')
   plans.value = list
   loaded.value = true
+  try {
+    const modules = await $api('/api/platform/modules')
+    moduleKeys.value = modules.map((m) => m.key)
+  } catch {
+    moduleKeys.value = undefined
+  }
 }
 
 // The change and the reload are separate: a failed reload after a successful change must not read as a failed change.
@@ -80,8 +89,9 @@ onMounted(() => run(load))
 
 <template>
   <div class="space-y-6">
+    <AdminTrialPolicy v-if="loaded" :can-manage="props.canManage" :plans="plans" />
     <div v-if="props.canManage && editing !== 'new'"><Button :disabled="pending" @click="editing = 'new'">Nuevo plan</Button></div>
-    <AdminPlanForm v-if="editing === 'new'" :pending="pending" @submit="save(undefined, $event)" @cancel="editing = null" />
+    <AdminPlanForm v-if="editing === 'new'" :module-keys="moduleKeys" :pending="pending" @submit="save(undefined, $event)" @cancel="editing = null" />
     <AuthMessage v-if="notice">{{ notice }}</AuthMessage>
     <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
     <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
@@ -109,7 +119,7 @@ onMounted(() => run(load))
           Migrar a la versión {{ plan.current.version }}
         </Button>
       </div>
-      <AdminPlanForm v-if="editing === plan.id" :plan="plan" :pending="pending" @submit="save(plan.id, $event)" @cancel="editing = null" />
+      <AdminPlanForm v-if="editing === plan.id" :plan="plan" :module-keys="moduleKeys" :pending="pending" @submit="save(plan.id, $event)" @cancel="editing = null" />
       <form v-if="migrating === plan.id" class="flex flex-wrap items-end gap-3" @submit.prevent="migrate(plan)">
         <div class="min-w-56 flex-1"><AuthField :id="`migrate-${plan.id}`" v-model="reason" label="Motivo de la migración" :disabled="pending" /></div>
         <Button type="submit" :disabled="pending">Migrar {{ plan.subscribers.outdated }} {{ plan.subscribers.outdated === 1 ? 'negocio' : 'negocios' }}</Button>

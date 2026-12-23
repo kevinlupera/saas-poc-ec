@@ -34,6 +34,7 @@ export const TenantDetailSchema = TenantSummarySchema.extend({
   usage: z.object({ professionals: usage, locations: usage, bookingsThisMonth: usage, monthStart: z.string(), timeZone: z.string() }),
   staff: z.array(z.object({ userId: z.string(), name: z.string(), email: z.string(), role: z.string(), joinedAt: z.string() })),
   lastAccessAt: z.string().nullable(),
+  trial: z.object({ endsAt: z.string().nullable(), used: z.boolean() }),
   statusHistory: z.array(z.object({ at: z.string(), kind: z.enum(['suspended', 'reactivated']), actor: z.string(), reason: z.string() })),
   subscriptionHistory: z.array(
     z.object({

@@ -1,11 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker'
-import { ForbiddenError, UnauthenticatedError, type BookAppointment, type Principal } from '@saas/core'
+import { ForbiddenError, UnauthenticatedError, type BookAppointment, type ModuleUseCases, type Principal } from '@saas/core'
 import * as apiStatus from './tools/api-status.ts'
 import * as bookAppointment from './tools/book-appointment.ts'
 import * as me from './tools/me.ts'
 import * as tenantMe from './tools/tenant-me.ts'
+import * as tenantModules from './tools/tenant-modules.ts'
 
 /** What a tool knows about the current MCP request. Built by routes/mcp.ts from the verified token. */
 export interface ToolContext {
@@ -17,6 +18,8 @@ export interface ToolContext {
   setTenant: (tenantId: string) => void
   /** Rule 2 booking use case from the composition root (a fake in tests). */
   bookAppointment: BookAppointment
+  /** SA-14 module use cases from the composition root (a fake in tests). */
+  modules: Pick<ModuleUseCases, 'enabledKeys'>
 }
 
 /** Successful result: the value as text and as structured content. */
@@ -49,6 +52,7 @@ export function createMcpServer(ctx: ToolContext) {
   apiStatus.register(server)
   me.register(server, ctx)
   tenantMe.register(server, ctx)
+  tenantModules.register(server, ctx)
   bookAppointment.register(server, ctx)
   return server
 }
