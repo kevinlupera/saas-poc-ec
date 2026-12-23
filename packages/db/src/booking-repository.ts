@@ -155,7 +155,9 @@ export function makeBookingRepository(db: Db) {
         return await withTenant(db, row.tenantId, async (tx) => {
           // A tenant with a monthly booking limit: take the plan-limit lock (`plan_limit_check`, SA-07) before touching
           // any row, so a concurrent booking that holds it never waits on a hold this transaction cancels (deadlock).
-          // Advisory locks are re-entrant, so the trigger taking it again later is a no-op.
+          // Advisory locks are re-entrant, so the trigger taking it again later is a no-op. Known rare case: staff give
+          // the tenant its first booking limit between this query and the insert; the trigger then takes the lock late,
+          // a deadlock with a concurrent booking is possible, and it reads as 'taken' (a retry books).
           await tx.execute(sql`
             select pg_advisory_xact_lock(hashtextextended('plan_limit:bookings:' || ${row.tenantId}, 0))
               from tenant_subscription s join plan_version pv on pv.id = s.plan_version_id

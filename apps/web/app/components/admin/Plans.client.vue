@@ -39,6 +39,7 @@ async function reload() {
 async function save(planId: string | undefined, body: { code: string; name: string; terms: PlanTermsInput }) {
   notice.value = ''
   invalid.value = ''
+  error.value = ''
   let done = false
   await run(async () => {
     if (planId) {
@@ -57,6 +58,7 @@ async function save(planId: string | undefined, body: { code: string; name: stri
 async function migrate(plan: PlanView) {
   notice.value = ''
   invalid.value = ''
+  error.value = ''
   if (!reason.value.trim()) {
     invalid.value = 'Escribe el motivo de la migración.'
     return
