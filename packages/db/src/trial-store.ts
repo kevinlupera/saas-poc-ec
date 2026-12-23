@@ -162,11 +162,13 @@ export function makeTrialStore(db: Db) {
         // at the plan's current version if that costs 0 (staff may have migrated its subscribers meanwhile), else at its
         // latest version that did. Never the trial's plan, never a paid one.
         const [preTrialPlan] = sub.preTrial ? await tx.select({ planId: planVersion.planId }).from(planVersion).where(eq(planVersion.id, sub.preTrial)) : []
-        const landing = sql`(
+        const landing = (planId: string) => sql`(
           select v.id from ${planVersion} v join ${plan} p on p.id = v.plan_id
-          where v.plan_id = ${preTrialPlan?.planId ?? action.freePlanId} and v.price_cents = 0
+          where v.plan_id = ${planId} and v.price_cents = 0
           order by (v.id = p.current_version_id) desc, v.version desc limit 1)`
-        const { rows } = await tx.execute<{ id: string | null }>(sql`select ${landing} as id`)
+        const { rows } = await tx.execute<{ id: string | null }>(
+          preTrialPlan ? sql`select coalesce(${landing(preTrialPlan.planId)}, ${landing(action.freePlanId)}) as id` : sql`select ${landing(action.freePlanId)} as id`,
+        )
         const next = rows[0]?.id ?? null
         if (next) {
           await tx

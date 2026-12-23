@@ -16,8 +16,11 @@ ALTER TABLE "tenant_subscription" ADD COLUMN "pre_trial_plan_version_id" uuid;--
 ALTER TABLE "trial_policy" ADD CONSTRAINT "trial_policy_free_plan_id_plan_id_fk" FOREIGN KEY ("free_plan_id") REFERENCES "public"."plan"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_pre_trial_plan_version_id_plan_version_id_fk" FOREIGN KEY ("pre_trial_plan_version_id") REFERENCES "public"."plan_version"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "tenant_subscription_trial_ends_idx" ON "tenant_subscription" USING btree ("trial_ends_at");--> statement-breakpoint
--- Hand-written. Businesses already marked as on trial had no end date: give them the default length from now, and
--- count it as their one trial (a business may have no tenant_account row yet).
+-- Hand-written. Businesses already marked as on trial had no end date. One on a version that costs money is a paying
+-- business: it becomes active, as a trial now never replaces a paid plan. The rest get the default length from now,
+-- counted as their one trial (a business may have no tenant_account row yet).
+UPDATE "tenant_subscription" SET "status" = 'active'
+WHERE "status" = 'trial' AND "plan_version_id" IN (SELECT "id" FROM "plan_version" WHERE "price_cents" <> 0);--> statement-breakpoint
 UPDATE "tenant_subscription" SET "trial_ends_at" = date_trunc('milliseconds', now() + interval '14 days') WHERE "status" = 'trial';--> statement-breakpoint
 INSERT INTO "tenant_account" ("organization_id", "trial_started_at")
 SELECT "organization_id", now() FROM "tenant_subscription" WHERE "status" = 'trial'
@@ -26,19 +29,21 @@ ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_trial_chec
 ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_pre_trial_check" CHECK ("tenant_subscription"."status" = 'trial' or "tenant_subscription"."pre_trial_plan_version_id" is null);
 --> statement-breakpoint
 -- The free plan and the policy the platform starts with: 14-day trials that end on the free plan, active. Staff change
--- both from the console. The free plan only holds small limits; its price is 0. An existing `gratis` plan that never
--- cost 0 is not a free plan: then the seed adds `gratis-prueba` instead.
+-- both from the console. The free plan only holds small limits; its price is 0. An existing `gratis` plan with a version
+-- at 0 is reused; one that never cost 0 is not a free plan, so the seed tries `gratis-1`, `gratis-2`... instead.
 DO $$
 DECLARE
-  plan_code text := 'gratis';
+  plan_code text;
+  i int := 0;
   p uuid;
   v uuid;
 BEGIN
-  SELECT id INTO p FROM plan WHERE plan.code = 'gratis';
-  IF p IS NOT NULL AND NOT EXISTS (SELECT 1 FROM plan_version WHERE plan_id = p AND price_cents = 0) THEN
-    p := NULL;
-    plan_code := 'gratis-prueba';
-  END IF;
+  LOOP
+    plan_code := CASE WHEN i = 0 THEN 'gratis' ELSE 'gratis-' || i END;
+    SELECT id INTO p FROM plan WHERE plan.code = plan_code;
+    EXIT WHEN p IS NULL OR EXISTS (SELECT 1 FROM plan_version WHERE plan_id = p AND price_cents = 0);
+    i := i + 1;
+  END LOOP;
   IF p IS NULL THEN
     INSERT INTO plan (code, name) VALUES (plan_code, 'Gratis') RETURNING id INTO p;
     INSERT INTO plan_version (plan_id, version, price_cents, currency, max_professionals, max_locations, max_bookings_per_month, whatsapp_credits, sms_credits, modules, created_by)

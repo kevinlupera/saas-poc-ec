@@ -163,8 +163,11 @@ async function startTrial() {
     saving.value = false
   }
   if (!endsAt) {
-    // Someone else may have started it: show the detail as it is now, so the form goes away if the trial is used.
+    // Someone else may have started it: show the detail as it is now, so the form goes away if the trial is used, and
+    // refresh the list behind it when the business changed.
+    const before = JSON.stringify([detail.value?.status, detail.value?.trial])
     await load().catch(() => {})
+    if (detail.value && JSON.stringify([detail.value.status, detail.value.trial]) !== before) emit('changed')
     return
   }
   notice.value = `Prueba iniciada hasta el ${date.format(new Date(endsAt))}.`

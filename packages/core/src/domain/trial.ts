@@ -91,8 +91,8 @@ export function trialNoticeMessage(input: {
 }) {
   const date = endDate(input.endsAt, input.timeZone)
   const left = input.endsAt.getTime() - input.now.getTime()
-  // Rounded: a notice sent a few seconds after the 2-day mark still says 2 days, not 1.
-  const days = Math.round(left / DAY)
+  // Whole days left, never more; a minute's slack so a notice sent just after the 2-day mark still says 2, not 1.
+  const days = Math.floor((left + 60_000) / DAY)
   const when = left < DAY ? 'en menos de un día' : `en ${days} ${days === 1 ? 'día' : 'días'}`
   const after =
     input.nextPlanName !== null

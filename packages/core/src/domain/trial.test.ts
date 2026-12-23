@@ -40,6 +40,8 @@ test('the notice says the time actually left, the date in the business zone, and
   assert.match(late.text, /solo lectura/)
   const soon = trialNoticeMessage({ businessName: 'Ana', endsAt: new Date('2026-12-08T15:00:00Z'), now: new Date('2026-12-08T14:30:00Z'), nextPlanName: null })
   assert.equal(soon.subject, 'Tu prueba de Ana termina en menos de un día')
+  // Six and a half days left reads 6, never 7.
+  assert.equal(trialNoticeMessage({ businessName: 'Ana', endsAt: new Date('2026-12-08T15:00:00Z'), now: new Date('2026-12-02T03:00:00Z'), nextPlanName: null }).subject, 'Tu prueba de Ana termina en 6 días')
   assert.equal(trialNoticeMessage({ businessName: 'Ana', endsAt: new Date('2026-12-08T15:00:00Z'), now: new Date('2026-12-07T15:00:00Z'), nextPlanName: null }).subject, 'Tu prueba de Ana termina en 1 día')
   // 03:00 UTC on the 8th is still the 7th in Guayaquil, already the 8th in Madrid; an unknown zone falls back.
   const at = { businessName: 'Ana', endsAt: new Date('2026-12-08T03:00:00Z'), now: new Date('2026-12-05T03:00:00Z'), nextPlanName: null }
