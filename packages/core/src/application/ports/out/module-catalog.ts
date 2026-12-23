@@ -15,7 +15,8 @@ export interface ModuleCatalog {
   /** Every module, by key. */
   list(): Promise<Module[]>
   create(module: Module & { actorId: string }): Promise<Module | 'key_taken'>
-  update(key: string, fields: Omit<Module, 'key'> & { actorId: string }): Promise<Module | 'not_found'>
+  /** A missing description keeps the stored one. */
+  update(key: string, fields: Omit<Module, 'key' | 'description'> & { description?: string; actorId: string }): Promise<Module | 'not_found'>
   /** The inputs for one business, or `'tenant_not_found'`. */
   forTenant(tenantId: string): Promise<TenantModuleInputs | 'tenant_not_found'>
   /**

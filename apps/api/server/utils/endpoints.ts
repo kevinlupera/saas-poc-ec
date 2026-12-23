@@ -166,7 +166,7 @@ export const createModule = (modules: ModuleUseCases, principal: Principal, body
 
 /** PUT /api/platform/modules/{key}: renames a module or moves it between general, beta and disabled. Superadmin. */
 export const updateModule = (modules: ModuleUseCases, principal: Principal, key: string, body: UpdateModuleRequest): Promise<ModuleView> =>
-  modules.update(principal, key, { name: body.name, description: body.description, stage: body.stage })
+  modules.update(principal, key, { name: body.name, ...(body.description === undefined ? {} : { description: body.description }), stage: body.stage })
 
 const tenantModuleView = (m: TenantModule): TenantModuleView => ({ ...m, override: m.override ? { ...m.override, at: m.override.at.toISOString() } : null })
 

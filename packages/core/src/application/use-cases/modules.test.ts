@@ -106,3 +106,13 @@ test('requireEnabled: off when not in the plan, unknown, or the tenant is gone',
   await assert.rejects(setup().modules.requireEnabled('t1', 'nope'), ModuleDisabledError)
   await assert.rejects(setup('tenant_not_found').modules.requireEnabled('t1', 'api-access'), ModuleDisabledError)
 })
+
+test('update without a description keeps the stored one', async () => {
+  const { modules, calls } = setup()
+  await modules.update(staff('superadmin'), 'waitlist', { name: 'Lista', stage: 'disabled' })
+  await modules.update(staff('superadmin'), 'waitlist', { name: 'Lista', description: '', stage: 'disabled' })
+  assert.deepEqual(calls, [
+    ['update', 'waitlist', { name: 'Lista', stage: 'disabled', actorId: 'id-superadmin' }],
+    ['update', 'waitlist', { name: 'Lista', description: '', stage: 'disabled', actorId: 'id-superadmin' }],
+  ])
+})

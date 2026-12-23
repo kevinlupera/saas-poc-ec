@@ -1,4 +1,15 @@
-import { InvalidModuleError, ModuleDisabledError, ModuleKeyTakenError, ModuleNotFoundError, resolveModule, validateModuleFields, validateModuleKey, type Module, type TenantModule } from '../../domain/module.ts'
+import {
+  InvalidModuleError,
+  ModuleDisabledError,
+  ModuleKeyTakenError,
+  ModuleNotFoundError,
+  resolveModule,
+  validateModuleFields,
+  validateModuleKey,
+  validateModuleUpdate,
+  type Module,
+  type TenantModule,
+} from '../../domain/module.ts'
 import { TenantNotFoundError } from '../../domain/plan.ts'
 import type { Principal } from '../../domain/principal.ts'
 import type { ModuleCatalog, TenantModuleInputs } from '../ports/out/module-catalog.ts'
@@ -43,9 +54,10 @@ export function makeModuleUseCases(catalog: ModuleCatalog) {
       return created
     },
 
-    async update(principal: Principal, key: string, input: { name: unknown; description: unknown; stage: unknown }): Promise<Module> {
+    /** A missing description keeps the stored one. */
+    async update(principal: Principal, key: string, input: { name: unknown; description?: unknown; stage: unknown }): Promise<Module> {
       authorizePlatformAction(principal, 'platform:modules:manage')
-      const updated = await catalog.update(key, { ...validateModuleFields(input), actorId: principal.id })
+      const updated = await catalog.update(key, { ...validateModuleUpdate(input), actorId: principal.id })
       if (updated === 'not_found') throw new ModuleNotFoundError('Unknown module')
       return updated
     },

@@ -89,6 +89,12 @@ export function validateModuleFields(input: { name: unknown; description: unknow
   return { name: text(input.name, 'name', 100), description: text(input.description, 'description', 500, true), stage: input.stage as ModuleStage }
 }
 
+/** Like `validateModuleFields`, but a missing (undefined) description stays undefined: keep the stored one. */
+export function validateModuleUpdate(input: { name: unknown; description?: unknown; stage: unknown }): Omit<Module, 'key' | 'description'> & { description?: string } {
+  const { name, description, stage } = validateModuleFields({ ...input, description: input.description ?? '' })
+  return input.description === undefined ? { name, stage } : { name, description, stage }
+}
+
 /** Checks a new module's key. Throws `InvalidModuleError`. */
 export function validateModuleKey(key: unknown): string {
   if (typeof key !== 'string' || !MODULE_KEY.test(key)) throw new InvalidModuleError('key must be 2 to 40 lower case letters, digits and dashes')

@@ -55,10 +55,17 @@ export function makeModuleCatalog(db: Db) {
       }
     },
 
-    async update(key: string, input: Omit<ModuleRow, 'key'> & { actorId: string }): Promise<ModuleRow | 'not_found'> {
+    /** A missing description keeps the stored one. */
+    async update(key: string, input: Omit<ModuleRow, 'key' | 'description'> & { description?: string; actorId: string }): Promise<ModuleRow | 'not_found'> {
       const [row] = await db
         .update(module)
-        .set({ name: input.name, description: input.description, stage: input.stage, updatedBy: input.actorId, updatedAt: sql`now()` })
+        .set({
+          name: input.name,
+          ...(input.description === undefined ? {} : { description: input.description }),
+          stage: input.stage,
+          updatedBy: input.actorId,
+          updatedAt: sql`now()`,
+        })
         .where(eq(module.key, key))
         .returning(moduleColumns)
       return row ?? 'not_found'
@@ -106,7 +113,12 @@ export function makeModuleCatalog(db: Db) {
         const [mod] = await tx.select({ key: module.key }).from(module).where(eq(module.key, key)).for('share')
         if (!mod) return 'module_not_found'
         if (input.enabled === null) {
-          await tx.delete(tenantModule).where(and(eq(tenantModule.organizationId, tenantId), eq(tenantModule.moduleKey, key)))
+          const removed = await tx
+            .delete(tenantModule)
+            .where(and(eq(tenantModule.organizationId, tenantId), eq(tenantModule.moduleKey, key)))
+            .returning({ key: tenantModule.moduleKey })
+          // Nothing to remove: no change, so no audit row.
+          if (!removed.length) return 'ok'
         } else {
           const values = { enabled: input.enabled, actorId: input.actorId, reason: input.reason, at: sql`clock_timestamp()` }
           await tx

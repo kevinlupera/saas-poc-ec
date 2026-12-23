@@ -52,9 +52,12 @@ onMounted(() => run(load))
           <p class="font-medium">{{ m.name }}: {{ m.enabled ? 'activo' : 'inactivo' }}</p>
           <p class="text-muted-foreground">{{ moduleSourceLabel(m) }}<template v-if="m.override">. {{ m.override.actor }}: {{ m.override.reason }}</template></p>
         </div>
-        <div v-if="props.canManage && m.stage !== 'disabled'" class="flex gap-2">
-          <Button v-if="!m.enabled" size="sm" variant="outline" :disabled="pending" @click="set(m, true)">{{ m.stage === 'beta' ? 'Dar acceso a la beta' : 'Activar' }}</Button>
-          <Button v-if="m.enabled" size="sm" variant="outline" :disabled="pending" @click="set(m, false)">Desactivar</Button>
+        <div v-if="props.canManage" class="flex gap-2">
+          <!-- A disabled module is off for everyone: only an old override can be cleared, so it does not come back later. -->
+          <template v-if="m.stage !== 'disabled'">
+            <Button v-if="!m.enabled" size="sm" variant="outline" :disabled="pending" @click="set(m, true)">{{ m.stage === 'beta' ? 'Dar acceso a la beta' : 'Activar' }}</Button>
+            <Button v-if="m.enabled" size="sm" variant="outline" :disabled="pending" @click="set(m, false)">Desactivar</Button>
+          </template>
           <Button v-if="m.override" size="sm" variant="outline" :disabled="pending" @click="set(m, null)">Volver a su plan</Button>
         </div>
       </li>

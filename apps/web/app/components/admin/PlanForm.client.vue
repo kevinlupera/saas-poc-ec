@@ -86,7 +86,7 @@ function submit() {
       <AuthField :id="`${prefix}-bookings`" v-model="form.maxBookingsPerMonth" label="Reservas al mes" hint="Vacío = ilimitado" inputmode="numeric" :disabled="pending" />
       <AuthField :id="`${prefix}-whatsapp`" v-model="form.whatsappCredits" label="Créditos de WhatsApp al mes" inputmode="numeric" :disabled="pending" />
       <AuthField :id="`${prefix}-sms`" v-model="form.smsCredits" label="Créditos de SMS al mes" inputmode="numeric" :disabled="pending" />
-      <AuthField :id="`${prefix}-modules`" v-model="form.modules" label="Módulos incluidos" hint="Separados por comas" :disabled="pending" />
+      <AuthField :id="`${prefix}-modules`" v-model="form.modules" label="Módulos incluidos" hint="Claves del catálogo de módulos, separadas por comas" :disabled="pending" />
     </div>
     <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
     <div class="flex gap-2">

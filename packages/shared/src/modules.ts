@@ -12,8 +12,8 @@ export type ModuleView = z.infer<typeof ModuleSchema>
 export const CreateModuleRequestSchema = z.object({ key: z.string(), name: z.string(), description: z.string().default(''), stage: ModuleStageSchema })
 export type CreateModuleRequest = z.infer<typeof CreateModuleRequestSchema>
 
-/** PUT /api/platform/modules/{key} body. */
-export const UpdateModuleRequestSchema = z.object({ name: z.string(), description: z.string().default(''), stage: ModuleStageSchema })
+/** PUT /api/platform/modules/{key} body. A missing description keeps the stored one. */
+export const UpdateModuleRequestSchema = z.object({ name: z.string(), description: z.string().optional(), stage: ModuleStageSchema })
 export type UpdateModuleRequest = z.infer<typeof UpdateModuleRequestSchema>
 
 /** Why a module is on or off for one business. */

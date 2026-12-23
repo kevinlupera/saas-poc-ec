@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'updateModule',
     summary: 'Change a module',
     description:
-      'Superadmin only, with a verified second factor. Renames a module or moves it between `general` (by plan), `beta` (only businesses given access) and `disabled` (off for everyone, at once).',
+      'Superadmin only, with a verified second factor. Renames a module (a missing `description` keeps the stored one) or moves it between `general` (by plan), `beta` (only businesses given access) and `disabled` (off for everyone, at once).',
     security: [{ sessionCookie: [] }],
     parameters: [{ in: 'path', name: 'key', required: true, schema: { type: 'string' } }],
     requestBody: {

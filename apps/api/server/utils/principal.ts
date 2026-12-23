@@ -1,8 +1,10 @@
 import {
+  BUILT_IN_MODULES,
   BookingTargetNotFoundError,
   ForbiddenError,
   InvalidBookingRequestError,
   InvalidModuleError,
+  ModuleDisabledError,
   ModuleKeyTakenError,
   ModuleNotFoundError,
   InvalidPlanError,
@@ -32,6 +34,8 @@ function toHttp(e: unknown): never {
   if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError || e instanceof ModuleNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof PlanCodeTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'plan_code_taken' } })
   if (e instanceof ModuleKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'module_key_taken' } })
+  // A module that is off for the business (SA-14): which one, so a client can tell it from a missing permission.
+  if (e instanceof ModuleDisabledError) throw createError({ statusCode: 403, statusMessage: 'Forbidden', data: { code: e.code, module: e.module } })
   if (e instanceof TenantStatusConflictError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: e.code } })
   throw e
 }
@@ -39,9 +43,13 @@ function toHttp(e: unknown): never {
 /** Resolve the caller (session cookie or tenant API key) or answer 401. */
 export async function requirePrincipal(event: H3Event, rawConfig: unknown) {
   try {
-    const principal = await getContainer(rawConfig).authenticate(event.headers)
+    const container = getContainer(rawConfig)
+    const principal = await container.authenticate(event.headers)
     event.context.principalId = principal.id
     event.context.principalKind = principal.kind
+    // An API key works only while its business has the `api-access` module (SA-14): turning it off, by plan, by
+    // override or for everyone, stops existing keys too, not only new ones.
+    if (principal.kind === 'apiKey' && principal.tenantId) await container.modules.requireEnabled(principal.tenantId, BUILT_IN_MODULES.apiAccess)
     return principal
   } catch (e) {
     return toHttp(e)

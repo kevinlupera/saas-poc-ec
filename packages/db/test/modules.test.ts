@@ -57,6 +57,8 @@ test('the catalog: the built-in module is there; create, a taken key, update and
   assert.deepEqual(await catalog.create({ key, name: 'Lista de espera', description: '', stage: 'beta', actorId: 's' }), { key, name: 'Lista de espera', description: '', stage: 'beta' })
   assert.equal(await catalog.create({ key, name: 'Otra', description: '', stage: 'beta', actorId: 's' }), 'key_taken')
   assert.deepEqual(await catalog.update(key, { name: 'Espera', description: 'd', stage: 'general', actorId: 's2' }), { key, name: 'Espera', description: 'd', stage: 'general' })
+  // No description: the stored one stays.
+  assert.deepEqual(await catalog.update(key, { name: 'Espera', stage: 'beta', actorId: 's2' }), { key, name: 'Espera', description: 'd', stage: 'beta' })
   assert.equal(await catalog.update('m-nope-nope', { name: 'x', description: '', stage: 'beta', actorId: 's' }), 'not_found')
   await assert.rejects(app.$client.query("INSERT INTO module (key, name, stage, updated_by) VALUES ('m-bad', 'x', 'on', 's')"))
 })
@@ -94,6 +96,8 @@ test('setOverride: on, off, back to the plan; each change audited; the audit is 
   assert.ok(inputs !== 'tenant_not_found')
   assert.equal(inputs.overrides.has(key), false)
 
+  // Back to the plan again: nothing to remove, so no audit row.
+  assert.equal(await catalog.setOverride(t, key, { enabled: null, actorId: 'staff-2', reason: 'otra vez' }), 'ok')
   const { rows } = await owner.query('SELECT enabled, actor_id, reason FROM tenant_module_event WHERE organization_id = $1 ORDER BY at', [t])
   assert.deepEqual(rows, [
     { enabled: true, actor_id: 'staff-1', reason: 'piloto' },

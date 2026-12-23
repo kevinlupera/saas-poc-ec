@@ -38,6 +38,8 @@ R=$(call POST /api/platform/plans "$SA" "$PLAN_BODY")
 expect "plans: superadmin creates" 201 "$(echo "$R" | code)"
 expect "plans: currency normalized" USD "$(echo "$R" | field "d['current']['currency']")"
 PLAN=$(echo "$R" | field "d['id']")
+BAD_MODULES="{\"code\":\"x$S\",\"name\":\"X\",\"terms\":${TERMS/\"modules\":[]/\"modules\":[\"nope-$S\"]}}"
+R=$(call POST /api/platform/plans "$SA" "$BAD_MODULES"); expect "plans: modules must be in the catalog" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'nope-$S' in d['message']")"
 R=$(call POST /api/platform/plans "$SA" "$PLAN_BODY"); expect "plans: code is unique" "409 plan_code_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 R=$(call POST /api/platform/plans "$SA" "$BAD_BODY"); expect "plans: invalid terms" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'priceCents' in d['message']")"
 ASSIGN="{\"planId\":\"$PLAN\",\"reason\":\"sold\"}"
@@ -135,11 +137,16 @@ R=$(call PUT "/api/platform/tenants/$ORG/modules/$MOD" "$SA" '{"enabled":true,"r
 R=$(call PUT "/api/platform/tenants/$ORG/modules/$MOD" "$SA" '{"enabled":true,"reason":"piloto"}'); expect "modules: beta access for this business" "200 True override" "$(echo "$R" | code) $(echo "$R" | field "[m['enabled'] for m in d if m['key'] == '$MOD'][0]") $(echo "$R" | field "[m['source'] for m in d if m['key'] == '$MOD'][0]")"
 R=$(call PUT "/api/platform/tenants/$ORG/modules/api-access" "$SA" '{"enabled":true,"reason":"integración"}'); expect "modules: api-access outside the plan" 200 "$(echo "$R" | code)"
 R=$(call GET "/api/tenants/$ORG/modules" "$OWNER"); expect "modules: the business sees both" "['api-access', '$MOD']" "$(echo "$R" | field "d['modules']")"
-expect "modules: now it can create a key" 200 "$(call POST "/api/tenants/$ORG/api-keys" "$OWNER" "$KEY_BODY" | code)"
-R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"name":"Lista de espera","stage":"disabled"}'); expect "modules: disable for everyone" "200 disabled" "$(echo "$R" | code) $(echo "$R" | field "d['stage']")"
+R=$(call POST "/api/tenants/$ORG/api-keys" "$OWNER" "$KEY_BODY"); expect "modules: now it can create a key" 200 "$(echo "$R" | code)"
+APIKEY=$(echo "$R" | field "d['key']")
+R=$(curl -s -m 30 -w '\n%{http_code}' -H "x-api-key: $APIKEY" "$B/api/tenants/$ORG/modules"); expect "modules: the key reads them" 200 "$(echo "$R" | code)"
+R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"name":"Lista de espera","description":"Avisa si se libera un turno","stage":"beta"}'); expect "modules: describe it" 200 "$(echo "$R" | code)"
+R=$(call PUT "/api/platform/modules/$MOD" "$SA" '{"name":"Lista de espera","stage":"disabled"}'); expect "modules: disable for everyone, description kept" "200 disabled Avisa si se libera un turno" "$(echo "$R" | code) $(echo "$R" | field "d['stage']") $(echo "$R" | field "d['description']")"
 R=$(call GET "/api/tenants/$ORG/modules" "$OWNER"); expect "modules: disabled wins over the business's access" "['api-access']" "$(echo "$R" | field "d['modules']")"
 R=$(call PUT "/api/platform/tenants/$ORG/modules/api-access" "$SA" '{"enabled":null,"reason":"fin"}'); expect "modules: back to the plan" "200 False not_in_plan" "$(echo "$R" | code) $(echo "$R" | field "[m['enabled'] for m in d if m['key'] == 'api-access'][0]") $(echo "$R" | field "[m['source'] for m in d if m['key'] == 'api-access'][0]")"
+R=$(curl -s -m 30 -w '\n%{http_code}' -H "x-api-key: $APIKEY" "$B/api/tenants/$ORG/modules"); expect "modules: without api-access the existing key stops working" "403 module_disabled api-access" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']") $(echo "$R" | field "d['data']['module']")"
+R=$(call PUT "/api/platform/tenants/$ORG/modules/api-access" "$SA" '{"enabled":null,"reason":"again"}'); expect "modules: back to the plan twice: no change" 200 "$(echo "$R" | code)"
 R=$(call PUT "/api/platform/tenants/$ORG/modules/nope-$S" "$SA" '{"enabled":true,"reason":"r"}'); expect "modules: unknown module" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
-expect "modules: every override audited" 3 "$($PSQL -c "SELECT count(*) FROM tenant_module_event WHERE organization_id = '$ORG'")"
+expect "modules: every change audited, a no-op is not" 3 "$($PSQL -c "SELECT count(*) FROM tenant_module_event WHERE organization_id = '$ORG'")"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

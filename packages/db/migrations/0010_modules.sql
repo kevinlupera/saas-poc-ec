@@ -52,3 +52,15 @@ CREATE TRIGGER tenant_module_event_no_truncate BEFORE TRUNCATE ON "tenant_module
 -- business without a plan yet, keeps it.
 INSERT INTO "module" ("key", "name", "description", "stage", "updated_by")
 VALUES ('api-access', 'Acceso por API', 'Claves de API para las integraciones del negocio.', 'general', 'migration');
+--> statement-breakpoint
+-- Before modules, every business could create API keys. Businesses already on a plan (whose versions list no
+-- modules, and are immutable) keep that through an audited override, until staff decide otherwise.
+INSERT INTO "tenant_module" ("organization_id", "module_key", "enabled", "actor_id", "reason")
+SELECT "organization_id", 'api-access', true, 'migration', 'SA-14: API access the business had before modules'
+FROM "tenant_subscription"
+JOIN "plan_version" ON "plan_version"."id" = "tenant_subscription"."plan_version_id"
+WHERE NOT ('api-access' = ANY ("plan_version"."modules"));
+--> statement-breakpoint
+INSERT INTO "tenant_module_event" ("organization_id", "module_key", "enabled", "actor_id", "reason")
+SELECT "organization_id", 'api-access', true, 'migration', 'SA-14: API access the business had before modules'
+FROM "tenant_module" WHERE "actor_id" = 'migration';

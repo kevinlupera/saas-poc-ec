@@ -94,7 +94,7 @@ function build(rawConfig: unknown) {
     /** Rule 2: books through the slot re-check and the database's no-overlap guarantee. */
     bookAppointment: makeBookAppointment({ bookings: makeBookingRepository(db) }),
     /** SA-07: plans and tenant subscriptions, for platform staff. */
-    plans: makePlanUseCases(makePlanCatalog(db)),
+    plans: makePlanUseCases(makePlanCatalog(db), makeModuleCatalog(db)),
     /** SA-01 onward: tenants as platform staff see them. */
     tenants: makeTenantUseCases(makeTenantAdmin(db)),
     /** SA-14: the module catalog and which modules each business has on. */

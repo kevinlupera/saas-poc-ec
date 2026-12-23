@@ -16,6 +16,8 @@ const reason = ref('')
 const notice = ref('')
 const invalid = ref('')
 const plansFailed = ref(false)
+// Bumped after a plan change: the modules section loads again, since the plan decides which modules are on.
+const modulesVersion = ref(0)
 const statusReason = ref('')
 // Its own request state: a 409 here means another staff member changed the status first.
 const statusAction = usePlatformAction('Otra persona del equipo ya cambió el estado de este negocio. Te mostramos el estado actual.')
@@ -61,6 +63,7 @@ async function changePlan() {
   if (!done) return
   notice.value = 'Plan actualizado. Los límites aplican desde ya.'
   reason.value = ''
+  modulesVersion.value++
   emit('changed')
   try {
     await load()
@@ -179,7 +182,7 @@ onMounted(async () => {
         </ul>
       </div>
 
-      <AdminTenantModules :tenant-id="props.tenantId" :can-manage="props.canManage" />
+      <AdminTenantModules :key="modulesVersion" :tenant-id="props.tenantId" :can-manage="props.canManage" />
 
       <div class="space-y-2">
         <h4 class="font-medium">Historial de suscripción</h4>
