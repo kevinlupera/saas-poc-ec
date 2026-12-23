@@ -44,20 +44,25 @@ CREATE TRIGGER platform_provider_event_no_truncate BEFORE TRUNCATE ON "platform_
 -- the table owner for this statement only, and forced again right after.
 ALTER TABLE "notification" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "notification_delivery" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
--- Pinned unless their last attempt was a clear refusal (a Resend 4xx other than 409, like a revoked key): those are
--- free to go through the providers staff turn on. A timeout, a 409, a 5xx or a lost connection may have delivered.
-UPDATE "notification" n SET "pinned_provider" = last."provider"
+-- Pinned when any attempt may have delivered (anything but a Resend 4xx other than 409, like a revoked key), as at
+-- runtime a pin is never cleared: to the provider of the latest such attempt. The others are free to go through the
+-- providers staff turn on.
+UPDATE "notification" n SET "pinned_provider" = maybe."provider"
 FROM (
-  SELECT DISTINCT ON (d."notification_id") d."notification_id", d."provider", d."error"
+  SELECT DISTINCT ON (d."notification_id") d."notification_id", d."provider"
   FROM "notification_delivery" d
+  WHERE d."outcome" = 'failed'
+    AND NOT (coalesce(d."error", '') ~ '^Resend rejected the email: HTTP 4[0-9][0-9]' AND coalesce(d."error", '') NOT LIKE '%HTTP 409%')
   ORDER BY d."notification_id", d."attempt" DESC, d."attempted_at" DESC
-) last
-WHERE last."notification_id" = n."id"
-  AND n."status" IN ('pending', 'processing') AND n."attempts" > 0
-  AND NOT (last."error" ~ '^Resend rejected the email: HTTP 4[0-9][0-9]' AND last."error" NOT LIKE '%HTTP 409%');--> statement-breakpoint
+) maybe
+WHERE maybe."notification_id" = n."id" AND n."status" IN ('pending', 'processing') AND n."attempts" > 0;--> statement-breakpoint
 -- A message an old worker may be sending right now: if that attempt never records its result, the next claim pins it
--- to the provider it was going through, the production mail config (Resend), as the new worker would have noted.
-UPDATE "notification" SET "sending_provider" = 'resend'
-WHERE "status" = 'processing' AND "pinned_provider" IS NULL;--> statement-breakpoint
+-- to the provider it was going through, as the new worker would have noted: its last provider, or on a first attempt
+-- the production mail config (Resend; a database that sends through SMTP sees such a message fail, not sent twice).
+UPDATE "notification" n SET "sending_provider" = coalesce(
+  (SELECT d."provider" FROM "notification_delivery" d WHERE d."notification_id" = n."id" ORDER BY d."attempt" DESC, d."attempted_at" DESC LIMIT 1),
+  'resend'
+)
+WHERE n."status" = 'processing' AND n."pinned_provider" IS NULL;--> statement-breakpoint
 ALTER TABLE "notification" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "notification_delivery" FORCE ROW LEVEL SECURITY;

@@ -55,7 +55,7 @@ function memoryQueue() {
       const m = messages.find((x) => x.tenantId === tenantId && x.id === id && x.status === 'processing' && x.attempts === attempt)
       if (!m) return false
       m.lockedUntil = new Date(now.getTime() + leaseMs)
-      if (sendingThrough) m.sendingThrough = sendingThrough
+      if (sendingThrough !== undefined) m.sendingThrough = sendingThrough
       return true
     },
     async recordAttempt(tenantId, id, attempt, deliveries, result) {
@@ -278,4 +278,29 @@ test('a worker that dies while sending leaves the message pinned to that provide
   const a = sender('resend:A')
   await worker([b], [a])
   assert.deepEqual([messages[0]!.pinnedProvider, b.sent.length, a.sent.length, messages[0]!.status], ['resend:A', 0, 1, 'sent'])
+})
+
+test('an uncertain delivery through a provider without idempotency (SMTP) is not retried: a retry would be a second copy', async () => {
+  const { queue, messages } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:smtp-uncertain'))
+  let calls = 0
+  const smtp: NotificationSender = { provider: 'smtp:B', idempotent: false, send: async () => (calls++, Promise.reject(new DeliveryUncertainError('cut after DATA'))) }
+  const other = sender('resend:A')
+  const summary = await makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [smtp, other] }, retry: policy, now: () => NOW })()
+  assert.deepEqual([summary, calls, other.sent.length, messages[0]!.status], [{ sent: 0, retrying: 0, failed: 1 }, 1, 0, 'failed'])
+})
+
+test('a clear refusal clears the provider being tried, so a worker dying after it does not pin the message there', async () => {
+  const { queue, messages } = memoryQueue()
+  await makeEnqueueNotification(queue)('t1', reminder('appt-9:clear-then-die'))
+  let clock = NOW
+  const refusing = sender('resend:A', 'HTTP 401')
+  const dying: NotificationSender = { provider: 'smtp:B', send: async () => new Promise(() => {}) }
+  makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [refusing, dying] }, retry: policy, leaseMs: 60_000, now: () => clock })().catch(() => {})
+  await new Promise((r) => setTimeout(r, 10))
+  clock = new Date(NOW.getTime() + 2 * 60_000)
+  const b = sender('smtp:B')
+  await makeProcessNotifications({ queue, tenants: tenants('t1'), senders: { email: [sender('resend:A', 'HTTP 401'), b] }, retry: policy, leaseMs: 60_000, now: () => clock })()
+  // It died while B was sending: pinned to B (which may have sent), never to A, which refused.
+  assert.deepEqual([messages[0]!.pinnedProvider, b.sent.length], ['smtp:B', 1])
 })

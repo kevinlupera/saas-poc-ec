@@ -14,7 +14,8 @@ has no idempotency (D7). The worker in core still supports a chain; D6 and D7 de
 When any is enabled, `createNotifications` uses the enabled ones in their order instead of the API mail config, read at
 the start of each run. Enabling a second provider is an explicit opt-in to a fallback: it is used only when the first
 fails clearly (never after `DeliveryUncertainError`), and it brings back D6 and D7 for that chain, including the case
-where a message is sent twice. SMTP counts as uncertain only when the connection drops or times out after the
+where a message is sent twice. SMTP has no idempotency key, so an uncertain SMTP delivery is not retried at all: the message ends `failed`
+(not confirmed) rather than risk a second copy, also with SMTP as the only provider. SMTP counts as uncertain only when the connection drops or times out after the
 server took the message (a 2xx or 3xx answer to DATA, `smtpMayHaveDelivered`); a server refusal or any failure before that is a
 clear failure. An uncertain delivery pins the message to that provider (`notification.pinned_provider`, the
 provider's `<kind>:<id>:<credentials version>` name): later attempts go to it alone, even if staff reorder or turn
@@ -23,9 +24,9 @@ Changing a provider's credentials or server settings (not the sender address) ch
 messages never go to the new account or server: like a provider whose credentials cannot be read, it gets no substitute, and the message fails after its
 retries rather than arrive twice. The worker also notes the provider it is about to try (`notification.sending_provider`, cleared when the attempt is
 recorded): if the worker dies mid-send, the next claim pins the message to that provider, so a crash never moves a
-message to another one either. Messages already being retried when this shipped were pinned to their last
-provider unless that attempt was a clear refusal (a Resend 4xx other than 409), and messages being sent at that
-moment were marked as sending through Resend. The server's own mail config is pinned by name only (`resend` or `smtp`):
+message to another one either. Messages already being retried when this shipped were pinned to the provider of
+their latest attempt that may have delivered (anything but a Resend 4xx other than 409), and messages being sent at
+that moment were marked as sending through their last provider, or Resend on a first attempt. The server's own mail config is pinned by name only (`resend` or `smtp`):
 while messages are pinned to it, change `NITRO_RESEND_API_KEY` only to a key of the same Resend account. When the
 provider list cannot be read, the run sends nothing and the queue waits for the next one. With one provider enabled, or none, the guarantee above holds.
 

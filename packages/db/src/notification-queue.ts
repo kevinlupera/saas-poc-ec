@@ -122,11 +122,11 @@ export function createNotificationQueue(db: Db) {
      * Extends the lease of attempt `attempt`; false when another run reclaimed the message. The row lock
      * of this update serializes it with a concurrent reclaim, so exactly one of them wins.
      */
-    renewLease: (tenantId: string, id: string, attempt: number, { now, leaseMs, sendingThrough }: { now: Date; leaseMs: number; sendingThrough?: string }) =>
+    renewLease: (tenantId: string, id: string, attempt: number, { now, leaseMs, sendingThrough }: { now: Date; leaseMs: number; sendingThrough?: string | null }) =>
       withTenant(db, tenantId, async (tx) => {
         const renewed = await tx
           .update(notification)
-          .set({ lockedUntil: new Date(now.getTime() + leaseMs), updatedAt: now, ...(sendingThrough ? { sendingProvider: sendingThrough } : {}) })
+          .set({ lockedUntil: new Date(now.getTime() + leaseMs), updatedAt: now, ...(sendingThrough !== undefined ? { sendingProvider: sendingThrough } : {}) })
           .where(and(eq(notification.id, id), eq(notification.status, 'processing'), eq(notification.attempts, attempt)))
           .returning({ id: notification.id })
         return renewed.length > 0

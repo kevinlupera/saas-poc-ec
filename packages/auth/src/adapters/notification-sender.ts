@@ -8,12 +8,13 @@ import { createNotificationQueue, createTenantDirectory, type Db } from '@saas/d
 import { resendSender, smtpSender, type SendEmail } from './email.ts'
 
 /** Adapts an email transport to the NotificationSender port; `provider` is the name in the delivery log. */
-export function emailNotificationSender(provider: string, send: SendEmail): NotificationSender {
-  return { provider, send: ({ to, subject, text, html }, options) => send({ to, subject, text, html }, options) }
+export function emailNotificationSender(provider: string, send: SendEmail, { idempotent = true }: { idempotent?: boolean } = {}): NotificationSender {
+  return { provider, idempotent, send: ({ to, subject, text, html }, options) => send({ to, subject, text, html }, options) }
 }
 
 export const resendNotificationSender = (config: Parameters<typeof resendSender>[0]) => emailNotificationSender('resend', resendSender(config))
-export const smtpNotificationSender = (config: Parameters<typeof smtpSender>[0]) => emailNotificationSender('smtp', smtpSender(config))
+/** SMTP has no idempotency key: an uncertain delivery through it is never retried. */
+export const smtpNotificationSender = (config: Parameters<typeof smtpSender>[0]) => emailNotificationSender('smtp', smtpSender(config), { idempotent: false })
 
 /** The mail provider of the API config (`cfg.mail` in the composition root). */
 export type MailConfig =

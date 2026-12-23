@@ -10,24 +10,24 @@ const TEST_LIMIT_MS = 20_000
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1'])
 
 /**
- * An email sender for a global provider (SA-17): Resend or SMTP with its stored settings and credentials. Its name in
- * the delivery log is the kind, the provider's id and its credentials version: stable across renames and reorders, as a
- * message pinned to a provider (an uncertain delivery) must find the same one, and different once its account or
- * server changes, where a retry could send a second copy. SMTP to anything but this machine uses TLS when the server offers it.
- */
-/**
  * A whole SMTP send's limit in the queue: well under the worker's 5-minute lease, as staff can point a provider at any
  * server, and one that answers slowly line by line would otherwise never trip nodemailer's idle timeout (D8).
  */
 export const QUEUE_SEND_DEADLINE_MS = 90_000
 
+/**
+ * An email sender for a global provider (SA-17): Resend or SMTP with its stored settings and credentials. Its name in
+ * the delivery log is the kind, the provider's id and its credentials version: stable across renames and reorders, as a
+ * message pinned to a provider (an uncertain delivery) must find the same one, and different once its account or
+ * server changes, where a retry could send a second copy. SMTP to anything but this machine uses TLS when the server offers it.
+ */
 export function providerEmailSender(p: ProviderWithSecrets, { timeoutMs, deadlineMs = QUEUE_SEND_DEADLINE_MS }: { timeoutMs?: number; deadlineMs?: number } = {}): NotificationSender {
   const provider = `${p.kind}:${p.id}:${p.credentialsVersion}`
   if (p.kind === 'resend') return emailNotificationSender(provider, resendSender({ apiKey: p.secrets.apiKey!, from: p.settings.from!, timeoutMs }))
   if (p.kind === 'smtp') {
     const auth = p.secrets.user && p.secrets.password ? { user: p.secrets.user, pass: p.secrets.password } : undefined
     const plaintext = !auth && LOCAL_HOSTS.has(p.settings.host!)
-    return emailNotificationSender(provider, smtpSender({ host: p.settings.host!, port: Number(p.settings.port), from: p.settings.from!, auth, plaintext, timeoutMs, deadlineMs }))
+    return emailNotificationSender(provider, smtpSender({ host: p.settings.host!, port: Number(p.settings.port), from: p.settings.from!, auth, plaintext, timeoutMs, deadlineMs }), { idempotent: false })
   }
   throw new Error(`Not an email provider: ${p.kind}`)
 }

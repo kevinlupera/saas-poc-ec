@@ -82,8 +82,14 @@ export const makeProcessNotifications = ({
         const reason = error instanceof Error ? error.message : String(error)
         deliveries.push({ provider: sender.provider, outcome: 'failed', error: reason.slice(0, MAX_ERROR_LENGTH), at: now() })
         if (error instanceof DeliveryUncertainError) {
+          // Without idempotency a retry would be a second copy: the message ends here, not confirmed.
+          if (sender.idempotent === false) return { deliveries, result: { status: 'failed' } }
           pinProvider = sender.provider
           break
+        }
+        // A clear refusal: this provider did not send it, so a worker dying now must not pin the message to it.
+        if (!(await queue.renewLease(message.tenantId, message.id, message.attempts, { now: now(), leaseMs, sendingThrough: null }))) {
+          return { deliveries, result: 'lease_lost' }
         }
       }
     }
