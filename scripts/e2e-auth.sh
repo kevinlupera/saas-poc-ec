@@ -53,6 +53,24 @@ expect "session survives the foreign request" "$E" "$(session "$C" | field "d['u
 expect "sign-out" 200 "$(post sign-out '{}' "$O" "$C" | status)"
 expect "no session after sign-out" None "$(session "$C" | field "d")"
 
+# Password reset: the emailed link lands on the web page with a one-time token.
+reset_req(){ post request-password-reset "{\"email\":\"$1\",\"redirectTo\":\"$WEB/restablecer-contrasena\"}"; }
+expect "reset request accepted" 200 "$(reset_req "$E" | status)"
+expect "unknown email: same answer" 200 "$(reset_req "nobody$S@t.co" | status)"
+sleep 1; expect "unknown email: no mail" 0 "$(mail_count "nobody$S@t.co")"
+RLINK=$(mail_reset_link "$E") || RLINK=''
+expect "reset mail sent" 1 "$([ -n "$RLINK" ] && echo 1 || echo 0)"
+R=$(curl -s -m 30 -i "$RLINK")
+TOKEN=$(echo "$R" | grep -i '^location:' | python3 -c "import sys,urllib.parse;print(urllib.parse.parse_qs(urllib.parse.urlparse(sys.stdin.read().split(':',1)[1].strip()).query).get('token',[''])[0])")
+expect "reset link redirects to the web reset page with a token" 1 "$(echo "$R" | grep -ic "^location: $WEB/restablecer-contrasena?token=")"
+C=$(signin "$E" password1234 | cookies)
+R=$(post reset-password "{\"newPassword\":\"newpassword123\",\"token\":\"$TOKEN\"}"); [ "$(echo "$R" | status)" = 200 ] || echo "$R" | tail -1; expect "reset with the token" 200 "$(echo "$R" | status)"
+expect "reset signs out existing sessions" None "$(session "$C" | field "d")"
+expect "old password stops working" 401 "$(signin "$E" password1234 | status)"
+expect "new password works" 200 "$(signin "$E" newpassword123 | status)"
+R=$(post reset-password "{\"newPassword\":\"another12345\",\"token\":\"$TOKEN\"}")
+expect "a reset token works once" "400 INVALID_TOKEN" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+
 R=$(post sign-in/social "{\"provider\":\"google\",\"callbackURL\":\"http://evil.example/x\"}")
 expect "foreign callback URL rejected" 403 "$(echo "$R" | status)"
 R=$(post sign-in/social "{\"provider\":\"google\",\"callbackURL\":\"$WEB/auth/complete\",\"errorCallbackURL\":\"$WEB/login?error=oauth\"}")

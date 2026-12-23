@@ -37,7 +37,9 @@ expect "anonymous authorize goes to the web /login with a signed query" "$WEB/lo
 SQ=${ANON#*\?}
 SIGNIN=$(curl -s -m 30 -X POST $B/api/auth/sign-in/email -H "$J" -H "$O" -d "{\"email\":\"p$S@t.co\",\"password\":\"password1234\",\"oauth_query\":\"$SQ\"}")
 expect "email sign-in resumes the authorization at consent" "True $WEB/consent" "$(echo "$SIGNIN" | json "str(d.get('redirect'))+' '+d.get('url','').split('?')[0]")"
-expect "tampered signed query is rejected" 400 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST $B/api/auth/sign-in/email -H "$J" -H "$O" -d "{\"email\":\"p$S@t.co\",\"password\":\"password1234\",\"oauth_query\":\"${SQ/scope=openid/scope=email}\"}")"
+# Body built outside "$(...)": macOS bash 3.2 brace-expands a JSON with commas nested in quoted command substitution.
+TAMPERED="{\"email\":\"p$S@t.co\",\"password\":\"password1234\",\"oauth_query\":\"${SQ/scope=openid/scope=email}\"}"
+expect "tampered signed query is rejected" 400 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST $B/api/auth/sign-in/email -H "$J" -H "$O" -d "$TAMPERED")"
 R=$(curl -s -m 30 -X POST $B/api/auth/oauth2/consent -H "$J" -H "$O" -H "cookie: $C" -d "{\"accept\":true,\"oauth_query\":\"$Q\"}")
 CODE=$(echo "$R" | json "d.get('url','')" | python3 -c "import urllib.parse,sys;print(urllib.parse.parse_qs(urllib.parse.urlparse(sys.stdin.read().strip()).query).get('code',[''])[0])")
 T=$(curl -s -m 30 -X POST $B/api/auth/oauth2/token -H 'content-type: application/x-www-form-urlencoded' --data-urlencode grant_type=authorization_code --data-urlencode code=$CODE --data-urlencode code_verifier=$V --data-urlencode redirect_uri=$RED --data-urlencode client_id=$CID --data-urlencode resource=$RES)

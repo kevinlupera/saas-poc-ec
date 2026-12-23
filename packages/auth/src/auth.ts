@@ -5,16 +5,26 @@ import { fetchClientMetadataResource } from '@better-auth/cimd/node'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { i18n, locales } from '@better-auth/i18n'
 import { mcp } from '@better-auth/mcp'
-import { authorizeAction } from '@saas/core'
-import { findFirstTenantId, findMemberRole, markDynamicClient, type Db } from '@saas/db'
+import { authorizeAction, BUILT_IN_MODULES, makeModuleUseCases, ModuleDisabledError } from '@saas/core'
+import { findFirstTenantId, findMemberRole, isTenantSuspended, makeModuleCatalog, markDynamicClient, revokePasswordResetTokens, type Db } from '@saas/db'
 import { betterAuth } from 'better-auth'
-import { APIError, createAuthMiddleware } from 'better-auth/api'
-import { admin, jwt, openAPI, organization } from 'better-auth/plugins'
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
+import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugins'
 import { agentPrincipal } from './adapters/agent-principal.ts'
 import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
 import type { EmailMessage, SendEmail } from './adapters/email.ts'
+import {
+  adminEndpointAllowed,
+  enrolledUser,
+  ownRoleChange,
+  roleChangeTarget,
+  staffSessionAllowed,
+  staffVerifiedSecondFactor,
+  twoFactorFlagWrite,
+} from './adapters/platform-staff.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
 import { createAccessControl } from 'better-auth/plugins/access'
+import { adminAc as platformAdminAc, defaultStatements as platformStatements } from 'better-auth/plugins/admin/access'
 import { adminAc, defaultStatements, ownerAc } from 'better-auth/plugins/organization/access'
 
 export interface AuthConfig {
@@ -74,6 +84,16 @@ export function verificationEmail(to: string, link: string) {
   }
 }
 
+/** Password reset (also how a Google-only account, staff included, creates its first password). */
+export function resetPasswordEmail(to: string, link: string) {
+  return {
+    to,
+    subject: 'Restablece tu contraseña de CitasSaaS',
+    text: `Para crear una nueva contraseña de CitasSaaS, abre este enlace (vence en 1 hora):\n\n${link}\n\nSi no lo pediste, ignora este mensaje: tu contraseña no cambia.`,
+    html: `<p>Para crear una nueva contraseña de CitasSaaS, abre este enlace (vence en 1 hora).</p><p><a href="${escapeHtml(link)}">Restablecer mi contraseña</a></p><p>Si no lo pediste, ignora este mensaje: tu contraseña no cambia.</p>`,
+  }
+}
+
 /** Sent instead of a verification email when someone signs up with an address that already has an account. */
 export function existingAccountEmail(to: string, webOrigin: string) {
   const link = `${webOrigin}/login`
@@ -98,6 +118,21 @@ const roles = {
 
 export const API_KEY_CONFIG = 'org-keys'
 
+// Platform staff (`user.role`, admin plugin). Names match PLATFORM_ROLES in @saas/core, where their
+// platform rights live; here they only get Better Auth's own `/admin/*` rights.
+// ponytail: superadmin cannot impersonate; add `impersonate` when support needs it.
+const platformAc = createAccessControl(platformStatements)
+const noAdminRights = platformAc.newRole({ user: [], session: [] })
+const platformRoles = {
+  user: noAdminRights,
+  superadmin: platformAc.newRole({
+    user: platformAdminAc.statements.user.filter((a) => a !== 'impersonate'),
+    session: platformAdminAc.statements.session,
+  }),
+  soporte: noAdminRights,
+  finanzas: noAdminRights,
+}
+
 /**
  * Dynamic registration: unknown metadata is dropped, then our extra checks run before Better Auth's
  * own (RFC 7591 error codes). The body is cleaned in place: Better Auth merges a hook's returned
@@ -121,6 +156,7 @@ function logRegistration(returned: unknown, headers: Headers | undefined, ipHead
 }
 
 export function createAuth(config: AuthConfig) {
+  const modules = makeModuleUseCases(makeModuleCatalog(config.db))
   // Awaited: Lambda freezes once the response is sent, so a detached send can be lost.
   // A failed send is logged, not thrown, so the response never reveals whether mail went out.
   // Log the failure kind only: never the URL, token or recipient.
@@ -140,6 +176,17 @@ export function createAuth(config: AuthConfig) {
       // Account enumeration: a new sign-up waits for its verification email, so a sign-up with an
       // existing address waits for one email too and both take the same time.
       onExistingUserSignUp: ({ user }) => send(existingAccountEmail(user.email, config.webOrigin)),
+      // Unknown emails get the same answer and no mail (Better Auth). The link goes through the API, which
+      // checks the token and redirects to the web page (`redirectTo`, a trusted origin) with it.
+      // A reset also creates the password of an account that has none (Google only).
+      sendResetPassword: ({ user, url }) => send(resetPasswordEmail(user.email, url)),
+      // Someone who needed a reset may have lost control of the account: end every session.
+      revokeSessionsOnPasswordReset: true,
+      // And every other unused link (several resets, or owner invitations sent again, SA-05): only one sets it.
+      onPasswordReset: ({ user }) =>
+        revokePasswordResetTokens(config.db, user.id).catch((error: unknown) => {
+          console.error(JSON.stringify({ level: 'error', msg: 'revoking password links failed', error: error instanceof Error ? error.name : 'unknown' }))
+        }),
     },
     emailVerification: {
       sendOnSignUp: true,
@@ -159,11 +206,58 @@ export function createAuth(config: AuthConfig) {
     advanced: { ipAddress: { ipAddressHeaders: [config.clientIpHeader] } },
     hooks: {
       // A hook's return value replaces the endpoint's response: these must resolve to undefined.
-      before: createAuthMiddleware((ctx) => {
+      before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
-        return Promise.resolve()
+        // A suspended business gets no new API key (SA-03), nor one whose plan lacks the `api-access` module
+        // (SA-14): the same rules as POST /api/tenants/{id}/api-keys. Postgres refuses a suspended tenant's insert
+        // anyway (`apikey_tenant_writable_check`); this answers 423 instead of a 500. Only for a member of that
+        // business: anyone else gets Better Auth's own refusal, so neither is readable from outside.
+        if (ctx.path === '/api-key/create') {
+          // Coerced the way Better Auth's own body schema does (`z.coerce.string()`), so no other shape skips the checks.
+          const rawOrganizationId = (ctx.body as { organizationId?: unknown } | undefined)?.organizationId
+          const organizationId = rawOrganizationId === undefined || rawOrganizationId === null ? undefined : String(rawOrganizationId)
+          const userId = typeof organizationId === 'string' ? (await getSessionFromCtx(ctx))?.user.id : undefined
+          if (typeof organizationId === 'string' && userId && (await findMemberRole(config.db, userId, organizationId))) {
+            if (await isTenantSuspended(config.db, organizationId)) {
+              throw new APIError('LOCKED', { code: 'tenant_suspended', message: 'The business is suspended: its data is read-only' })
+            }
+            await modules.requireEnabled(organizationId, BUILT_IN_MODULES.apiAccess).catch((e: unknown) => {
+              if (!(e instanceof ModuleDisabledError)) throw e
+              throw new APIError('FORBIDDEN', { code: e.code, module: e.module, message: e.message })
+            })
+          }
+        }
+        if (!ctx.path.startsWith('/admin/')) return
+        const user = (await getSessionFromCtx(ctx))?.user
+        // Same answer for no session, non-staff and staff without 2FA.
+        if (!adminEndpointAllowed(user)) throw new APIError('FORBIDDEN')
+        if (ownRoleChange(ctx.path, ctx.body, user?.id)) {
+          throw new APIError('BAD_REQUEST', { code: 'CANNOT_CHANGE_OWN_ROLE', message: 'You cannot change your own role' })
+        }
+        if (twoFactorFlagWrite(ctx.path, ctx.body)) {
+          throw new APIError('BAD_REQUEST', { code: 'TWO_FACTOR_FLAG_READ_ONLY', message: 'twoFactorEnabled can only change through two-factor enrollment' })
+        }
       }),
       after: createAuthMiddleware(async (ctx) => {
+        // Staff never keep a trusted device (it would skip TOTP for 30 days); a role change also drops
+        // the ones its user trusted before becoming staff. Relies on Better Auth's storage of trusted
+        // devices (verification rows `trust-device-*` whose value is the user id, better-auth 1.7):
+        // `e2e:admin` ("staff trusted device still asks for 2FA") fails if an upgrade changes it.
+        const forgetTrustedDevices = (userId: string) =>
+          ctx.context.adapter.deleteMany({
+            model: 'verification',
+            where: [
+              { field: 'value', value: userId },
+              { field: 'identifier', operator: 'starts_with', value: 'trust-device-' },
+            ],
+          })
+        const target = roleChangeTarget(ctx.path, ctx.body, ctx.context.returned)
+        if (target) {
+          await ctx.context.internalAdapter.deleteUserSessions(target)
+          await forgetTrustedDevices(target)
+        }
+        const verifiedStaff = staffVerifiedSecondFactor(ctx.path, ctx.context.returned)
+        if (verifiedStaff) await forgetTrustedDevices(verifiedStaff)
         if (ctx.path !== '/oauth2/register') return
         logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
         const clientId = (ctx.context.returned as { client_id?: unknown } | undefined)?.client_id
@@ -172,19 +266,34 @@ export function createAuth(config: AuthConfig) {
       }),
     },
     databaseHooks: {
+      user: {
+        update: {
+          after: async (user, ctx) => {
+            const id = enrolledUser(ctx?.path, user)
+            if (id) await ctx?.context.internalAdapter.deleteUserSessions(id)
+          },
+        },
+      },
       session: {
         create: {
           // Every session starts in the user's first tenant, so a tenant is active before any client code runs.
-          before: async (session) => ({
-            data: { ...session, activeOrganizationId: await findFirstTenantId(config.db, session.userId) },
-          }),
+          before: async (session, ctx) => {
+            const user = await ctx?.context.internalAdapter.findUserById(session.userId)
+            // false aborts the sign-in (see `staffSessionAllowed`); so does an unknown user (no endpoint context).
+            if (!staffSessionAllowed(user, ctx?.path)) return false
+            return { data: { ...session, activeOrganizationId: await findFirstTenantId(config.db, session.userId) } }
+          },
         },
       },
     },
     plugins: [
       jwt(),
-      organization({ ac, roles }),
-      admin(),
+      // No business is deleted from the client: deleting it would drop its suspension (tenant_account cascades) while its
+      // data and API keys stay. Removing a business is a platform action, not an owner's.
+      organization({ ac, roles, disableOrganizationDeletion: true }),
+      admin({ ac: platformAc, roles: platformRoles, adminRoles: ['superadmin'], defaultRole: 'user' }),
+      // TOTP. `twoFactorEnabled` turns true only after the first code is verified.
+      twoFactor({ issuer: 'CitasSaaS' }),
       // Keys belong to a tenant (organization); their scopes live in `permissions.saas`.
       apiKey([{ configId: API_KEY_CONFIG, defaultPrefix: 'org_', references: 'organization' }]),
       agentAuth({

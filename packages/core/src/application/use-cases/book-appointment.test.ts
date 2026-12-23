@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ExistingAppointment, LocalBlock } from '../../domain/availability.ts'
 import { localToUtc } from '../../domain/time.ts'
+import { PlanLimitReachedError } from '../../domain/plan.ts'
+import { TenantSuspendedError } from '../../domain/tenant.ts'
 import { ForbiddenError } from '../errors.ts'
 import type { BookingContext, BookingRepository, NewAppointment } from '../ports/out/booking-repository.ts'
 import {
@@ -20,17 +22,18 @@ const at = (time: string, date = MON) => localToUtc({ date, time }, ZONE)
 const local = (d: Date) => d.toLocaleTimeString('en-GB', { timeZone: ZONE, hour: '2-digit', minute: '2-digit' })
 const week = (...blocks: LocalBlock[]) => Array.from({ length: 7 }, () => blocks)
 
-function context(over: { appointments?: ExistingAppointment[]; userId?: string | null; bufferAfterMin?: number; hours?: LocalBlock[] } = {}): BookingContext {
+function context(over: { appointments?: ExistingAppointment[]; userId?: string | null; bufferAfterMin?: number; hours?: LocalBlock[]; suspended?: boolean } = {}): BookingContext {
   const hours = week(...(over.hours ?? [{ start: '09:00', end: '12:00' }]))
   return {
     location: { id: 'loc-1', timeZone: ZONE, hours },
     professional: { id: 'pro-1', userId: over.userId === undefined ? 'user-pro' : over.userId, hours, appointments: over.appointments ?? [] },
     service: { id: 'svc-1', durationMin: 30, bufferBeforeMin: 0, bufferAfterMin: over.bufferAfterMin ?? 0 },
+    suspended: over.suspended ?? false,
   }
 }
 
 /** In-memory repository: `contexts` are returned in order (last one repeats), `taken` answers the insert. */
-function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', opts: { taken?: boolean } = {}) {
+function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', opts: { taken?: boolean; planLimit?: boolean; suspended?: boolean } = {}) {
   const inserted: NewAppointment[] = []
   let loads = 0
   const bookings: BookingRepository = {
@@ -41,6 +44,8 @@ function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', op
     },
     insert: async (row) => {
       inserted.push(row)
+      if (opts.suspended) return 'suspended'
+      if (opts.planLimit) return 'plan_limit'
       return opts.taken ? 'taken' : { id: 'apt-1', status: 'confirmed', startsAt: row.startsAt, endsAt: row.endsAt }
     },
   }
@@ -118,6 +123,30 @@ test('losing the race: slot taken, with the nearest alternatives from a fresh re
   assert.equal(err.message, 'That time was just taken')
   assert.deepEqual(err.alternatives.map((a) => local(a.startsAt)), ['09:30', '10:30', '11:00'])
   assert.deepEqual(err.alternatives[0], { startsAt: at('09:30'), endsAt: at('10:00') })
+})
+
+test('a full monthly plan limit: plan_limit_reached, after the slot re-check, with nothing booked', async () => {
+  const { book, inserted } = setup([context()], { planLimit: true })
+  const err = await book(input('10:00')).catch((e: unknown) => e)
+  assert.ok(err instanceof PlanLimitReachedError)
+  assert.equal(err.code, 'plan_limit_reached')
+  assert.equal(err.limit, 'maxBookingsPerMonth')
+  assert.equal(inserted.length, 1)
+})
+
+test('a suspended tenant: tenant_suspended, nothing booked', async () => {
+  const { book } = setup([context()], { suspended: true })
+  const err = await book(input('10:00')).catch((e: unknown) => e)
+  assert.ok(err instanceof TenantSuspendedError)
+  assert.equal(err.code, 'tenant_suspended')
+})
+
+test('a suspended tenant asking for a taken time: tenant_suspended, not slot_taken with alternatives', async () => {
+  const taken: ExistingAppointment = { start: at('10:00'), end: at('10:30'), status: 'confirmed', bufferBeforeMin: 0, bufferAfterMin: 0 }
+  const { book, inserted } = setup([context({ appointments: [taken], suspended: true })])
+  const err = await book(input('10:00')).catch((e: unknown) => e)
+  assert.ok(err instanceof TenantSuspendedError)
+  assert.equal(inserted.length, 0)
 })
 
 test('nothing nearby: still taken, with an empty list', async () => {

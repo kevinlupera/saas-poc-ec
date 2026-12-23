@@ -9,6 +9,7 @@
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "typecheck": "nuxt typecheck",
+    "test": "node --test tests/templates.test.mjs",
     "test:theme": "node --test tests/theme-init.test.mjs",
     "test:auth": "node --test tests/auth-client.test.mjs",
     "test:e2e": "pnpm build && playwright test",

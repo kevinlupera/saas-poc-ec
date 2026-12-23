@@ -13,6 +13,8 @@ export interface BookingContext {
     appointments: readonly ExistingAppointment[]
   }
   service: { id: string; durationMin: number; bufferBeforeMin: number; bufferAfterMin: number }
+  /** Staff suspended the tenant (SA-03): it can book nothing, so no slot is offered as an alternative either. */
+  suspended: boolean
 }
 
 export type BookingContextLookup = ({ found: true } & BookingContext) | { found: false; missing: 'professional' | 'service' }
@@ -46,6 +48,8 @@ export interface BookingRepository {
   /**
    * In ONE transaction: cancels the professional's overlapping expired holds (recording why), then creates the
    * appointment, confirmed. `'taken'` when another occupying appointment already holds any of that time.
+   * `'plan_limit'` when the tenant's plan allows no more appointments this month (SA-07). `'suspended'` when staff
+   * suspended the tenant (SA-03): its data is read-only.
    */
-  insert(appointment: NewAppointment): Promise<StoredAppointment | 'taken'>
+  insert(appointment: NewAppointment): Promise<StoredAppointment | 'taken' | 'plan_limit' | 'suspended'>
 }

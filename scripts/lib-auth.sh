@@ -18,6 +18,19 @@ for _ in range(50):
 sys.exit(1)
 PY
 }
+# Password reset link of the newest mail to $1 (waits ~10s).
+mail_reset_link(){ python3 - "$MAILPIT" "$1" <<'PY'
+import json, re, sys, time, urllib.parse, urllib.request
+base, to = sys.argv[1:]
+get = lambda path: json.load(urllib.request.urlopen(base + path, timeout=10))
+for _ in range(50):
+    for m in get('/api/v1/search?query=' + urllib.parse.quote(f'to:"{to}"'))['messages']:
+        link = re.search(r'https?://\S+/reset-password/\S+', get('/api/v1/message/' + m['ID'])['Text'])
+        if link: print(link.group(0)); sys.exit(0)
+    time.sleep(0.2)
+sys.exit(1)
+PY
+}
 mail_count(){ python3 -c "import json,sys,urllib.parse,urllib.request;print(json.load(urllib.request.urlopen(sys.argv[1]+'/api/v1/search?query='+urllib.parse.quote('to:\"%s\"'%sys.argv[2]),timeout=10))['messages_count'])" "$MAILPIT" "$1"; }
 # Mails to $1 whose subject contains $2 (waits ~10s for at least one).
 mail_count_subject(){ python3 - "$MAILPIT" "$1" "$2" <<'PY2'

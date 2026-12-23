@@ -6,6 +6,18 @@ export type PlatformRole = (typeof PLATFORM_ROLES)[number]
 
 export const PLATFORM_ACTIONS = [
   'platform:tenants:read',
+  /** Change a tenant's platform state: its plan (SA-07), and later its status. */
+  'platform:tenants:manage',
+  /** Create plans and publish new versions of them (SA-07). Every staff member can read plans with `tenants:read`. */
+  'platform:plans:manage',
+  /** Add modules to the catalog and move them between general, beta and disabled (SA-14). Every staff member reads them. */
+  'platform:modules:manage',
+  /** Create vertical templates and publish new versions of them (SA-13). Every staff member reads them. */
+  'platform:templates:manage',
+  /** Change the platform's default messages to clients (SA-15). Every staff member reads them. */
+  'platform:messages:manage',
+  /** Configure the global providers (email, WhatsApp, SMS, storage), their credentials and order, and test them (SA-17). Every staff member reads them, without secrets. */
+  'platform:providers:manage',
   'platform:staff:manage',
   'platform:payments:read',
   /** Full payment data. Soporte never gets it. */

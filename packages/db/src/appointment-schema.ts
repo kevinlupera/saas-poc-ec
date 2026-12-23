@@ -42,6 +42,8 @@ export const appointment = pgTable(
     // A hold always expires, so it can never block the agenda forever.
     check('appointment_hold_expiry_check', sql`${t.status} <> 'held' or ${t.holdExpiresAt} is not null`),
     check('appointment_created_by_check', sql`length(${t.createdBy}) > 0`),
+    // The monthly plan limit counts a tenant's appointments created since the start of the month (SA-07).
+    index('appointment_tenant_created_idx').on(t.tenantId, t.createdAt),
   ],
 )
 
