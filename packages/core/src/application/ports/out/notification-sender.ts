@@ -9,6 +9,11 @@ export interface SendOptions {
 export interface NotificationSender {
   /** Stable name stored in the delivery log, e.g. `resend`. */
   provider: string
+  /**
+   * Whether the provider drops a repeat of the same idempotency key (Resend does; SMTP does not). Without it, an
+   * uncertain delivery is not retried at all: a retry would be a second copy. Defaults to true.
+   */
+  idempotent?: boolean
   send(content: NotificationContent, options: SendOptions): Promise<void>
 }
 

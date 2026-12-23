@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02), suspension (SA-03).
+# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02), suspension (SA-03),
+# modules (SA-14), templates (SA-13), default messages (SA-15), trials (SA-08), assisted business creation (SA-05), global providers (SA-17).
 # Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
 # There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
 # owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
@@ -187,5 +188,111 @@ R=$(call PUT /api/platform/messages/reminder/fr "$SA" "$MSG"); expect "messages:
 R=$(call PUT /api/platform/messages/reminder/en "$SA" "$MSG"); expect "messages: superadmin changes one" "200 sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "d['updatedBy']")"
 R=$(call GET /api/platform/messages/reminder/en/history "$SUP"); expect "messages: audited, newest first" "200 Hi {cliente}, see you at {hora}. sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "d[0]['body']") $(echo "$R" | field "d[0]['actor']")"
 expect "messages: put back the seeded text" 200 "$(call PUT /api/platform/messages/reminder/en "$SA" "$ORIGINAL" | code)"
+
+# SA-08: free plan and trial. The owner is told 7, 3 and 1 days before the end; then the business moves to the free
+# plan or turns read-only, as the policy says. The job is run by hand here (POST /api/platform/trials/run).
+mk_org(){ curl -s -m 30 -X POST "$B/api/auth/organization/create" -H "$J" -H "$O" -H "cookie: $OWNER" -d "{\"name\":\"$1\",\"slug\":\"p$S-$1\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }
+TRIAL=$(mk_org trial); TRIAL2=$(mk_org trialblock)
+R=$(call GET /api/platform/trial-policy "$SUP"); expect "trial: soporte reads the seeded policy" "200 14 free Gratis" "$(echo "$R" | code) $(echo "$R" | field "d['days']") $(echo "$R" | field "d['onExpiry']") $(echo "$R" | field "d['freePlanName']")"
+FREE=$(echo "$R" | field "d['freePlanId']")
+SEEDED="{\"days\":14,\"onExpiry\":\"free\",\"freePlanId\":\"$FREE\"}"
+R=$(call PUT /api/platform/trial-policy "$SUP" "$SEEDED"); expect "trial: soporte cannot change the policy" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+ZERO_DAYS="{\"days\":0,\"onExpiry\":\"block\",\"freePlanId\":\"$FREE\"}"
+R=$(call PUT /api/platform/trial-policy "$SA" "$ZERO_DAYS"); expect "trial: days 1 to 90" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'days' in d['message']")"
+PAID_FREE="{\"days\":14,\"onExpiry\":\"free\",\"freePlanId\":\"$PLAN\"}"
+R=$(call PUT /api/platform/trial-policy "$SA" "$PAID_FREE"); expect "trial: the free plan must cost 0" "409 plan_not_free" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+START="{\"planId\":\"$PLAN\",\"reason\":\"demo\"}"
+R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SUP" "$START"); expect "trial: soporte cannot start one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SA" "$START"); expect "trial: superadmin starts a 14-day trial" "200 14" "$(echo "$R" | code) $(echo "$R" | field "round((__import__('datetime').datetime.fromisoformat(d['endsAt'].replace('Z','+00:00')) - __import__('datetime').datetime.now(__import__('datetime').timezone.utc)).total_seconds() / 86400)")"
+R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SA" "$START"); expect "trial: one per business" "409 trial_already_used" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call POST "/api/platform/tenants/$ORG/trial" "$SA" "$START"); expect "trial: never over a paid plan" "409 paid_plan" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call GET "/api/platform/tenants/$TRIAL" "$SUP"); expect "trial: the detail shows it" "trial True True" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['trial']['endsAt'] is not None") $(echo "$R" | field "d['trial']['used']")"
+# Two days left: the 3-day notice is due, once.
+$PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() + interval '2 days') WHERE organization_id = '$TRIAL'" > /dev/null
+R=$(call POST /api/platform/trials/run "$SUP"); expect "trial: soporte cannot run the job" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST /api/platform/trials/run "$SA"); expect "trial: superadmin runs the job, nothing fails" "200 0" "$(echo "$R" | code) $(echo "$R" | field "d['failed']")"
+call POST /api/platform/trials/run "$SA" > /dev/null
+expect "trial: the 3-day notice is queued once, to the owner" "1 owner$S@t.co" "$($PSQL -c "SELECT count(*) || ' ' || max(recipient) FROM notification WHERE tenant_id = '$TRIAL' AND idempotency_key LIKE 'trial:%:notice-3d'")"
+expect "trial: the notice says the days actually left" 1 "$($PSQL -c "SELECT count(*) FROM notification WHERE tenant_id = '$TRIAL' AND subject = 'Tu prueba de trial termina en 2 días'")"
+# Ended: moved to the free plan, with the job in its history.
+$PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() - interval '1 minute') WHERE organization_id = '$TRIAL'" > /dev/null
+call POST /api/platform/trials/run "$SA" > /dev/null
+R=$(call GET "/api/platform/tenants/$TRIAL" "$SUP"); expect "trial: ended on the free plan" "active gratis None True system:trials" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['plan']['code']") $(echo "$R" | field "d['trial']['endsAt']") $(echo "$R" | field "d['trial']['used']") $(echo "$R" | field "d['subscriptionHistory'][0]['actor']")"
+# With `block`, an ended trial turns read-only instead.
+BLOCK="{\"days\":7,\"onExpiry\":\"block\",\"freePlanId\":\"$FREE\"}"
+R=$(call PUT /api/platform/trial-policy "$SA" "$BLOCK"); expect "trial: policy set to block" 200 "$(echo "$R" | code)"
+expect "trial: second business on trial" 200 "$(call POST "/api/platform/tenants/$TRIAL2/trial" "$SA" "$START" | code)"
+$PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() - interval '1 minute') WHERE organization_id = '$TRIAL2'" > /dev/null
+call POST /api/platform/trials/run "$SA" > /dev/null
+R=$(call GET "/api/platform/tenants/$TRIAL2" "$SUP"); expect "trial: ended read-only on the free plan, audited" "suspended gratis system:trials" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['plan']['code']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
+expect "trial: put back the seeded policy" 200 "$(call PUT /api/platform/trial-policy "$SA" "$SEEDED" | code)"
+
+# SA-05: assisted business creation from a template and a plan; the new owner sets a password from the emailed link.
+biz(){ python3 -c "import json,sys;print(json.dumps(dict(name=sys.argv[1],slug=sys.argv[2],ownerEmail=sys.argv[3],ownerName='Dueña',templateKey=sys.argv[4],planId=sys.argv[5],trial=sys.argv[6]=='1',reason='vendido')))" "$@"; }
+NEW_OWNER="biz$S@t.co"
+BIZ=$(biz "Barbería $S" "biz-$S" "$NEW_OWNER" barberia "$PLAN" 0)
+R=$(call POST /api/platform/tenants "$SUP" "$BIZ"); expect "business: soporte cannot create one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST /api/platform/tenants "$SA" "$BIZ"); expect "business: superadmin creates it, the owner is new and emailed" "201 False sent" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']") $(echo "$R" | field "d['email']")"
+BIZ_ID=$(echo "$R" | field "d['tenantId']")
+R=$(call POST /api/platform/tenants "$SA" "$BIZ"); expect "business: the slug is unique" "409 slug_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+NO_TPL=$(biz X "biz2-$S" "x$S@t.co" "nope-$S" "$PLAN" 0)
+R=$(call POST /api/platform/tenants "$SA" "$NO_TPL"); expect "business: unknown template" 404 "$(echo "$R" | code)"
+BAD_EMAIL=$(biz X "biz2-$S" not-an-email barberia "$PLAN" 0)
+R=$(call POST /api/platform/tenants "$SA" "$BAD_EMAIL"); expect "business: a bad email is named" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'ownerEmail' in d['message']")"
+R=$(call GET "/api/platform/tenants/$BIZ_ID" "$SUP"); expect "business: type, plan and owner as chosen" "barberia e2e-$S biz$S@t.co owner active" "$(echo "$R" | field "d['vertical']") $(echo "$R" | field "d['plan']['code']") $(echo "$R" | field "d['staff'][0]['email']") $(echo "$R" | field "d['staff'][0]['role']") $(echo "$R" | field "d['status']")"
+expect "business: the template's services are in its catalog" True "$($PSQL -c "SELECT count(*) > 0 FROM service WHERE tenant_id = '$BIZ_ID'" | sed 's/t/True/;s/f/False/')"
+expect "business: it points to the template's current version" 1 "$($PSQL -c "SELECT count(*) FROM tenant_account a JOIN vertical_template t ON t.current_version_id = a.template_version_id WHERE a.organization_id = '$BIZ_ID'")"
+expect "business: the owner got the invitation" 1 "$(mail_count_subject "$NEW_OWNER" "está listo en CitasSaaS")"
+ILINK=$(mail_reset_link "$NEW_OWNER") || ILINK=''
+R=$(curl -s -m 30 -i "$ILINK")
+ITOKEN=$(echo "$R" | grep -i '^location:' | python3 -c "import sys,urllib.parse;print(urllib.parse.parse_qs(urllib.parse.urlparse(sys.stdin.read().split(':',1)[1].strip()).query).get('token',[''])[0])")
+expect "business: the link opens the web page to set the password" 1 "$(echo "$R" | grep -ic "^location: $WEB/restablecer-contrasena?token=")"
+SETPW="{\"newPassword\":\"ownerpass1234\",\"token\":\"$ITOKEN\"}"
+expect "business: the owner sets a password" 200 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/reset-password" -H "$J" -H "$O" -d "$SETPW")"
+SIGNIN="{\"email\":\"$NEW_OWNER\",\"password\":\"ownerpass1234\"}"
+expect "business: and signs in" 200 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/sign-in/email" -H "$J" -H "$O" -d "$SIGNIN")"
+expect "business: the used link no longer works" 400 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/reset-password" -H "$J" -H "$O" -d "$SETPW")"
+R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SUP"); expect "business: soporte cannot email the owner again" 403 "$(echo "$R" | code)"
+R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SA"); expect "business: emailed again, now to sign in" "200 True sent" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']") $(echo "$R" | field "d['email']")"
+expect "business: the email sent again does not say staff created it" 1 "$(mail_count_subject "$NEW_OWNER" "Tu acceso a")"
+R=$(call POST "/api/platform/tenants/nope-$S/owner-invitation" "$SA"); expect "business: unknown tenant" 404 "$(echo "$R" | code)"
+# An account nobody verified is not made owner; nothing is created.
+curl -s -m 30 -o /dev/null -X POST "$B/api/auth/sign-up/email" -H "$J" -H "$O" -d "{\"email\":\"unverified$S@t.co\",\"password\":\"password1234\",\"name\":\"x\"}"
+UNVERIFIED=$(biz "Otro $S" "biz5-$S" "unverified$S@t.co" barberia "$PLAN" 0)
+R=$(call POST /api/platform/tenants "$SA" "$UNVERIFIED"); expect "business: an unverified account is not made owner" "409 owner_unverified 0" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']") $($PSQL -c "SELECT count(*) FROM organization WHERE slug = 'biz5-$S'")"
+# An owner who already has an account, and a business that starts on trial.
+EXISTING=$(biz "Consultorio $S" "biz3-$S" "OWNER$S@t.co" consultorio "$PLAN" 1)
+R=$(call POST /api/platform/tenants "$SA" "$EXISTING"); expect "business: an existing account becomes owner" "201 True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']")"
+R=$(call GET "/api/platform/tenants/$(echo "$R" | field "d['tenantId']")" "$SUP"); expect "business: started on trial" "trial True owner$S@t.co" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['trial']['used']") $(echo "$R" | field "d['staff'][0]['email']")"
+
+# SA-17: global providers, credentials sealed, and a real test send (SMTP to Mailpit). Left disabled: no queue uses them.
+MAILPIT_PROVIDER="{\"kind\":\"smtp\",\"name\":\"Mailpit $S\",\"settings\":{\"host\":\"localhost\",\"port\":\"1025\",\"from\":\"pruebas@citas.test\"},\"secrets\":{},\"priority\":9,\"enabled\":false}"
+R=$(call POST /api/platform/providers "$SUP" "$MAILPIT_PROVIDER"); expect "providers: soporte cannot add one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST /api/platform/providers "$SA" "$MAILPIT_PROVIDER"); expect "providers: superadmin adds SMTP" "201 email" "$(echo "$R" | code) $(echo "$R" | field "d['channel']")"
+SMTP_ID=$(echo "$R" | field "d['id']")
+TEST_TO="{\"to\":\"provider$S@t.co\"}"
+R=$(call POST "/api/platform/providers/$SMTP_ID/test" "$SA" "$TEST_TO"); expect "providers: the test send goes through" "200 True" "$(echo "$R" | code) $(echo "$R" | field "d['ok']")"
+expect "providers: and arrives" 1 "$(mail_count_subject "provider$S@t.co" "Prueba de CitasSaaS")"
+R=$(call POST "/api/platform/providers/$SMTP_ID/test" "$SUP" "$TEST_TO"); expect "providers: soporte cannot test" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+SECRET="e2e-secret-$S-password"
+WITH_SECRET="{\"kind\":\"smtp\",\"name\":\"Auth $S\",\"settings\":{\"host\":\"localhost\",\"port\":\"1025\",\"from\":\"a@b.test\"},\"secrets\":{\"user\":\"mailer\",\"password\":\"$SECRET\"},\"priority\":9,\"enabled\":false}"
+R=$(call POST /api/platform/providers "$SA" "$WITH_SECRET"); expect "providers: credentials come back as a hint only, none of a password" "201 ••• False" "$(echo "$R" | code) $(echo "$R" | field "d['secretHints']['password']") $(echo "$R" | sed '$d' | python3 -c "import sys;print('$SECRET' in sys.stdin.read())")"
+AUTH_ID=$(echo "$R" | field "d['id']")
+expect "providers: stored sealed, never in clear" "0 1" "$($PSQL -c "SELECT count(*) FROM platform_provider WHERE secrets LIKE '%$SECRET%'") $($PSQL -c "SELECT count(*) FROM platform_provider WHERE id = '$AUTH_ID' AND secrets LIKE 'v1.%'")"
+R=$(call GET /api/platform/providers "$SUP"); expect "providers: soporte lists them, no credential in the answer" "200 False" "$(echo "$R" | code) $(echo "$R" | sed '$d' | python3 -c "import sys;print('$SECRET' in sys.stdin.read())")"
+KEEP="{\"kind\":\"smtp\",\"name\":\"Auth $S\",\"settings\":{\"host\":\"localhost\",\"port\":\"1025\",\"from\":\"a@b.test\"},\"priority\":8,\"enabled\":false}"
+R=$(call PUT "/api/platform/providers/$AUTH_ID" "$SA" "$KEEP"); expect "providers: a change without credentials keeps them" "200 8 •••" "$(echo "$R" | code) $(echo "$R" | field "d['priority']") $(echo "$R" | field "d['secretHints']['password']")"
+MOVE="{\"kind\":\"smtp\",\"name\":\"Auth $S\",\"settings\":{\"host\":\"evil.example\",\"port\":\"1025\",\"from\":\"a@b.test\"},\"priority\":8,\"enabled\":false}"
+R=$(call PUT "/api/platform/providers/$AUTH_ID" "$SA" "$MOVE"); expect "providers: another server without the credentials is refused, the stored ones stay put" "400 True localhost" "$(echo "$R" | code) $(echo "$R" | field "'secrets are required' in d['message']") $($PSQL -c "SELECT settings->>'host' FROM platform_provider WHERE id = '$AUTH_ID'")"
+R=$(call GET "/api/platform/providers/$AUTH_ID/history" "$SUP"); expect "providers: every change recorded" "200 2 sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "len(d)") $(echo "$R" | field "d[0]['actor']")"
+SMS="{\"kind\":\"twilio\",\"name\":\"SMS $S\",\"settings\":{\"accountSid\":\"AC123\",\"from\":\"+15005550006\"},\"secrets\":{\"authToken\":\"token-$S\"},\"priority\":9,\"enabled\":false}"
+SMS_ID=$(call POST /api/platform/providers "$SA" "$SMS" | field "d['id']")
+LOCAL_NUMBER='{"to":"0991234567"}'
+R=$(call POST "/api/platform/providers/$SMS_ID/test" "$SA" "$LOCAL_NUMBER"); expect "providers: an SMS test needs an international number" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'international' in d['message']")"
+S3="{\"kind\":\"s3\",\"name\":\"S3 $S\",\"settings\":{\"bucket\":\"b\",\"region\":\"us-east-1\"},\"secrets\":{\"accessKeyId\":\"AK\",\"secretAccessKey\":\"SK\"},\"priority\":9,\"enabled\":false}"
+S3_ID=$(call POST /api/platform/providers "$SA" "$S3" | field "d['id']")
+R=$(call POST "/api/platform/providers/$S3_ID/test" "$SA" "$TEST_TO"); expect "providers: storage has no test send yet" "409 not_testable" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+BAD="{\"kind\":\"resend\",\"name\":\"R\",\"settings\":{},\"secrets\":{\"apiKey\":\"re_x\"},\"priority\":1,\"enabled\":false}"
+R=$(call POST /api/platform/providers "$SA" "$BAD"); expect "providers: a missing field is named" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'settings.from' in d['message']")"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

@@ -82,7 +82,7 @@ before(async () => {
   await catalog.assignPlan(alpha, p.id, { actorId: 's', reason: 'r' })
   await catalog.assignPlan(beta, b.id, { actorId: 's', reason: 'r' })
   await catalog.assignPlan(gamma, p.id, { actorId: 's', reason: 'r' })
-  await owner.query("UPDATE tenant_subscription SET status = 'trial' WHERE organization_id = $1", [beta])
+  await owner.query("UPDATE tenant_subscription SET status = 'trial', trial_ends_at = now() + interval '7 days' WHERE organization_id = $1", [beta])
   // Pro gets a new version: Alpha and Gamma stay on version 1, now outdated.
   await catalog.publishVersion(p.id, { name: 'Pro', terms: { ...terms, priceCents: 100 }, actorId: 's' })
 })

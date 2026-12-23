@@ -80,12 +80,19 @@ export const tenantSubscription = pgTable(
       .references(() => planVersion.id),
     /** Mirrors SUBSCRIPTION_STATUSES in @saas/core: trial, active, or past_due (moroso). */
     status: text('status').$type<'trial' | 'active' | 'past_due'>().notNull().default('active'),
+    /** When the trial ends (SA-08): set exactly while `status` is `trial`. */
+    trialEndsAt: timestamp('trial_ends_at', { withTimezone: true }),
+    /** The plan it had before the trial (a free one, or none): where a trial ending read-only puts it back. */
+    preTrialPlanVersionId: uuid('pre_trial_plan_version_id').references(() => planVersion.id),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index('tenant_subscription_plan_version_idx').on(t.planVersionId),
     check('tenant_subscription_status_check', sql`${t.status} in ('trial', 'active', 'past_due')`),
+    check('tenant_subscription_trial_check', sql`(${t.status} = 'trial') = (${t.trialEndsAt} is not null)`),
+    check('tenant_subscription_pre_trial_check', sql`${t.status} = 'trial' or ${t.preTrialPlanVersionId} is null`),
+    index('tenant_subscription_trial_ends_idx').on(t.trialEndsAt),
   ],
 )
 
@@ -104,6 +111,8 @@ export const tenantAccount = pgTable(
     /** The template version the business was created from (SA-13). It keeps it: a newer version never changes it. */
     templateVersionId: uuid('template_version_id').references((): AnyPgColumn => verticalTemplateVersion.id),
     suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+    /** When the business's trial started (SA-08); never cleared: one trial per business. */
+    trialStartedAt: timestamp('trial_started_at', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -312,4 +321,74 @@ export const defaultMessageEvent = pgTable(
     index('default_message_event_message_idx').on(t.kind, t.locale, t.at),
     check('default_message_event_actor_check', sql`length(${t.actorId}) > 0`),
   ],
+)
+
+/**
+ * The trial policy (SA-08): one row. How long a trial lasts and what happens when it ends without a paid plan: stay
+ * active (`free`) or become read-only (`block`, a suspension as SA-03). Either way a business with no plan of its own
+ * lands on the free plan (`free_plan_id`, price 0), never on no plan (no plan means no limits).
+ */
+export const trialPolicy = pgTable(
+  'trial_policy',
+  {
+    id: boolean('id').primaryKey().default(true),
+    days: integer('days').notNull(),
+    onExpiry: text('on_expiry').$type<'free' | 'block'>().notNull(),
+    freePlanId: uuid('free_plan_id')
+      .notNull()
+      .references(() => plan.id),
+    updatedBy: text('updated_by').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('trial_policy_single_row_check', sql`${t.id}`),
+    check('trial_policy_days_check', sql`${t.days} between 1 and 90`),
+    check('trial_policy_on_expiry_check', sql`${t.onExpiry} in ('free', 'block')`),
+  ],
+)
+
+/**
+ * Global providers (SA-17): the platform's email, WhatsApp, SMS and storage accounts. `settings` holds what is not
+ * secret (addresses, hosts); `secrets` holds the credentials as sealed by the API (AES-256-GCM, `SecretBox`), never
+ * in clear, with `secret_hints` (last characters) for staff. Per channel, `priority` orders them: the first enabled
+ * is used, the next ones only when it fails clearly.
+ */
+export const platformProvider = pgTable(
+  'platform_provider',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    channel: text('channel').$type<'email' | 'whatsapp' | 'sms' | 'storage'>().notNull(),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    settings: jsonb('settings').$type<Record<string, string>>().notNull(),
+    secrets: text('secrets').notNull(),
+    secretHints: jsonb('secret_hints').$type<Record<string, string>>().notNull(),
+    priority: integer('priority').notNull(),
+    enabled: boolean('enabled').notNull(),
+    updatedBy: text('updated_by').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('platform_provider_channel_idx').on(t.channel, t.priority),
+    check('platform_provider_channel_check', sql`${t.channel} in ('email', 'whatsapp', 'sms', 'storage')`),
+    check('platform_provider_priority_check', sql`${t.priority} between 1 and 10`),
+    check('platform_provider_settings_check', sql`jsonb_typeof(${t.settings}) = 'object'`),
+    // A sealed value (`v1.<iv>.<tag>.<data>`), never a secret in clear.
+    check('platform_provider_secrets_sealed_check', sql`${t.secrets} ~ '^v1\\.'`),
+  ],
+)
+
+/** Every change to a provider (SA-17), append-only: who, when and what, in words, never a secret. */
+export const platformProviderEvent = pgTable(
+  'platform_provider_event',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    providerId: uuid('provider_id')
+      .notNull()
+      .references(() => platformProvider.id),
+    summary: text('summary').notNull(),
+    actorId: text('actor_id').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [index('platform_provider_event_provider_idx').on(t.providerId, t.at), check('platform_provider_event_actor_check', sql`length(${t.actorId}) > 0`)],
 )

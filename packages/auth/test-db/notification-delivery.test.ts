@@ -52,7 +52,8 @@ function fakeResend() {
     next = 'ok'
     const body = String(init?.body)
     const key = new Headers(init?.headers).get('idempotency-key')
-    if (mode === 'down') return json(503, { name: 'internal_server_error' })
+    // Unreachable: the request never went out, a clear failure (a 5xx is uncertain: Resend may have taken it).
+    if (mode === 'down') throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })
     if (mode === 'time-out-unsent') throw timeoutError()
     const seen = key ? keys.get(key) : undefined
     if (seen && seen.body !== body) return json(409, { name: 'invalid_idempotent_request' })
@@ -79,7 +80,9 @@ function fakeResend() {
       }
     }
   }
-  return { fetch, sent, replayed, finishInFlight, set next(mode: typeof next) { next = mode } }
+  /** Requests Resend received so far, settled or not. */
+  const received = () => keys.size
+  return { fetch, sent, replayed, finishInFlight, received, set next(mode: typeof next) { next = mode } }
 }
 
 /** Emails Mailpit received with this exact subject: the external count for the SMTP path. */
@@ -178,7 +181,8 @@ test('D3: a request still in flight at Resend makes the next attempt wait, never
   const s = await setup(t)
   s.resend.next = 'stay-in-flight'
   abandoned.push(s.run(0))
-  await waitFor(async () => (await s.row()).status === 'processing')
+  // The request must be at Resend before the lease runs out, as in production (the lease covers the send).
+  await waitFor(() => s.resend.received() === 1)
   assert.deepEqual(await s.run(later(0)), { sent: 0, retrying: 1, failed: 0 }) // 409 concurrent: uncertain
   assert.equal(await mailpitCount(s.subject), 0)
   s.resend.finishInFlight()
@@ -223,13 +227,14 @@ test('D6: a clear Resend failure falls back to SMTP in the same attempt', async 
   ])
 })
 
-test('D7: a worker that dies after SMTP accepted sends the email once', { todo: 'known gap: SMTP has no idempotency, so the next attempt sends again through Resend (docs/notification-delivery.md)' }, async (t) => {
+test('D7: a worker that dies after SMTP accepted sends the email once: the next attempt ends failed, not sent again', async (t) => {
   const s = await setup(t)
   s.resend.next = 'down'
   await assert.rejects(s.run(0, dyingQueue('recordAttempt')), /worker died/)
   assert.equal(await mailpitCount(s.subject), 1)
   await s.run(later(0))
   assert.equal(await s.emails(), 1)
+  assert.deepEqual(await s.row(), { status: 'failed', attempts: 2 })
 })
 
 test('D9: an uncertain last attempt ends failed, and the delivery log says why', async (t) => {
@@ -275,6 +280,58 @@ test('wiring: without Resend (local development) the only sender is SMTP', async
   assert.deepEqual(await s.row(), { status: 'sent', attempts: 1 })
   assert.equal(s.resend.sent.length, 0)
   assert.equal(await mailpitCount(s.subject), 1)
+})
+
+test('wiring: enabled global providers (SA-17) replace the mail config, in their order, read at each run', async (t) => {
+  const s = await setup(t)
+  const tried: string[] = []
+  let providers: NotificationSender[] = [
+    { provider: 'primary', send: async () => (tried.push('primary'), Promise.reject(new Error('down'))) },
+    { provider: 'fallback', send: async () => void tried.push('fallback') },
+  ]
+  const { process } = createNotifications(app, {
+    mail: { kind: 'resend', apiKey: 're_test', from: 'Citas <no-reply@example.com>' },
+    emailProviders: async () => ({ chain: providers }),
+    retry: policy,
+    leaseMs: LEASE,
+    now: () => T0,
+  })
+  await process()
+  assert.deepEqual(tried, ['primary', 'fallback'])
+  assert.deepEqual(await s.row(), { status: 'sent', attempts: 1 })
+  assert.equal(s.resend.sent.length, 0)
+  // Both tries share the worker's fixed clock: compare the set, not the order of equal timestamps.
+  assert.deepEqual((await s.log()).map((d) => `${d.provider}:${d.outcome}`).sort(), ['fallback:sent', 'primary:failed'])
+  // None enabled any more: the next run uses the mail config again.
+  providers = []
+  await queue.enqueue(s.tenantId, { idempotencyKey: 'appt-1:after', channel: 'email', to: 'ana@example.com', subject: `${s.subject} after`, text: 'x', html: '<p>x</p>', notBefore: T0 })
+  await process()
+  assert.equal(s.resend.sent.length, 1)
+})
+
+test('wiring: an unreadable provider list skips the run; a message pinned to a turned-off provider still goes to it alone', async (t) => {
+  const s = await setup(t)
+  const tried: string[] = []
+  let read: () => Promise<{ chain: NotificationSender[]; standby?: NotificationSender[] }> = async () => Promise.reject(new Error('db down'))
+  const { process } = createNotifications(app, {
+    mail: { kind: 'resend', apiKey: 're_test', from: 'Citas <no-reply@example.com>' },
+    emailProviders: () => read(),
+    retry: policy,
+    leaseMs: LEASE,
+    now: () => T0,
+  })
+  assert.deepEqual(await process(), { sent: 0, retrying: 0, failed: 0 })
+  assert.deepEqual(await s.row(), { status: 'pending', attempts: 0 })
+  assert.equal(s.resend.sent.length, 0)
+  // Pinned to A (an earlier uncertain try); staff then turned A off and left B on.
+  await owner.$client.query('UPDATE notification SET pinned_provider = $1 WHERE tenant_id = $2', ['resend:a:v1', s.tenantId])
+  read = async () => ({
+    chain: [{ provider: 'smtp:b:v1', send: async () => void tried.push('B') }],
+    standby: [{ provider: 'resend:a:v1', send: async () => void tried.push('A') }],
+  })
+  await process()
+  assert.deepEqual(tried, ['A'])
+  assert.deepEqual(await s.row(), { status: 'sent', attempts: 1 })
 })
 
 test('D10: overlapping runs and batches that outlive their lease send every message once', async (t) => {

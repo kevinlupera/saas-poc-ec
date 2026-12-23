@@ -52,3 +52,9 @@ test('message previews fill every variable with a sample, and leave an unknown o
   assert.equal(renderSample('Hola {nombre}'), 'Hola {nombre}')
   assert.equal(renderSample('Hola {constructor} {toString}'), 'Hola {constructor} {toString}')
 })
+
+test('an owner email that was not confirmed: ask first only when a new link would void the earlier one', async () => {
+  const { ownerEmailUncertainAdvice } = await import('../app/utils/platform.ts')
+  assert.match(ownerEmailUncertainAdvice(false), /anula el enlace anterior/)
+  assert.doesNotMatch(ownerEmailUncertainAdvice(true), /anula|Pregúntale/)
+})
