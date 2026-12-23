@@ -44,6 +44,7 @@ after(async () => {
   await owner.query('DELETE FROM tenant_subscription WHERE organization_id = ANY($1)', [orgs])
   await owner.query('DELETE FROM plan_version WHERE plan_id = ANY($1)', [planIds])
   await owner.query('DELETE FROM plan WHERE id = ANY($1)', [planIds])
+  await owner.query('DELETE FROM apikey WHERE reference_id = ANY($1)', [orgs])
   await owner.query('DELETE FROM module WHERE key = ANY($1)', [keys])
   await owner.query('DELETE FROM organization WHERE id = ANY($1)', [orgs])
   await owner.query('COMMIT')
@@ -109,4 +110,26 @@ test('setOverride: on, off, back to the plan; each change audited; the audit is 
 
   assert.equal(await catalog.setOverride(t, 'm-nope-nope', { enabled: true, actorId: 's', reason: 'r' }), 'module_not_found')
   assert.equal(await catalog.setOverride(`org-${randomUUID()}`, key, { enabled: true, actorId: 's', reason: 'r' }), 'tenant_not_found')
+})
+
+test('a key created without a plan keeps api-access when a plan comes later; with a plan it records nothing', async () => {
+  const t = await tenant()
+  await owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), t])
+  const inputs = await catalog.forTenant(t)
+  assert.ok(inputs !== 'tenant_not_found')
+  assert.deepEqual([inputs.overrides.get('api-access')?.enabled, inputs.overrides.get('api-access')?.actor], [true, 'system'])
+  // A second key changes nothing more.
+  await owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), t])
+  const { rows } = await owner.query("SELECT count(*)::int AS n FROM tenant_module_event WHERE organization_id = $1 AND module_key = 'api-access'", [t])
+  assert.equal(rows[0].n, 1)
+
+  const onPlan = await tenant()
+  const created = await plans.create({ code: `p-${randomUUID().slice(0, 8)}`, name: 'P', terms: { ...terms, modules: [] }, actorId: 's' })
+  assert.ok(created !== 'code_taken')
+  planIds.push(created.id)
+  await plans.assignPlan(onPlan, created.id, { actorId: 's', reason: 'r' })
+  await owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), onPlan])
+  const planned = await catalog.forTenant(onPlan)
+  assert.ok(planned !== 'tenant_not_found')
+  assert.equal(planned.overrides.has('api-access'), false)
 })

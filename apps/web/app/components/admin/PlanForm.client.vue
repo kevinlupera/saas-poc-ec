@@ -3,7 +3,8 @@ import type { PlanTermsInput, PlanView } from '@saas/shared'
 import { minorDigits } from '../../utils/platform'
 
 // Creates a plan, or publishes a new version of one (`plan` given): tenants keep their version until migrated.
-const props = defineProps<{ plan?: PlanView; pending: boolean }>()
+// `moduleKeys`: the catalog's keys (SA-14), to name unknown ones before the API refuses them; unset if not loaded.
+const props = defineProps<{ plan?: PlanView; pending: boolean; moduleKeys?: string[] }>()
 const emit = defineEmits<{ submit: [body: { code: string; name: string; terms: PlanTermsInput }]; cancel: [] }>()
 
 const current = props.plan?.current
@@ -46,7 +47,12 @@ function submit() {
   }
   // Same key shape as the API (MODULE_KEY in core), checked here so the message can name the field.
   if (!terms.modules.every((m) => /^[a-z0-9][a-z0-9-]{1,39}$/.test(m))) {
-    invalid.value = 'Cada módulo es una clave de 2 a 40 letras minúsculas, números o guiones, sin espacios (p. ej. recordatorios-whatsapp).'
+    invalid.value = 'Cada módulo es una clave de 2 a 40 letras minúsculas, números o guiones, sin espacios (p. ej. api-access).'
+    return
+  }
+  const unknown = props.moduleKeys ? terms.modules.filter((m) => !props.moduleKeys!.includes(m)) : []
+  if (unknown.length) {
+    invalid.value = `Estos módulos no están en el catálogo: ${unknown.join(', ')}. Agrégalos en la pestaña Módulos o quítalos del plan.`
     return
   }
   const numbers = [terms.priceCents, terms.maxProfessionals, terms.maxLocations, terms.maxBookingsPerMonth, terms.whatsappCredits, terms.smsCredits]
