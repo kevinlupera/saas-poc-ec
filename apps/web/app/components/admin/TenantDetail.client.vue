@@ -286,7 +286,7 @@ onMounted(async () => {
             <option v-for="p in plans" :key="p.id" :value="p.id">{{ p.name }} (v{{ p.current.version }})</option>
           </select>
         </div>
-        <div class="min-w-56 flex-1"><AuthField id="tenant-trial-reason" v-model="trialReason" label="Motivo de la prueba" maxlength="500" :disabled="busy" /></div>
+        <div class="min-w-56 flex-1"><AuthField id="tenant-trial-reason" v-model="trialReason" label="Motivo de la prueba" maxlength="450" :disabled="busy" /></div>
         <Button type="submit" :disabled="busy">Empezar prueba</Button>
       </form>
       <AuthMessage v-if="trialAction.error.value" error>{{ trialAction.error.value }}</AuthMessage>
