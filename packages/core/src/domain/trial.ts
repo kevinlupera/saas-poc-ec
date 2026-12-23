@@ -9,8 +9,11 @@ export interface TrialPolicy {
   days: number
   /** What happens when a trial ends without a paid plan. */
   onExpiry: TrialExpiryAction
-  /** The free plan (price 0) a business moves to when `onExpiry` is `free`. */
-  freePlanId: string | null
+  /**
+   * The free plan (price 0): where a business without a plan of its own lands when its trial ends, active (`free`) or
+   * suspended (`block`). Required in both, so a trial never ends with no plan (no plan means no limits).
+   */
+  freePlanId: string
 }
 
 /** Days before the end when the owner is told, largest first. */
@@ -47,8 +50,8 @@ export class TrialNotAllowedError extends Error {
 export function validateTrialPolicy(input: { days: unknown; onExpiry: unknown; freePlanId?: unknown }): TrialPolicy {
   if (typeof input.days !== 'number' || !Number.isInteger(input.days) || input.days < 1 || input.days > 90) throw new InvalidTrialPolicyError('days must be a whole number from 1 to 90')
   if (!TRIAL_EXPIRY_ACTIONS.includes(input.onExpiry as TrialExpiryAction)) throw new InvalidTrialPolicyError(`onExpiry must be one of ${TRIAL_EXPIRY_ACTIONS.join(', ')}`)
-  const freePlanId = typeof input.freePlanId === 'string' && input.freePlanId ? input.freePlanId : null
-  if (input.onExpiry === 'free' && !freePlanId) throw new InvalidTrialPolicyError('freePlanId is required when onExpiry is free')
+  const freePlanId = typeof input.freePlanId === 'string' ? input.freePlanId.trim() : ''
+  if (!freePlanId) throw new InvalidTrialPolicyError('freePlanId is required: the free plan is where a business with no plan of its own lands')
   return { days: input.days, onExpiry: input.onExpiry as TrialExpiryAction, freePlanId }
 }
 

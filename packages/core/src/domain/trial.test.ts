@@ -6,11 +6,12 @@ const DAY = 86_400_000
 const now = new Date('2026-12-01T12:00:00Z')
 const endsIn = (days: number) => new Date(now.getTime() + days * DAY)
 
-test('a policy: 1 to 90 days, free needs its plan, block does not', () => {
+test('a policy: 1 to 90 days, and always a free plan to land on', () => {
   assert.deepEqual(validateTrialPolicy({ days: 14, onExpiry: 'free', freePlanId: 'p1' }), { days: 14, onExpiry: 'free', freePlanId: 'p1' })
-  assert.deepEqual(validateTrialPolicy({ days: 7, onExpiry: 'block', freePlanId: '' }), { days: 7, onExpiry: 'block', freePlanId: null })
-  assert.throws(() => validateTrialPolicy({ days: 0, onExpiry: 'block', freePlanId: null }), InvalidTrialPolicyError)
-  assert.throws(() => validateTrialPolicy({ days: 91, onExpiry: 'block', freePlanId: null }), InvalidTrialPolicyError)
+  assert.deepEqual(validateTrialPolicy({ days: 7, onExpiry: 'block', freePlanId: 'p1' }), { days: 7, onExpiry: 'block', freePlanId: 'p1' })
+  assert.throws(() => validateTrialPolicy({ days: 7, onExpiry: 'block', freePlanId: '' }), /freePlanId/)
+  assert.throws(() => validateTrialPolicy({ days: 0, onExpiry: 'block', freePlanId: 'p1' }), InvalidTrialPolicyError)
+  assert.throws(() => validateTrialPolicy({ days: 91, onExpiry: 'block', freePlanId: 'p1' }), InvalidTrialPolicyError)
   assert.throws(() => validateTrialPolicy({ days: 14, onExpiry: 'free', freePlanId: null }), /freePlanId/)
   assert.throws(() => validateTrialPolicy({ days: 14, onExpiry: 'delete', freePlanId: null }), /onExpiry/)
 })

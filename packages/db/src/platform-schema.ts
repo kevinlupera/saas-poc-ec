@@ -324,8 +324,9 @@ export const defaultMessageEvent = pgTable(
 )
 
 /**
- * The trial policy (SA-08): one row. How long a trial lasts and what happens when it ends without a paid plan: move
- * to the free plan (`free_plan_id`, price 0) or become read-only (`block`, a suspension as SA-03).
+ * The trial policy (SA-08): one row. How long a trial lasts and what happens when it ends without a paid plan: stay
+ * active (`free`) or become read-only (`block`, a suspension as SA-03). Either way a business with no plan of its own
+ * lands on the free plan (`free_plan_id`, price 0), never on no plan (no plan means no limits).
  */
 export const trialPolicy = pgTable(
   'trial_policy',
@@ -333,7 +334,9 @@ export const trialPolicy = pgTable(
     id: boolean('id').primaryKey().default(true),
     days: integer('days').notNull(),
     onExpiry: text('on_expiry').$type<'free' | 'block'>().notNull(),
-    freePlanId: uuid('free_plan_id').references(() => plan.id),
+    freePlanId: uuid('free_plan_id')
+      .notNull()
+      .references(() => plan.id),
     updatedBy: text('updated_by').notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -341,6 +344,5 @@ export const trialPolicy = pgTable(
     check('trial_policy_single_row_check', sql`${t.id}`),
     check('trial_policy_days_check', sql`${t.days} between 1 and 90`),
     check('trial_policy_on_expiry_check', sql`${t.onExpiry} in ('free', 'block')`),
-    check('trial_policy_free_plan_check', sql`${t.onExpiry} <> 'free' or ${t.freePlanId} is not null`),
   ],
 )

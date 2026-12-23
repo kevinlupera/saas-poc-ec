@@ -13,14 +13,14 @@ defineRouteMeta({
           schema: {
             type: 'object',
             required: ['days', 'onExpiry', 'freePlanId'],
-            properties: { days: { type: 'integer' }, onExpiry: { type: 'string', enum: ['free', 'block'] }, freePlanId: { type: 'string', nullable: true } },
+            properties: { days: { type: 'integer' }, onExpiry: { type: 'string', enum: ['free', 'block'] }, freePlanId: { type: 'string' } },
           },
         },
       },
     },
     responses: {
       200: { description: 'The policy as stored', content: { 'application/json': { schema: { $ref: '#/components/schemas/TrialPolicy' } } } },
-      400: { description: 'Days outside 1 to 90, an unknown action, or `free` without a plan' },
+      400: { description: 'Days outside 1 to 90, an unknown action, or no free plan' },
       401: { description: 'No valid session' },
       403: { description: 'Not a superadmin, or no verified second factor' },
       404: { description: 'No such plan' },

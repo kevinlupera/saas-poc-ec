@@ -1,9 +1,9 @@
 import type { TrialExpiryAction, TrialPolicy } from '../../../domain/trial.ts'
 
 export interface StoredTrialPolicy extends TrialPolicy {
-  /** Name of the free plan, for the notices; null without one. */
-  freePlanName: string | null
-  /** Whether the free plan's current version still costs 0; if not, trials that would move to it end read-only. */
+  /** Name of the free plan, for the notices. */
+  freePlanName: string
+  /** Whether the free plan's current version still costs 0; if not, trials end on its latest version that did. */
   freePlanIsFree: boolean
   updatedAt: Date
   updatedBy: string
@@ -39,9 +39,9 @@ export interface TrialStore {
   expiredTrials(now: Date): Promise<{ tenantId: string; endsAt: Date }[]>
   /**
    * Ends one trial as the policy says, re-checked under a lock: `'skipped'` if it is no longer that trial (staff
-   * changed the plan meanwhile). `free` moves it back to the plan it had before the trial (it cost 0), or else to the
-   * free plan's current version if that still costs 0. Otherwise (`block`, or no such plan) it goes back to its
-   * pre-trial plan, or to no plan, and is suspended: it never stays on the trial's plan or lands on a paid one.
+   * changed the plan meanwhile). It goes back to the plan it had before the trial, or else to the free plan: each at
+   * its current version if that costs 0, or else at its latest version that did. It never stays on the trial's plan
+   * or lands on a paid one. `free` leaves it active (`'moved'`); `block` also suspends it (`'blocked'`).
    */
-  expire(tenantId: string, endsAt: Date, action: { onExpiry: TrialExpiryAction; freePlanId: string | null }): Promise<'moved' | 'blocked' | 'skipped'>
+  expire(tenantId: string, endsAt: Date, action: { onExpiry: TrialExpiryAction; freePlanId: string }): Promise<'moved' | 'blocked' | 'skipped'>
 }

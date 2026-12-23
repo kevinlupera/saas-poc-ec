@@ -5,8 +5,8 @@ import { z } from 'zod'
 export const TrialPolicySchema = z.object({
   days: z.number(),
   onExpiry: z.enum(['free', 'block']),
-  freePlanId: z.string().nullable(),
-  freePlanName: z.string().nullable(),
+  freePlanId: z.string(),
+  freePlanName: z.string(),
   freePlanIsFree: z.boolean(),
   updatedAt: z.string(),
   updatedBy: z.string(),
@@ -14,7 +14,7 @@ export const TrialPolicySchema = z.object({
 export type TrialPolicyView = z.infer<typeof TrialPolicySchema>
 
 /** PUT /api/platform/trial-policy body. */
-export const UpdateTrialPolicyRequestSchema = z.object({ days: z.number(), onExpiry: z.string(), freePlanId: z.string().nullable() })
+export const UpdateTrialPolicyRequestSchema = z.object({ days: z.number(), onExpiry: z.string(), freePlanId: z.string() })
 export type UpdateTrialPolicyRequest = z.infer<typeof UpdateTrialPolicyRequestSchema>
 
 /** POST /api/platform/tenants/{tenantId}/trial body. */

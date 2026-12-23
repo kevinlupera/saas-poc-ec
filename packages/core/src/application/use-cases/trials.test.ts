@@ -62,7 +62,7 @@ test('every staff role reads the policy; only superadmin changes it or starts a 
   for (const role of ['superadmin', 'soporte', 'finanzas']) assert.equal((await trials.policy(staff(role))).days, 14)
   await assert.rejects(trials.policy(owner), ForbiddenError)
   for (const p of [staff('soporte'), staff('finanzas'), owner]) {
-    await assert.rejects(trials.setPolicy(p, { days: 7, onExpiry: 'block', freePlanId: null }), ForbiddenError)
+    await assert.rejects(trials.setPolicy(p, { days: 7, onExpiry: 'block', freePlanId: 'free-1' }), ForbiddenError)
     await assert.rejects(trials.startTrial(p, 't1', { planId: 'pro', reason: 'r' }), ForbiddenError)
     await assert.rejects(trials.run(p, now), ForbiddenError)
   }
@@ -73,8 +73,8 @@ test('setPolicy: the store says when the free plan is unknown or costs money', a
   await assert.rejects(setup({ setPolicy: async () => 'plan_not_free' }).trials.setPolicy(staff('superadmin'), { days: 7, onExpiry: 'free', freePlanId: 'pro' }), PlanNotFreeError)
   await assert.rejects(setup({ setPolicy: async () => 'plan_not_found' }).trials.setPolicy(staff('superadmin'), { days: 7, onExpiry: 'free', freePlanId: 'x' }), PlanNotFoundError)
   const { trials, calls } = setup()
-  await trials.setPolicy(staff('superadmin'), { days: 30, onExpiry: 'block', freePlanId: null })
-  assert.deepEqual(calls, [['setPolicy', { days: 30, onExpiry: 'block', freePlanId: null, actorId: 'id-superadmin' }]])
+  await trials.setPolicy(staff('superadmin'), { days: 30, onExpiry: 'block', freePlanId: 'free-1' })
+  assert.deepEqual(calls, [['setPolicy', { days: 30, onExpiry: 'block', freePlanId: 'free-1', actorId: 'id-superadmin' }]])
 })
 
 test('startTrial lasts the policy days, needs a reason, and one trial per business', async () => {
@@ -130,12 +130,10 @@ test('one failing business does not stop the run: it is counted, reported, and t
   ])
 })
 
-test('the notice promises read-only when the free plan costs money now, or the policy blocks', async () => {
-  for (const p of [{ ...policy, freePlanIsFree: false }, { ...policy, onExpiry: 'block' as const, freePlanId: null }]) {
-    const { trials, queued } = setup({ getPolicy: async () => p })
-    await trials.run(null, now)
-    assert.match(queued[0]![1].text, /solo lectura/)
-  }
+test('with block, the notice promises read-only', async () => {
+  const { trials, queued } = setup({ getPolicy: async () => ({ ...policy, onExpiry: 'block' as const }) })
+  await trials.run(null, now)
+  assert.match(queued[0]![1].text, /solo lectura/)
 })
 
 test('a failed read of the ending trials skips the notices, not the expiries', async () => {
@@ -147,4 +145,20 @@ test('a failed read of the ending trials skips the notices, not the expiries', a
   assert.deepEqual(await trials.run(null, now), { notices: 0, movedToFree: 1, blocked: 0, failed: 1 })
   assert.equal(calls.length, 2)
   assert.deepEqual(errors, [['db down', { tenantId: null, step: 'notice' }]])
+})
+
+test('a failed read of the expired trials keeps the notices and their count', async () => {
+  const { trials, errors } = setup({
+    expiredTrials: async () => {
+      throw new Error('db down')
+    },
+  })
+  assert.deepEqual(await trials.run(null, now), { notices: 2, movedToFree: 0, blocked: 0, failed: 1 })
+  assert.deepEqual(errors, [['db down', { tenantId: null, step: 'expiry' }]])
+})
+
+test('a reason leaves room for the end date in the history', async () => {
+  const { trials } = setup()
+  await assert.rejects(trials.startTrial(staff('superadmin'), 't1', { planId: 'pro', reason: 'x'.repeat(451) }), /450/)
+  await trials.startTrial(staff('superadmin'), 't1', { planId: 'pro', reason: 'x'.repeat(450) })
 })

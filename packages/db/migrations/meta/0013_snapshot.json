@@ -1,5 +1,5 @@
 {
-  "id": "bd6335df-14f7-4cfa-a702-b97fa50635b8",
+  "id": "b529a48c-74ce-4666-884c-8b61635de7fc",
   "prevId": "db10ba05-7e7d-4527-b834-9aca7ad86108",
   "version": "7",
   "dialect": "postgresql",
@@ -5147,7 +5147,7 @@
           "name": "free_plan_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "updated_by": {
           "name": "updated_by",
@@ -5194,10 +5194,6 @@
         "trial_policy_on_expiry_check": {
           "name": "trial_policy_on_expiry_check",
           "value": "\"trial_policy\".\"on_expiry\" in ('free', 'block')"
-        },
-        "trial_policy_free_plan_check": {
-          "name": "trial_policy_free_plan_check",
-          "value": "\"trial_policy\".\"on_expiry\" <> 'free' or \"trial_policy\".\"free_plan_id\" is not null"
         }
       },
       "isRLSEnabled": false

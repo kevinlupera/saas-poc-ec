@@ -569,7 +569,7 @@ test('superadmin changes the trial policy; only plans at price 0 are offered as 
   await page.route('http://localhost:3001/api/platform/trial-policy', route => {
     if (route.request().method() !== 'PUT') return json(route, trialPolicy)
     body = route.request().postDataJSON()
-    return json(route, { ...trialPolicy, days: 30, onExpiry: 'block', freePlanId: null, freePlanName: null, updatedBy: user.email })
+    return json(route, { ...trialPolicy, days: 30, onExpiry: 'block', updatedBy: user.email })
   })
   await page.goto('/admin')
   await page.getByRole('tab', { name: 'Planes' }).click()
@@ -582,8 +582,8 @@ test('superadmin changes the trial policy; only plans at price 0 are offered as 
   await page.getByLabel('Al terminar').selectOption('block')
   await page.getByRole('button', { name: 'Guardar' }).click()
   await expect(page.getByText('Política de prueba guardada.', { exact: false })).toBeVisible()
-  await expect(page.getByText('queda en solo lectura hasta que el equipo decida', { exact: false })).toBeVisible()
-  expect(body).toEqual({ days: 30, onExpiry: 'block', freePlanId: null })
+  await expect(page.getByText('y queda en solo lectura hasta que el equipo decida', { exact: false })).toBeVisible()
+  expect(body).toEqual({ days: 30, onExpiry: 'block', freePlanId: trialPolicy.freePlanId })
 })
 
 test('superadmin starts the one trial of a tenant; a tenant that had it shows no form', async ({ page }) => {

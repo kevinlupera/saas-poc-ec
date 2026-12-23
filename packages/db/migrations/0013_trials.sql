@@ -2,13 +2,12 @@ CREATE TABLE "trial_policy" (
 	"id" boolean PRIMARY KEY DEFAULT true NOT NULL,
 	"days" integer NOT NULL,
 	"on_expiry" text NOT NULL,
-	"free_plan_id" uuid,
+	"free_plan_id" uuid NOT NULL,
 	"updated_by" text NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "trial_policy_single_row_check" CHECK ("trial_policy"."id"),
 	CONSTRAINT "trial_policy_days_check" CHECK ("trial_policy"."days" between 1 and 90),
-	CONSTRAINT "trial_policy_on_expiry_check" CHECK ("trial_policy"."on_expiry" in ('free', 'block')),
-	CONSTRAINT "trial_policy_free_plan_check" CHECK ("trial_policy"."on_expiry" <> 'free' or "trial_policy"."free_plan_id" is not null)
+	CONSTRAINT "trial_policy_on_expiry_check" CHECK ("trial_policy"."on_expiry" in ('free', 'block'))
 );
 --> statement-breakpoint
 ALTER TABLE "tenant_account" ADD COLUMN "trial_started_at" timestamp with time zone;--> statement-breakpoint
@@ -26,25 +25,26 @@ ON CONFLICT ("organization_id") DO UPDATE SET "trial_started_at" = now();--> sta
 ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_trial_check" CHECK (("tenant_subscription"."status" = 'trial') = ("tenant_subscription"."trial_ends_at" is not null));--> statement-breakpoint
 ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_pre_trial_check" CHECK ("tenant_subscription"."status" = 'trial' or "tenant_subscription"."pre_trial_plan_version_id" is null);
 --> statement-breakpoint
--- The free plan and the policy the platform starts with: 14-day trials that end on the free plan. Staff change both
--- from the console. The free plan only holds small limits; its price is 0.
+-- The free plan and the policy the platform starts with: 14-day trials that end on the free plan, active. Staff change
+-- both from the console. The free plan only holds small limits; its price is 0. An existing `gratis` plan that never
+-- cost 0 is not a free plan: then the seed adds `gratis-prueba` instead.
 DO $$
 DECLARE
+  plan_code text := 'gratis';
   p uuid;
   v uuid;
 BEGIN
-  SELECT id INTO p FROM plan WHERE code = 'gratis';
+  SELECT id INTO p FROM plan WHERE plan.code = 'gratis';
+  IF p IS NOT NULL AND NOT EXISTS (SELECT 1 FROM plan_version WHERE plan_id = p AND price_cents = 0) THEN
+    p := NULL;
+    plan_code := 'gratis-prueba';
+  END IF;
   IF p IS NULL THEN
-    INSERT INTO plan (code, name) VALUES ('gratis', 'Gratis') RETURNING id INTO p;
+    INSERT INTO plan (code, name) VALUES (plan_code, 'Gratis') RETURNING id INTO p;
     INSERT INTO plan_version (plan_id, version, price_cents, currency, max_professionals, max_locations, max_bookings_per_month, whatsapp_credits, sms_credits, modules, created_by)
     VALUES (p, 1, 0, 'USD', 1, 1, 50, 0, 0, '{}', 'migration') RETURNING id INTO v;
     UPDATE plan SET current_version_id = v WHERE id = p;
   END IF;
-  IF EXISTS (SELECT 1 FROM plan_version WHERE id = (SELECT current_version_id FROM plan WHERE id = p) AND price_cents = 0) THEN
-    INSERT INTO trial_policy (days, on_expiry, free_plan_id, updated_by) VALUES (14, 'free', p, 'migration');
-  ELSE
-    -- A plan coded `gratis` that costs money is not a free plan: start with read-only on expiry instead.
-    INSERT INTO trial_policy (days, on_expiry, free_plan_id, updated_by) VALUES (14, 'block', NULL, 'migration');
-  END IF;
+  INSERT INTO trial_policy (days, on_expiry, free_plan_id, updated_by) VALUES (14, 'free', p, 'migration');
 END
 $$;

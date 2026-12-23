@@ -8,9 +8,12 @@ import { authorizePlatformAction } from './authorize-platform-action.ts'
 
 const DAY = 86_400_000
 
+/** The history row also names the end date ("Prueba hasta AAAA-MM-DD: "), within its 500 characters. */
+const MAX_REASON = 450
+
 const reasonOf = (reason: unknown) => {
   const r = typeof reason === 'string' ? reason.trim() : ''
-  if (!r || r.length > 500) throw new InvalidTenantChangeError('reason must have 1 to 500 characters')
+  if (!r || r.length > MAX_REASON) throw new InvalidTenantChangeError(`reason must have 1 to ${MAX_REASON} characters`)
   return r
 }
 
@@ -78,7 +81,7 @@ export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotificatio
           endsAt: trial.endsAt,
           now,
           // What `expire` will do, so the notice promises nothing else.
-          nextPlanName: policy.onExpiry === 'free' ? (trial.preTrialPlanName ?? (policy.freePlanIsFree ? policy.freePlanName : null)) : null,
+          nextPlanName: policy.onExpiry === 'free' ? (trial.preTrialPlanName ?? policy.freePlanName) : null,
           timeZone: trial.timeZone ?? undefined,
         })
         try {
@@ -90,7 +93,15 @@ export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotificatio
           onJobError(error, { tenantId: trial.tenantId, step: 'notice' })
         }
       }
-      for (const trial of await store.expiredTrials(now)) {
+      let expired: Awaited<ReturnType<TrialStore['expiredTrials']>> = []
+      try {
+        expired = await store.expiredTrials(now)
+      } catch (error) {
+        // The notices above are kept and counted; the next run ends these trials.
+        result.failed++
+        onJobError(error, { tenantId: null, step: 'expiry' })
+      }
+      for (const trial of expired) {
         try {
           const outcome = await store.expire(trial.tenantId, trial.endsAt, { onExpiry: policy.onExpiry, freePlanId: policy.freePlanId })
           if (outcome === 'moved') result.movedToFree++
