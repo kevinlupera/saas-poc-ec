@@ -51,8 +51,14 @@ async function add() {
       notice.value = 'No hay una cuenta con ese email. La persona debe registrarse y verificar su email primero.'
       return
     }
-    email.value = ''
+    // Already staff: adding would quietly change their role (and sign them out). The table changes roles.
+    if (user.role && user.role !== 'user') {
+      notice.value = `${user.email} ya es del equipo (${user.role}). Cambia su rol en la tabla.`
+      return
+    }
     await applyRole(user.id, role.value)
+    // Cleared only once the change went through, so a refused one keeps what was typed.
+    email.value = ''
   })
 }
 

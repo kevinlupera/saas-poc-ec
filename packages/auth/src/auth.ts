@@ -17,9 +17,10 @@ import {
   adminEndpointAllowed,
   enrolledUser,
   ownRoleChange,
+  isStaffUser,
   roleChangeTarget,
+  signedInUser,
   staffSessionAllowed,
-  staffVerifiedSecondFactor,
   twoFactorFlagWrite,
 } from './adapters/platform-staff.ts'
 import { consentTenant, tenantClaims } from './adapters/tenant-claim.ts'
@@ -230,7 +231,7 @@ export function createAuth(config: AuthConfig) {
         if (!ctx.path.startsWith('/admin/')) return
         const user = (await getSessionFromCtx(ctx))?.user
         // Same answer for no session, non-staff and staff without 2FA.
-        if (!adminEndpointAllowed(user)) throw new APIError('FORBIDDEN')
+        if (!adminEndpointAllowed(user)) throw new APIError('FORBIDDEN', { code: 'PLATFORM_STAFF_ONLY', message: 'Only platform staff with a verified second factor' })
         if (ownRoleChange(ctx.path, ctx.body, user?.id)) {
           throw new APIError('BAD_REQUEST', { code: 'CANNOT_CHANGE_OWN_ROLE', message: 'You cannot change your own role' })
         }
@@ -256,8 +257,9 @@ export function createAuth(config: AuthConfig) {
           await ctx.context.internalAdapter.deleteUserSessions(target)
           await forgetTrustedDevices(target)
         }
-        const verifiedStaff = staffVerifiedSecondFactor(ctx.path, ctx.context.returned)
-        if (verifiedStaff) await forgetTrustedDevices(verifiedStaff)
+        // Read again: a role change during this request must not leave a device trusted for new staff.
+        const signedIn = signedInUser(ctx.path, ctx.context.returned)
+        if (signedIn && isStaffUser(await ctx.context.internalAdapter.findUserById(signedIn))) await forgetTrustedDevices(signedIn)
         if (ctx.path !== '/oauth2/register') return
         logRegistration(ctx.context.returned, ctx.headers, config.clientIpHeader)
         const clientId = (ctx.context.returned as { client_id?: unknown } | undefined)?.client_id

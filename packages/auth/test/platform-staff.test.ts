@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Auth } from '../src/auth.ts'
 import { betterAuthIdentity } from '../src/adapters/identity-provider.ts'
 import { APIError } from 'better-auth/api'
-import { adminEndpointAllowed, enrolledUser, ownRoleChange, roleChangeTarget, staffSessionAllowed, staffVerifiedSecondFactor, twoFactorFlagWrite } from '../src/adapters/platform-staff.ts'
+import { adminEndpointAllowed, enrolledUser, isStaffUser, ownRoleChange, roleChangeTarget, signedInUser, staffSessionAllowed, twoFactorFlagWrite } from '../src/adapters/platform-staff.ts'
 
 const staff = { role: 'superadmin', twoFactorEnabled: true }
 const staffWithout2fa = { role: 'superadmin', twoFactorEnabled: false }
@@ -13,6 +13,8 @@ test('staff with 2FA only get a session through the password + second factor flo
   assert.equal(staffSessionAllowed(staff, '/sign-in/email'), true)
   assert.equal(staffSessionAllowed(staff, '/two-factor/verify-totp'), true)
   assert.equal(staffSessionAllowed(staff, '/two-factor/verify-backup-code'), true)
+  // A password change that signs out the other sessions replaces the caller's own, which passed 2FA.
+  assert.equal(staffSessionAllowed(staff, '/change-password'), true)
   // Google (and any other path) would skip the second factor.
   assert.equal(staffSessionAllowed(staff, '/callback/google'), false)
   assert.equal(staffSessionAllowed(staff, '/sign-in/social'), false)
@@ -89,6 +91,9 @@ test('nobody changes their own role (the platform could lose its last superadmin
   assert.equal(ownRoleChange('/admin/update-user', { userId: 'me', data: null }, 'me'), false)
   assert.equal(ownRoleChange('/admin/ban-user', { userId: 'me' }, 'me'), false)
   assert.equal(ownRoleChange('/admin/set-role', null, 'me'), false)
+  // Better Auth coerces the id to a string (`z.coerce.string()`): a list holding the own id is the own id.
+  assert.equal(ownRoleChange('/admin/set-role', { userId: ['me'], role: 'user' }, 'me'), true)
+  assert.equal(ownRoleChange('/admin/update-user', { userId: ['me'], data: { role: 'user' } }, 'me'), true)
 })
 
 test('admin endpoints cannot write the 2FA flag (it would skip or undo TOTP enrollment)', () => {
@@ -102,14 +107,19 @@ test('admin endpoints cannot write the 2FA flag (it would skip or undo TOTP enro
 })
 
 test('staff never keep a trusted device: a successful second factor names whose devices to forget', () => {
-  assert.equal(staffVerifiedSecondFactor('/two-factor/verify-totp', { token: 't', user: { id: 's1', ...staff } }), 's1')
-  assert.equal(staffVerifiedSecondFactor('/two-factor/verify-backup-code', { user: { id: 's1', ...staff } }), 's1')
-  assert.equal(staffVerifiedSecondFactor('/two-factor/verify-otp', { user: { id: 's1', role: 'soporte', twoFactorEnabled: true } }), 's1')
-  // Enrollment runs on a session whose user may still read twoFactorEnabled: false; staff all the same.
-  assert.equal(staffVerifiedSecondFactor('/two-factor/verify-totp', { user: { id: 's1', ...staffWithout2fa } }), 's1')
-  // Tenant users keep "trust this device"; failures and other paths change nothing.
-  assert.equal(staffVerifiedSecondFactor('/two-factor/verify-totp', { user: { id: 'u1', ...member } }), undefined)
-  assert.equal(staffVerifiedSecondFactor('/two-factor/verify-totp', new APIError('UNAUTHORIZED')), undefined)
-  assert.equal(staffVerifiedSecondFactor('/two-factor/enable', { user: { id: 's1', ...staff } }), undefined)
-  assert.equal(staffVerifiedSecondFactor('/sign-in/email', { user: { id: 's1', ...staff } }), undefined)
+  // Who may have stored or renewed a trusted device; the hook reads that user again before deciding.
+  assert.equal(signedInUser('/two-factor/verify-totp', { token: 't', user: { id: 's1', ...staff } }), 's1')
+  assert.equal(signedInUser('/two-factor/verify-backup-code', { user: { id: 's1', ...staff } }), 's1')
+  assert.equal(signedInUser('/two-factor/verify-otp', { user: { id: 'u1', ...member } }), 'u1')
+  // A trusted device renews itself on the credential sign-in.
+  assert.equal(signedInUser('/sign-in/email', { token: 't', user: { id: 's1', ...staff } }), 's1')
+  assert.equal(signedInUser('/sign-in/email', { twoFactorRedirect: true }), undefined)
+  assert.equal(signedInUser('/two-factor/verify-totp', new APIError('UNAUTHORIZED')), undefined)
+  assert.equal(signedInUser('/two-factor/enable', { user: { id: 's1', ...staff } }), undefined)
+  // Staff by the fresh read, 2FA or not (enrollment may still read false); tenant users keep "trust this device".
+  assert.equal(isStaffUser(staff), true)
+  assert.equal(isStaffUser(staffWithout2fa), true)
+  assert.equal(isStaffUser({ role: 'soporte', twoFactorEnabled: true }), true)
+  assert.equal(isStaffUser(member), false)
+  assert.equal(isStaffUser(null), false)
 })

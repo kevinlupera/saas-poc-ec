@@ -18,7 +18,8 @@ const isStaff = (user: StaffUser) => {
 export function staffSessionAllowed(user: StaffUser, path: string | undefined): boolean {
   if (!user) return false
   if (!access(user).platformRole) return true
-  return path === '/sign-in/email' || (path?.startsWith('/two-factor/') ?? false)
+  // `/change-password` with `revokeOtherSessions` replaces the caller's own session, which already passed 2FA.
+  return path === '/sign-in/email' || path === '/change-password' || (path?.startsWith('/two-factor/') ?? false)
 }
 
 /** Better Auth's `/admin/*` endpoints check roles, not 2FA: staff need a verified second factor first. */
@@ -58,9 +59,13 @@ export function twoFactorFlagWrite(path: string, body: unknown) {
   return (path === '/admin/update-user' || path === '/admin/create-user') && dataHas(body, 'twoFactorEnabled')
 }
 
-/** A staff member changing their own role (demoting the last superadmin would lock the platform). */
+/**
+ * A staff member changing their own role (demoting the last superadmin would lock the platform). `userId` is
+ * read the way Better Auth's body schema reads it (`z.coerce.string()`), so `["<own id>"]` is caught too.
+ */
 export function ownRoleChange(path: string, body: unknown, sessionUserId: string | undefined) {
-  const userId = (body as { userId?: unknown } | null | undefined)?.userId
+  const raw = (body as { userId?: unknown } | null | undefined)?.userId
+  const userId = raw === undefined || raw === null ? undefined : String(raw)
   return sessionUserId !== undefined && userId === sessionUserId && writesRole(path, body)
 }
 
@@ -76,12 +81,17 @@ export function enrolledUser(path: string | undefined, updated: { id?: unknown; 
 }
 
 /**
- * Staff member whose trusted devices must be forgotten after a successful `/two-factor/verify-*`.
- * "Trust this device" skips TOTP for 30 days and survives password reset, role change and sign-out,
- * so staff never keep one: the record Better Auth just stored is deleted, and the cookie is worthless.
+ * User who may have just stored or renewed a trusted device: a successful `/two-factor/verify-*`, or a
+ * `/sign-in/email` (a trusted device renews itself there). "Trust this device" skips TOTP for 30 days and
+ * survives password reset, role change and sign-out, so staff never keep one. The caller reads the user
+ * again (`isStaffUser`) before deleting: the user in the response was read when the request began, and a
+ * role change during it would otherwise leave the device trusted.
  */
-export function staffVerifiedSecondFactor(path: string, returned: unknown): string | undefined {
-  if (returned instanceof Error || !path.startsWith('/two-factor/verify-')) return undefined
+export function signedInUser(path: string, returned: unknown): string | undefined {
+  if (returned instanceof Error || !(path.startsWith('/two-factor/verify-') || path === '/sign-in/email')) return undefined
   const user = (returned as { user?: { id?: unknown } } | null | undefined)?.user
-  return isStaff(user) && typeof user?.id === 'string' ? user.id : undefined
+  return typeof user?.id === 'string' ? user.id : undefined
 }
+
+/** Holds a platform role, with or without 2FA (for a user read fresh from the database). */
+export const isStaffUser = (user: StaffUser) => isStaff(user)

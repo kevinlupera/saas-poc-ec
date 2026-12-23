@@ -116,6 +116,27 @@ test('adding staff looks the account up by its exact email', async ({ page }) =>
   expect(roleBody).toEqual({ userId: 'staff-3', role: 'soporte' })
 })
 
+test('adding an email that is already staff changes nothing and says so', async ({ page }) => {
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  let roleCalls = 0
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.get('filterField') === 'email') return json(route, { users: [{ ...user, id: 'staff-4', email: 'boss@x.com', role: 'superadmin' }], total: 1 })
+    return json(route, { users: [user], total: 1 })
+  })
+  await page.route('http://localhost:3001/api/auth/admin/set-role', route => {
+    roleCalls++
+    return json(route, { user })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Equipo' }).click()
+  await page.getByLabel('Email de una cuenta existente').fill('boss@x.com')
+  await page.getByRole('button', { name: 'Añadir al equipo' }).click()
+  await expect(page.getByText('boss@x.com ya es del equipo (superadmin). Cambia su rol en la tabla.')).toBeVisible()
+  await expect(page.getByLabel('Email de una cuenta existente')).toHaveValue('boss@x.com')
+  expect(roleCalls).toBe(0)
+})
+
 test('a backup code completes the 2FA step when the authenticator is lost', async ({ page }) => {
   let signed = false
   await page.route('http://localhost:3001/api/auth/**', async route => {

@@ -34,7 +34,7 @@ expect "bootstrap revokes existing sessions" 401 "$(get /api/me "$C" | status)"
 C=$(signin "$ADMIN" | cookies)
 expect "staff without 2FA: 2FA required" True "$(me "$C" twoFactorRequired)"
 expect "staff without 2FA: no platform role" None "$(me "$C" platformRole)"
-expect "staff without 2FA: /admin/list-users forbidden" 403 "$(get /api/auth/admin/list-users "$C" | status)"
+R=$(get /api/auth/admin/list-users "$C"); expect "staff without 2FA: /admin/list-users forbidden" "403 PLATFORM_STAFF_ONLY" "$(echo "$R" | status) $(echo "$R" | field "(d or {}).get('code')")"
 OTHER=$(signin "$ADMIN" | cookies)  # e.g. another device, opened before enrollment
 
 # Enroll TOTP: enable (password), then the first code verifies it.
@@ -43,7 +43,7 @@ expect "enable 2FA" 200 "$(echo "$R" | status)"
 SECRET=$(echo "$R" | field "__import__('urllib.parse').parse.parse_qs(__import__('urllib.parse').parse.urlparse(d['totpURI']).query)['secret'][0]")
 BACKUP=$(echo "$R" | field "d['backupCodes'][0]")
 BACKUP2=$(echo "$R" | field "d['backupCodes'][1]")
-expect "wrong code rejected" 401 "$(post two-factor/verify-totp '{"code":"000000"}' "$C" | status)"
+R=$(post two-factor/verify-totp '{"code":"000000"}' "$C"); expect "wrong code rejected" "401 INVALID_CODE" "$(echo "$R" | status) $(echo "$R" | field "(d or {}).get('code')")"
 R=$(post two-factor/verify-totp "{\"code\":\"$(totp "$SECRET")\"}" "$C")
 expect "first code verifies 2FA" 200 "$(echo "$R" | status)"
 N=$(echo "$R" | cookies); [ -n "$N" ] && C="$N"
@@ -66,7 +66,7 @@ R=$(post two-factor/verify-backup-code "{\"code\":\"$BACKUP\"}" "$P")
 expect "backup code completes sign-in" 200 "$(echo "$R" | status)"
 expect "backup-code session is superadmin" superadmin "$(me "$(echo "$R" | cookies)" platformRole)"
 P=$(signin "$ADMIN" | cookies)
-expect "a backup code works only once" 401 "$(post two-factor/verify-backup-code "{\"code\":\"$BACKUP\"}" "$P" | status)"
+R=$(post two-factor/verify-backup-code "{\"code\":\"$BACKUP\"}" "$P"); expect "a backup code works only once" "401 INVALID_BACKUP_CODE" "$(echo "$R" | status) $(echo "$R" | field "(d or {}).get('code')")"
 # "Trust this device" never skips the second factor for staff.
 P=$(signin "$ADMIN" | cookies)
 R=$(post two-factor/verify-backup-code "{\"code\":\"$BACKUP2\",\"trustDevice\":true}" "$P")
@@ -104,6 +104,11 @@ R=$(post admin/set-role "{\"userId\":\"$ME\",\"role\":\"user\"}" "$C")
 expect "nobody changes their own role" "400 CANNOT_CHANGE_OWN_ROLE" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
 R=$(post admin/update-user "{\"userId\":\"$ME\",\"data\":{\"role\":\"user\"}}" "$C")
 expect "nor through update-user" "400 CANNOT_CHANGE_OWN_ROLE" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+# Better Auth coerces userId to a string, so the own id inside a list is the own id too.
+R=$(post admin/set-role "{\"userId\":[\"$ME\"],\"role\":\"user\"}" "$C")
+expect "nor with the own id in a list" "400 CANNOT_CHANGE_OWN_ROLE" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
+R=$(post admin/update-user "{\"userId\":[\"$ME\"],\"data\":{\"role\":\"user\"}}" "$C")
+expect "nor through update-user with a list" "400 CANNOT_CHANGE_OWN_ROLE" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
 expect "still superadmin" superadmin "$(me "$C" platformRole)"
 expect "a rejected role change signs nobody out" 200 "$(get /api/me "$SC" | status)"
 R=$(post admin/set-role "{\"userId\":\"$SID\",\"role\":\"soporte\"}" "$C"); expect "set role soporte" 200 "$(echo "$R" | status)"
@@ -120,7 +125,12 @@ expect "nor clear it" "400 TWO_FACTOR_FLAG_READ_ONLY" "$(echo "$R" | status) $(e
 R=$(post admin/create-user "{\"email\":\"new$S@t.co\",\"name\":\"n\",\"role\":\"soporte\",\"data\":{\"twoFactorEnabled\":true}}" "$C")
 expect "create-user cannot set twoFactorEnabled" "400 TWO_FACTOR_FLAG_READ_ONLY" "$(echo "$R" | status) $(echo "$R" | field "d['code']")"
 expect "still superadmin with 2FA" superadmin "$(me "$C" platformRole)"
-expect "non-staff cannot use /admin/*" 403 "$(get /api/auth/admin/list-users "$(verified_signup "user$S@t.co")" | status)"
-expect "no session cannot use /admin/*" 403 "$(get /api/auth/admin/list-users | status)"
+# Staff can change their password and sign out their other sessions: the call replaces their own session.
+R=$(post change-password "{\"currentPassword\":\"$PW\",\"newPassword\":\"${PW}9\",\"revokeOtherSessions\":true}" "$C")
+expect "staff change their password, signing out other sessions" 200 "$(echo "$R" | status)"
+C=$(echo "$R" | cookies)
+expect "and stay superadmin on the new session" superadmin "$(me "$C" platformRole)"
+R=$(get /api/auth/admin/list-users "$(verified_signup "user$S@t.co")"); expect "non-staff cannot use /admin/*" "403 PLATFORM_STAFF_ONLY" "$(echo "$R" | status) $(echo "$R" | field "(d or {}).get('code')")"
+R=$(get /api/auth/admin/list-users); expect "no session cannot use /admin/*" "403 PLATFORM_STAFF_ONLY" "$(echo "$R" | status) $(echo "$R" | field "(d or {}).get('code')")"
 
 [ "$FAIL" = 0 ] && echo "e2e-admin: all passed" || { echo "e2e-admin: FAILED"; exit 1; }
