@@ -61,18 +61,19 @@ async function save() {
   // Another kind, or another server for the credentials (SMTP host or port, S3 endpoint): the API asks for them again,
   // so the stored ones never go to a server nobody entered them for.
   const moved = Boolean(id) && (form.kind !== before.kind || (spec.destination ?? []).some((k) => (settings[k] ?? '') !== (before.settings?.[k] ?? '')))
+  const noLoginHint = form.kind === 'smtp' ? ' Si ese servidor no pide usuario ni contraseña, marca "Sin usuario ni contraseña".' : ''
   if (moved && !form.replaceSecrets) {
-    invalid.value = 'Cambiaste el tipo o el servidor del proveedor: marca "Reemplazar las credenciales guardadas" y escríbelas de nuevo.'
+    invalid.value = `Cambiaste el tipo o el servidor del proveedor: marca "Reemplazar las credenciales guardadas" y escribe las del nuevo servidor.${noLoginHint}`
     return
   }
   // Empty fields there would erase the stored credentials, not keep them: with some stored, they are typed, or "no
   // login" is ticked on purpose.
   if (moved && before.hadSecrets && !noLogin && !Object.keys(secrets).length) {
-    invalid.value = 'Escribe las credenciales para el nuevo servidor: sin ellas se borrarían las guardadas. Si ese servidor no pide usuario ni contraseña, marca "Sin usuario ni contraseña".'
+    invalid.value = `Escribe las credenciales para el nuevo servidor: sin ellas se borrarían las guardadas.${noLoginHint}`
     return
   }
-  // On a change, "replace" with every field empty keeps the stored credentials: removing them is not a slip of a tick.
-  // A move always sends them (an SMTP provider may have none), as the API asks for new ones.
+  // On a change, "replace" with every field empty keeps the stored credentials: removing them takes the explicit "no
+  // login" box (SMTP), never empty fields. A move always sends them (an SMTP provider may have none), as the API asks.
   const sendSecrets = form.replaceSecrets && (!id || moved || noLogin || Object.keys(secrets).length > 0)
   const body = { kind: form.kind, name: form.name.trim(), settings, priority, enabled: form.enabled, ...(sendSecrets ? { secrets } : {}) }
   let done = false
