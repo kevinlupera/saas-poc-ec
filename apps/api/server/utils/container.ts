@@ -1,9 +1,9 @@
 // Composition root: the only place that knows core, auth and db together.
 // Config arrives as `unknown` (Nitro runtimeConfig) and is validated here, so this file
 // has no Nitro auto-imports and typechecks the same from api and web.
-import { betterAuthIdentity, createAuth, createNotifications, makeOwnerInvitations, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
-import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, makeBusinessUseCases, type TemplateContent } from '@saas/core'
-import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeBusinessProvisioning, revokePasswordResetTokens } from '@saas/db'
+import { betterAuthIdentity, createAuth, createNotifications, makeOwnerInvitations, makeSecretBox, mcpPrincipal, providerEmailSender, providerTester, resendSender, secretsKey, smtpSender } from '@saas/auth'
+import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, makeBusinessUseCases, makeProviderUseCases, type ProviderKind, type TemplateContent } from '@saas/core'
+import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeBusinessProvisioning, makeProviderRegistry, revokePasswordResetTokens } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -18,6 +18,9 @@ const ConfigSchema = z.object({
   smtpPort: z.coerce.number().int().positive().default(1025),
   googleClientId: z.string().default(''),
   googleClientSecret: z.string().default(''),
+  // NITRO_PROVIDER_SECRETS_KEY: 32 bytes in base64, seals the global providers' credentials (SA-17). Required in
+  // production; elsewhere unset derives one from the auth secret.
+  providerSecretsKey: z.string().trim().default(''),
   // NITRO_OAUTH_DCR_ENABLED: 'true' / 'false'; unset = on outside production only.
   // NITRO_CLIENT_IP_HEADER: header with the client IP for rate limits. Empty = x-forwarded-for outside production.
   clientIpHeader: z.string().trim().toLowerCase().default(''),
@@ -34,6 +37,10 @@ const rules = (env: Env) => (cfg: z.infer<typeof ConfigSchema>, ctx: z.Refinemen
   if ((env.production || cfg.resendApiKey) && !cfg.emailFrom) missing('emailFrom')
   // Clients can send x-forwarded-for themselves: production must name a header its edge sets.
   if (env.production && !cfg.clientIpHeader) missing('clientIpHeader')
+  if (env.production && !cfg.providerSecretsKey) missing('providerSecretsKey')
+  if (cfg.providerSecretsKey && Buffer.from(cfg.providerSecretsKey, 'base64').length !== 32) {
+    ctx.addIssue({ code: 'custom', path: ['providerSecretsKey'], message: 'must be 32 bytes in base64' })
+  }
   if (cfg.googleClientId && !cfg.googleClientSecret) missing('googleClientSecret')
   if (cfg.googleClientSecret && !cfg.googleClientId) missing('googleClientId')
   // MCP is served by this API at `/mcp`, so the resource URL (token audience) must be exactly that.
@@ -68,10 +75,27 @@ export function parseConfig(rawConfig: unknown, env: Env = { production: process
 
 let cached: ReturnType<typeof build> | undefined
 
+/** The longest one email may take while a request waits for it. */
+const REQUEST_SEND_LIMIT_MS = 20_000
+
 function build(rawConfig: unknown) {
   const cfg = parseConfig(rawConfig)
   const db = createDb(cfg.databaseUrl)
-  const sendEmail = cfg.mail.kind === 'resend' ? resendSender(cfg.mail) : smtpSender(cfg.mail)
+  // Sent while a request waits (Better Auth's emails, the owner's invitation, SA-05): bounded well under an edge's
+  // limit (API Gateway answers 504 at about 29 s), so a slow mail service ends as an uncertain send the API can report.
+  const sendEmail = cfg.mail.kind === 'resend' ? resendSender({ ...cfg.mail, timeoutMs: REQUEST_SEND_LIMIT_MS }) : smtpSender({ ...cfg.mail, timeoutMs: REQUEST_SEND_LIMIT_MS, deadlineMs: REQUEST_SEND_LIMIT_MS })
+  const providerRegistry = makeProviderRegistry<ProviderKind>(db, makeSecretBox(secretsKey(cfg.providerSecretsKey, cfg.authSecret)), (providerId) =>
+    // Sealed with another key (NITRO_PROVIDER_SECRETS_KEY changed): skipped until staff enter its credentials again.
+    console.error(JSON.stringify({ level: 'error', msg: 'provider credentials unreadable', providerId })),
+  )
+  // The queue's email providers: the enabled global providers in order (SA-17), else the mail config.
+  const notifications = createNotifications(db, {
+    mail: cfg.mail,
+    emailProviders: async () => {
+      const { enabled, disabled } = await providerRegistry.channelWithSecrets('email')
+      return { chain: enabled.map((p) => providerEmailSender(p)), standby: disabled.map((p) => providerEmailSender(p)) }
+    },
+  })
   const auth = createAuth({
     db,
     secret: cfg.authSecret,
@@ -103,12 +127,16 @@ function build(rawConfig: unknown) {
     /** SA-15: the platform's default messages to clients. */
     defaultMessages: makeDefaultMessageUseCases(makeDefaultMessages(db)),
     /** SA-08: the trial policy, trials, and the job that sends notices and ends trials (notices go through the queue). */
-    trials: makeTrialUseCases(makeTrialStore(db), createNotifications(db, { mail: cfg.mail }).enqueue, (error, { tenantId, step }) =>
+    trials: makeTrialUseCases(makeTrialStore(db), notifications.enqueue, (error, { tenantId, step }) =>
       // One structured line per failed step; the job goes on with the other businesses and retries this one next run.
       console.error(JSON.stringify({ level: 'error', msg: 'trial job step failed', tenantId, step, error: error instanceof Error ? error.message : String(error) })),
     ),
     /** SA-05: assisted business creation; the owner's link to set a password is Better Auth's reset link. */
     businesses: makeBusinessUseCases(makeBusinessProvisioning(db), makeOwnerInvitations(auth, { sendEmail, webOrigin: cfg.webOrigin, revokeEarlierLinks: (userId) => revokePasswordResetTokens(db, userId) }), makeTrialStore(db)),
+    /** SA-17: global providers, credentials sealed with NITRO_PROVIDER_SECRETS_KEY. */
+    providers: makeProviderUseCases(providerRegistry, providerTester),
+    /** The notification queue: `process` is one worker run (to be scheduled). */
+    notifications,
     /** SA-14: the module catalog and which modules each business has on. */
     modules: makeModuleUseCases(makeModuleCatalog(db)),
     /** SA-03: for writes outside the tables Postgres guards (API keys are Better Auth rows). */

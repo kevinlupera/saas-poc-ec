@@ -346,3 +346,49 @@ export const trialPolicy = pgTable(
     check('trial_policy_on_expiry_check', sql`${t.onExpiry} in ('free', 'block')`),
   ],
 )
+
+/**
+ * Global providers (SA-17): the platform's email, WhatsApp, SMS and storage accounts. `settings` holds what is not
+ * secret (addresses, hosts); `secrets` holds the credentials as sealed by the API (AES-256-GCM, `SecretBox`), never
+ * in clear, with `secret_hints` (last characters) for staff. Per channel, `priority` orders them: the first enabled
+ * is used, the next ones only when it fails clearly.
+ */
+export const platformProvider = pgTable(
+  'platform_provider',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    channel: text('channel').$type<'email' | 'whatsapp' | 'sms' | 'storage'>().notNull(),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    settings: jsonb('settings').$type<Record<string, string>>().notNull(),
+    secrets: text('secrets').notNull(),
+    secretHints: jsonb('secret_hints').$type<Record<string, string>>().notNull(),
+    priority: integer('priority').notNull(),
+    enabled: boolean('enabled').notNull(),
+    updatedBy: text('updated_by').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('platform_provider_channel_idx').on(t.channel, t.priority),
+    check('platform_provider_channel_check', sql`${t.channel} in ('email', 'whatsapp', 'sms', 'storage')`),
+    check('platform_provider_priority_check', sql`${t.priority} between 1 and 10`),
+    check('platform_provider_settings_check', sql`jsonb_typeof(${t.settings}) = 'object'`),
+    // A sealed value (`v1.<iv>.<tag>.<data>`), never a secret in clear.
+    check('platform_provider_secrets_sealed_check', sql`${t.secrets} ~ '^v1\\.'`),
+  ],
+)
+
+/** Every change to a provider (SA-17), append-only: who, when and what, in words, never a secret. */
+export const platformProviderEvent = pgTable(
+  'platform_provider_event',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    providerId: uuid('provider_id')
+      .notNull()
+      .references(() => platformProvider.id),
+    summary: text('summary').notNull(),
+    actorId: text('actor_id').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [index('platform_provider_event_provider_idx').on(t.providerId, t.at), check('platform_provider_event_actor_check', sql`length(${t.actorId}) > 0`)],
+)
