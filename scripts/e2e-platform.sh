@@ -114,6 +114,10 @@ R=$(call POST "/api/tenants/$ORG/api-keys" "$OWNER" "$KEY_BODY"); expect "suspen
 AUTH_KEY_BODY="{\"name\":\"k\",\"configId\":\"org-keys\",\"organizationId\":\"$ORG\"}"
 R=$(call POST /api/auth/api-key/create "$OWNER" "$AUTH_KEY_BODY"); expect "suspended: no new API keys through Better Auth either" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
 R=$(call POST /api/auth/api-key/create "" "$AUTH_KEY_BODY"); expect "suspended: not readable without a session" "401 UNAUTHORIZED_SESSION" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+# Deleting the business would drop its suspension (tenant_account cascades) while its data and keys stay: refused.
+DELETE_ORG_BODY="{\"organizationId\":\"$ORG\"}"
+R=$(call POST /api/auth/organization/delete "$OWNER" "$DELETE_ORG_BODY"); expect "suspended: the owner cannot delete the business" "404 ORGANIZATION_DELETION_DISABLED" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+expect "suspended: still suspended after the delete attempt" "1" "$($PSQL -c "SELECT count(*) FROM tenant_account WHERE organization_id = '$ORG' AND suspended_at IS NOT NULL")"
 expect "suspended: data kept" "$BEFORE" "$($PSQL -c "SELECT count(*) FROM appointment WHERE tenant_id = '$ORG'")"
 R=$(call GET "/api/platform/tenants?query=p$S-platform&status=suspended" "$SUP"); expect "suspended: listed as suspended" 1 "$(echo "$R" | field "d['total']")"
 R=$(call GET "/api/platform/tenants/$ORG" "$SUP"); expect "suspended: audited with its reason" "suspended unpaid sa$S@t.co" "$(echo "$R" | field "d['statusHistory'][0]['kind']") $(echo "$R" | field "d['statusHistory'][0]['reason']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
