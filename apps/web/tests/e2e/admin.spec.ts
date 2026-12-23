@@ -171,3 +171,33 @@ test('superadmin publishes a new version and migrates the tenants on the old one
   await expect(page.getByText('Migraste 3 negocios a la versión 2 de Pro.')).toBeVisible()
   expect(bodies[1]).toEqual({ reason: 'Nuevo precio' })
 })
+
+const tenantPage = (items: unknown[], total = items.length) => ({ items, page: 1, pageSize: 25, total, verticals: ['barberia'] })
+const tenant = { id: 'org-1', name: 'Barbería Ana', slug: 'barberia-ana', createdAt: '2026-11-02T15:00:00.000Z', status: 'trial', vertical: 'barberia', ownerEmail: 'ana@example.test', plan: { id: plan.id, code: 'pro', name: 'Pro', version: 1, outdated: true } }
+
+test('staff list tenants and filter them; only filled filters reach the API', async ({ page }) => {
+  const queries: URLSearchParams[] = []
+  await me(page, { kind: 'user', id: 'fin', platformRole: 'finanzas' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants**', route => {
+    const query = new URL(route.request().url()).searchParams
+    queries.push(query)
+    return json(route, query.get('status') === 'suspended' ? tenantPage([], 0) : tenantPage([tenant], 30))
+  })
+  await page.goto('/admin')
+  const row = page.getByRole('row', { name: /Barbería Ana/ })
+  await expect(row).toContainText('En prueba')
+  await expect(row).toContainText('Pro v1')
+  await expect(row).toContainText('Versión anterior')
+  await expect(row).toContainText('ana@example.test')
+  await expect(page.getByText('Página 1 de 2')).toBeVisible()
+  expect([...queries[0]!.keys()]).toEqual(['page'])
+
+  await page.getByLabel('Estado').selectOption('suspended')
+  await page.getByLabel('Plan').selectOption('Pro')
+  await page.getByLabel('Buscar por nombre, slug o email del dueño').fill('ana')
+  await page.getByRole('button', { name: 'Buscar' }).click()
+  await expect(page.getByText('Ningún negocio coincide con la búsqueda.')).toBeVisible()
+  const last = queries.at(-1)!
+  expect(Object.fromEntries(last)).toEqual({ status: 'suspended', plan: plan.id, query: 'ana', page: '1' })
+})

@@ -34,11 +34,13 @@ onMounted(load)
     <Button @click="load">Reintentar</Button>
   </div>
   <AdminTwoFactorSetup v-else-if="me?.twoFactorRequired" class="max-w-md" @done="load" />
-  <Tabs v-else-if="me?.platformRole" :default-value="superadmin ? 'staff' : 'plans'" class="space-y-6">
+  <Tabs v-else-if="me?.platformRole" default-value="tenants" class="space-y-6">
     <TabsList>
-      <TabsTrigger v-if="superadmin" value="staff">Equipo</TabsTrigger>
+      <TabsTrigger value="tenants">Negocios</TabsTrigger>
       <TabsTrigger value="plans">Planes</TabsTrigger>
+      <TabsTrigger v-if="superadmin" value="staff">Equipo</TabsTrigger>
     </TabsList>
+    <TabsContent value="tenants"><AdminTenants /></TabsContent>
     <TabsContent v-if="superadmin" value="staff"><AdminStaff :self-id="me.id" /></TabsContent>
     <TabsContent value="plans"><AdminPlans :can-manage="superadmin" /></TabsContent>
   </Tabs>

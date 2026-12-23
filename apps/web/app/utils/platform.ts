@@ -51,5 +51,8 @@ export function formatMoney(minor: number, currency: string) {
   }
 }
 
+/** Tenant status (SA-01) as staff call it. */
+export const TENANT_STATUS_LABELS = { trial: 'En prueba', active: 'Activo', past_due: 'Moroso', suspended: 'Suspendido' } as const
+
 /** null -> 'Ilimitado'. */
 export const limitText = (value: number | null) => (value === null ? 'Ilimitado' : String(value))

@@ -2,8 +2,8 @@
 // Config arrives as `unknown` (Nitro runtimeConfig) and is validated here, so this file
 // has no Nitro auto-imports and typechecks the same from api and web.
 import { betterAuthIdentity, createAuth, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
-import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makePlanUseCases } from '@saas/core'
-import { createDb, findMemberRole, makeBookingRepository, makePlanCatalog } from '@saas/db'
+import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makePlanUseCases, makeTenantUseCases } from '@saas/core'
+import { createDb, findMemberRole, makeBookingRepository, makePlanCatalog, makeTenantAdmin } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -92,6 +92,8 @@ function build(rawConfig: unknown) {
     bookAppointment: makeBookAppointment({ bookings: makeBookingRepository(db) }),
     /** SA-07: plans and tenant subscriptions, for platform staff. */
     plans: makePlanUseCases(makePlanCatalog(db)),
+    /** SA-01 onward: tenants as platform staff see them. */
+    tenants: makeTenantUseCases(makeTenantAdmin(db)),
   }
 }
 
