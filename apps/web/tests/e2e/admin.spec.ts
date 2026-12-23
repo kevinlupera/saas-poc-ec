@@ -817,7 +817,7 @@ test('moving a provider to another server asks for its credentials again; a new 
   await page.getByLabel('Reemplazar las credenciales guardadas').check()
   // Ticked with the fields empty would erase the stored password: refused unless "no login" is chosen on purpose.
   await page.getByRole('button', { name: 'Guardar' }).click()
-  await expect(page.getByText('Escribe las credenciales para el nuevo servidor', { exact: false })).toBeVisible()
+  await expect(page.getByText('Escribe las credenciales nuevas', { exact: false })).toBeVisible()
   expect(bodies).toHaveLength(1)
   await page.getByLabel('Usuario (opcional)', { exact: true }).fill('mailer')
   await page.getByLabel('Contraseña (opcional)', { exact: true }).fill('nueva-clave')
@@ -849,4 +849,24 @@ test('a provider moved to a server with no login drops its credentials only when
   await page.getByRole('button', { name: 'Guardar' }).click()
   await expect(page.getByText('Proveedor actualizado.')).toBeVisible()
   expect(bodies).toEqual([{ kind: 'smtp', name: 'Mailpit', settings: { host: 'relay.interno.test', port: '1025', from: 'a@b.test' }, priority: 1, enabled: true, secrets: {} }])
+})
+
+test('an S3 provider moved to another endpoint asks for its keys, with no word of a no-login box', async ({ page }) => {
+  const s3 = { ...provider, id: 'p2', kind: 's3', channel: 'storage', name: 'Archivos', settings: { bucket: 'b', region: 'us-east-1' }, secretHints: { accessKeyId: '…KEY1', secretAccessKey: '•••' } }
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => json(route, { users: [], total: 0 }))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/providers', route => json(route, [s3]))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Proveedores' }).click()
+  await page.getByRole('button', { name: 'Cambiar', exact: true }).click()
+  await page.getByLabel('Endpoint', { exact: false }).fill('https://otro.example')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  const refusal = page.getByText('Cambiaste el tipo o el servidor del proveedor', { exact: false })
+  await expect(refusal).toBeVisible()
+  await expect(refusal).not.toContainText('Sin usuario ni contraseña')
+  await page.getByLabel('Reemplazar las credenciales guardadas').check()
+  await expect(page.getByLabel('Sin usuario ni contraseña', { exact: false })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Escribe las credenciales nuevas: sin ellas se borrarían las guardadas.', { exact: true })).toBeVisible()
 })

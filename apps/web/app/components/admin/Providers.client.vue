@@ -63,13 +63,13 @@ async function save() {
   const moved = Boolean(id) && (form.kind !== before.kind || (spec.destination ?? []).some((k) => (settings[k] ?? '') !== (before.settings?.[k] ?? '')))
   const noLoginHint = form.kind === 'smtp' ? ' Si ese servidor no pide usuario ni contraseña, marca "Sin usuario ni contraseña".' : ''
   if (moved && !form.replaceSecrets) {
-    invalid.value = `Cambiaste el tipo o el servidor del proveedor: marca "Reemplazar las credenciales guardadas" y escribe las del nuevo servidor.${noLoginHint}`
+    invalid.value = `Cambiaste el tipo o el servidor del proveedor: marca "Reemplazar las credenciales guardadas" y escribe las nuevas.${noLoginHint}`
     return
   }
   // Empty fields there would erase the stored credentials, not keep them: with some stored, they are typed, or "no
   // login" is ticked on purpose.
   if (moved && before.hadSecrets && !noLogin && !Object.keys(secrets).length) {
-    invalid.value = `Escribe las credenciales para el nuevo servidor: sin ellas se borrarían las guardadas.${noLoginHint}`
+    invalid.value = `Escribe las credenciales nuevas: sin ellas se borrarían las guardadas.${noLoginHint}`
     return
   }
   // On a change, "replace" with every field empty keeps the stored credentials: removing them takes the explicit "no
