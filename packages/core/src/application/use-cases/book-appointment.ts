@@ -1,6 +1,7 @@
 import { availableSlots, type Slot } from '../../domain/availability.ts'
 import type { AppointmentStatus } from '../../domain/appointment-status.ts'
 import { localToUtc, utcToLocal } from '../../domain/time.ts'
+import { PlanLimitReachedError } from '../../domain/plan.ts'
 import { ForbiddenError } from '../errors.ts'
 import type { BookingContext, BookingRepository } from '../ports/out/booking-repository.ts'
 
@@ -157,6 +158,7 @@ export const makeBookAppointment =
       createdBy: actorId,
       now,
     })
+    if (stored === 'plan_limit') throw new PlanLimitReachedError('maxBookingsPerMonth')
     if (stored === 'taken') throw new SlotTakenError(nearestAlternatives(offeredSlots(await load(), startsAt, now, rules), startsAt))
 
     return {

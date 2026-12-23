@@ -47,6 +47,22 @@ defineRouteMeta({
       400: { description: 'Invalid body' },
       401: { description: 'No valid credentials' },
       403: { description: 'Not a member of this tenant, no agenda permission, or own agenda only and another professional' },
+      402: {
+        description: "`plan_limit_reached`: the tenant's plan allows no more appointments this month (`limit`: `maxBookingsPerMonth`)",
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['code', 'limit', 'message'],
+              properties: {
+                code: { type: 'string', enum: ['plan_limit_reached'] },
+                limit: { type: 'string', enum: ['maxProfessionals', 'maxLocations', 'maxBookingsPerMonth'] },
+                message: { type: 'string' },
+              },
+            },
+          },
+        },
+      },
       404: { description: 'The professional or the service does not exist in this tenant' },
       409: {
         description: '`slot_taken`: another booking took the time just now. `slot_unavailable`: the time is not offered. Both list up to three alternatives.',
@@ -75,10 +91,10 @@ defineRouteMeta({
   },
 })
 
-import { SlotTakenError, SlotUnavailableError } from '@saas/core'
+import { PlanLimitReachedError, SlotTakenError, SlotUnavailableError } from '@saas/core'
 import { BookAppointmentRequestSchema } from '@saas/shared'
 import { getContainer } from '../../../utils/container'
-import { bookAppointment, bookingConflict } from '../../../utils/endpoints'
+import { bookAppointment, bookingConflict, planLimitReached } from '../../../utils/endpoints'
 import { asHttpAsync, requirePrincipal } from '../../../utils/principal'
 
 /** Books an appointment. Authorization happens in the shared `bookAppointment`, like the MCP tool. */
@@ -94,6 +110,11 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201)
     return booked
   } catch (e) {
+    // Same top-level shape as the 409: which limit, so the panel can offer an upgrade (SA-07).
+    if (e instanceof PlanLimitReachedError) {
+      setResponseStatus(event, 402)
+      return planLimitReached(e)
+    }
     if (!(e instanceof SlotTakenError || e instanceof SlotUnavailableError)) throw e
     setResponseStatus(event, 409)
     return bookingConflict(e)

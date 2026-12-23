@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01).
+# Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
+# There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
+# owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
+set -u
+. "$(dirname "$0")/lib-auth.sh"
+. "$(dirname "$0")/lib-staff.sh"
+PSQL=${PSQL:-docker compose exec -T postgres psql -U saas -d saas -v ON_ERROR_STOP=1 -qtA}
+S=$RANDOM$RANDOM; FAIL=0
+expect(){ if [ "$2" = "$3" ]; then echo "ok   $1 ($2)"; else echo "FAIL $1: expected '$2', got '$3'"; FAIL=1; fi; }
+# call METHOD PATH COOKIE [BODY] -> body, then the status on the last line.
+call(){ curl -s -m 30 -w '\n%{http_code}' -X "$1" "$B$2" -H "$J" -H "$O" ${3:+-H "cookie: $3"} ${4:+-d "$4"}; }
+code(){ tail -1; }
+field(){ sed '$d' | python3 -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1],{'d':d}))" "$1"; }
+
+SA=$(staff_session "sa$S@t.co" superadmin)
+SUP=$(staff_session "sup$S@t.co" soporte "$SA")
+expect "superadmin session" superadmin "$(call GET /api/me "$SA" | field "d.get('platformRole')")"
+expect "soporte session" soporte "$(call GET /api/me "$SUP" | field "d.get('platformRole')")"
+NO2FA=$(verified_signup "no2fa$S@t.co"); pnpm --silent --filter @saas/db db:superadmin "no2fa$S@t.co" > /dev/null
+NO2FA=$(staff_post sign-in/email "{\"email\":\"no2fa$S@t.co\",\"password\":\"$STAFF_PW\"}" | cookies)
+OWNER=$(verified_signup "owner$S@t.co")
+ORG=$(curl -s -m 30 -X POST "$B/api/auth/organization/create" -H "$J" -H "$O" -H "cookie: $OWNER" -d "{\"name\":\"platform\",\"slug\":\"p$S-platform\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+curl -s -m 30 -o /dev/null -X POST "$B/api/auth/organization/set-active" -H "$J" -H "$O" -H "cookie: $OWNER" -d "{\"organizationId\":\"$ORG\"}"
+
+# --- SA-07: plans ---
+# Bodies and responses are built outside quoted substitutions (macOS bash 3.2 brace-expands "{...,...}" there).
+TERMS='{"priceCents":1900,"currency":"usd","maxProfessionals":null,"maxLocations":1,"maxBookingsPerMonth":1,"whatsappCredits":0,"smsCredits":0,"modules":[]}'
+PLAN_BODY="{\"code\":\"e2e-$S\",\"name\":\"E2E\",\"terms\":$TERMS}"
+BAD_BODY="{\"code\":\"e2e-x$S\",\"name\":\"E2E\",\"terms\":${TERMS/1900/-1}}"
+R=$(call GET /api/platform/plans); expect "plans: no session" "401 Unauthorized" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call GET /api/platform/plans "$OWNER"); expect "plans: tenant owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call GET /api/platform/plans "$NO2FA"); expect "plans: staff without 2FA" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+expect "plans: soporte reads" 200 "$(call GET /api/platform/plans "$SUP" | code)"
+R=$(call POST /api/platform/plans "$SUP" "$PLAN_BODY"); expect "plans: soporte cannot create" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST /api/platform/plans "$SA" "$PLAN_BODY")
+expect "plans: superadmin creates" 201 "$(echo "$R" | code)"
+expect "plans: currency normalized" USD "$(echo "$R" | field "d['current']['currency']")"
+PLAN=$(echo "$R" | field "d['id']")
+R=$(call POST /api/platform/plans "$SA" "$PLAN_BODY"); expect "plans: code is unique" "409 plan_code_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call POST /api/platform/plans "$SA" "$BAD_BODY"); expect "plans: invalid terms" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'priceCents' in d['message']")"
+ASSIGN="{\"planId\":\"$PLAN\",\"reason\":\"sold\"}"
+R=$(call PUT "/api/platform/tenants/nope-$S/plan" "$SA" "$ASSIGN"); expect "plans: tenant plan, unknown tenant" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call PUT "/api/platform/tenants/$ORG/plan" "$SUP" "$ASSIGN"); expect "plans: soporte cannot move a tenant" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+NO_REASON="{\"planId\":\"$PLAN\",\"reason\":\" \"}"
+R=$(call PUT "/api/platform/tenants/$ORG/plan" "$SA" "$NO_REASON"); expect "plans: reason required" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'reason' in d['message']")"
+expect "plans: superadmin moves the tenant" 200 "$(call PUT "/api/platform/tenants/$ORG/plan" "$SA" "$ASSIGN" | code)"
+
+# Monthly booking limit 1, enforced on the tenant's own booking route.
+IDS=$($PSQL <<SQL
+WITH l AS (INSERT INTO location (tenant_id, name) VALUES ('$ORG', 'Main') RETURNING id),
+     p AS (INSERT INTO professional (tenant_id, location_id, name) SELECT '$ORG', id, 'Ana' FROM l RETURNING id),
+     s AS (INSERT INTO service (tenant_id, name, duration_min) VALUES ('$ORG', 'Cut', 30) RETURNING id),
+     lh AS (INSERT INTO schedule_rule (tenant_id, location_id, weekday, start_time, end_time) SELECT '$ORG', l.id, d, '08:00', '18:00' FROM l, generate_series(0, 6) d),
+     ph AS (INSERT INTO professional_hours (tenant_id, professional_id, weekday, start_time, end_time) SELECT '$ORG', p.id, d, '08:00', '18:00' FROM p, generate_series(0, 6) d)
+SELECT p.id || ' ' || s.id FROM p, s;
+SQL
+)
+read -r PRO SVC <<<"$IDS"
+DAY=$(python3 -c "import datetime as d; print((d.datetime.now(d.timezone(d.timedelta(hours=-5))).date()+d.timedelta(days=1)).isoformat())")
+book(){ local body="{\"professionalId\":\"$PRO\",\"serviceId\":\"$SVC\",\"startsAt\":\"${DAY}T$1:00:00Z\"}"; call POST "/api/tenants/$ORG/appointments" "$OWNER" "$body"; }
+R=$(book 15); expect "limit: first booking of the month" 201 "$(echo "$R" | code)"
+R=$(book 16)
+expect "limit: second booking over the plan" "402 plan_limit_reached" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+expect "limit: names the limit" maxBookingsPerMonth "$(echo "$R" | field "d['limit']")"
+expect "limit: a second location is over the plan" 1 "$($PSQL -c "INSERT INTO location (tenant_id, name) VALUES ('$ORG', 'Second')" 2>&1 | grep -c "plan limit reached: locations")"
+
+# A new version does not touch the tenant until it is migrated.
+V2_BODY="{\"name\":\"E2E 2\",\"terms\":${TERMS/\"maxBookingsPerMonth\":1/\"maxBookingsPerMonth\":5}}"
+R=$(call PUT "/api/platform/plans/$PLAN" "$SA" "$V2_BODY")
+expect "versions: new version published" 2 "$(echo "$R" | field "d['current']['version']")"
+expect "versions: the tenant stays on version 1" 1 "$(echo "$R" | field "d['subscribers']['outdated']")"
+R=$(book 16); expect "versions: still over the old limit" "402 plan_limit_reached" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+R=$(call POST /api/platform/plans/00000000-0000-4000-8000-000000000000/migrations "$SA" '{"reason":"r"}'); expect "versions: unknown plan" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST "/api/platform/plans/$PLAN/migrations" "$SA" '{"reason":"price change"}'); expect "versions: migrate subscribers" "1 2" "$(echo "$R" | field "d['migrated']") $(echo "$R" | field "d['version']")"
+R=$(book 16); expect "versions: new limit applies after the migration" 201 "$(echo "$R" | code)"
+
+# --- SA-01: tenant list ---
+R=$(call GET "/api/platform/tenants?query=p$S-platform" "$SUP"); expect "tenants: soporte searches by slug" "200 1" "$(echo "$R" | code) $(echo "$R" | field "d['total']")"
+expect "tenants: shows the plan" "e2e-$S 2" "$(echo "$R" | field "d['items'][0]['plan']['code']") $(echo "$R" | field "d['items'][0]['plan']['version']")"
+expect "tenants: shows the owner" "owner$S@t.co" "$(echo "$R" | field "d['items'][0]['ownerEmail']")"
+R=$(call GET "/api/platform/tenants?query=OWNER$S@T.CO" "$SUP"); expect "tenants: search by owner email, any case" 1 "$(echo "$R" | field "d['total']")"
+R=$(call GET "/api/platform/tenants?plan=$PLAN&status=active" "$SA"); expect "tenants: plan and status filters" True "$(echo "$R" | field "any(t['id'] == '$ORG' for t in d['items'])")"
+R=$(call GET "/api/platform/tenants?query=p$S-platform&status=trial" "$SA"); expect "tenants: another status excludes it" 0 "$(echo "$R" | field "d['total']")"
+R=$(call GET "/api/platform/tenants?status=moroso" "$SA"); expect "tenants: unknown status" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'status' in d['message']")"
+R=$(call GET "/api/platform/tenants?pageSize=101" "$SA"); expect "tenants: page size over 100" 400 "$(echo "$R" | code)"
+R=$(call GET /api/platform/tenants "$OWNER"); expect "tenants: tenant owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call GET /api/platform/tenants); expect "tenants: no session" "401 Unauthorized" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+
+[ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

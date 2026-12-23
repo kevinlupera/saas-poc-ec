@@ -50,7 +50,9 @@ test('staff without 2FA must enroll before anything else', async ({ page }) => {
   await expect(page.getByText('aaaa-1111', { exact: true })).toBeVisible()
   await page.getByLabel('Código de 6 dígitos').fill('123456')
   await page.getByRole('button', { name: 'Confirmar' }).click()
-  await expect(page.getByText('Tu rol (soporte) aún no tiene pantallas', { exact: false })).toBeVisible()
+  // Soporte gets the read-only plans screen, without the staff tab.
+  await expect(page.getByRole('tab', { name: 'Planes' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Equipo' })).toHaveCount(0)
 })
 
 test('non-staff get no admin screens', async ({ page }) => {
@@ -70,6 +72,7 @@ test('superadmin lists staff and changes a role', async ({ page }) => {
     return json(route, { user: { ...user, id: body.userId, role: body.role } })
   })
   await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Equipo' }).click()
   await expect(page.getByText('help@example.test', { exact: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'Pendiente' })).toBeVisible()
   const request = page.waitForRequest('**/api/auth/admin/set-role')
@@ -112,10 +115,132 @@ test('superadmin cannot change their own role, and a refused change shows the st
     json(route, { users: [user, { ...user, id: 'staff-2', email: 'help@example.test', role: 'soporte' }], total: 2 }))
   await page.route('http://localhost:3001/api/auth/admin/set-role', route => json(route, { code: 'FORBIDDEN', message: 'no' }, 403))
   await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Equipo' }).click()
   await expect(page.getByText('help@example.test', { exact: true })).toBeVisible()
   await expect(page.getByLabel(`Rol de ${user.email}`)).toHaveCount(0)
   await expect(page.getByRole('row', { name: new RegExp(user.email) }).getByRole('button', { name: 'Quitar del equipo' })).toHaveCount(0)
   await page.getByLabel('Rol de help@example.test').selectOption('finanzas')
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(page.getByLabel('Rol de help@example.test')).toHaveValue('soporte')
+})
+
+const plan = {
+  id: '11111111-1111-4111-8111-111111111111',
+  code: 'pro',
+  name: 'Pro',
+  current: { id: 'v1', version: 1, createdAt: '2026-12-01T00:00:00.000Z', priceCents: 1900, currency: 'USD', maxProfessionals: 3, maxLocations: null, maxBookingsPerMonth: 500, whatsappCredits: 100, smsCredits: 0, modules: ['reminders'] },
+  subscribers: { current: 2, outdated: 1 },
+}
+
+test('soporte reads plans but cannot change them', async ({ page }) => {
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Planes' }).click()
+  await expect(page.getByRole('heading', { name: /Pro/ })).toBeVisible()
+  await expect(page.getByText('Ilimitado')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Nuevo plan' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Editar/ })).toHaveCount(0)
+})
+
+test('superadmin publishes a new version and migrates the tenants on the old one', async ({ page }) => {
+  let current = plan
+  const bodies: unknown[] = []
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => json(route, { users: [], total: 0 }))
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [current]))
+  await page.route(`http://localhost:3001/api/platform/plans/${plan.id}`, route => {
+    bodies.push(route.request().postDataJSON())
+    current = { ...plan, current: { ...plan.current, version: 2, priceCents: 2900 }, subscribers: { current: 0, outdated: 3 } }
+    return json(route, current)
+  })
+  await page.route(`http://localhost:3001/api/platform/plans/${plan.id}/migrations`, route => {
+    bodies.push(route.request().postDataJSON())
+    current = { ...current, subscribers: { current: 3, outdated: 0 } }
+    return json(route, { migrated: 3, version: 2 })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Planes' }).click()
+  await page.getByRole('button', { name: 'Editar (nueva versión)' }).click()
+  await page.getByLabel('Precio mensual').fill('29')
+  await page.getByLabel('Sedes').fill('')
+  await page.getByRole('button', { name: 'Publicar nueva versión' }).click()
+  await expect(page.getByText('Publicaste la versión 2 de Pro.')).toBeVisible()
+  expect(bodies[0]).toEqual({ name: 'Pro', terms: { ...plan.current, id: undefined, version: undefined, createdAt: undefined, priceCents: 2900 } })
+  await page.getByRole('button', { name: 'Migrar a la versión 2' }).click()
+  await page.getByLabel('Motivo de la migración').fill('Nuevo precio')
+  await page.getByRole('button', { name: 'Migrar 3 negocios' }).click()
+  await expect(page.getByText('Migraste 3 negocios a la versión 2 de Pro.')).toBeVisible()
+  expect(bodies[1]).toEqual({ reason: 'Nuevo precio' })
+})
+
+const tenantPage = (items: unknown[], total = items.length) => ({ items, page: 1, pageSize: 25, total, verticals: ['barberia'] })
+const tenant = { id: 'org-1', name: 'Barbería Ana', slug: 'barberia-ana', createdAt: '2026-11-02T15:00:00.000Z', status: 'trial', vertical: 'barberia', ownerEmail: 'ana@example.test', plan: { id: plan.id, code: 'pro', name: 'Pro', version: 1, outdated: true } }
+
+test('staff list tenants and filter them; only filled filters reach the API', async ({ page }) => {
+  const queries: URLSearchParams[] = []
+  await me(page, { kind: 'user', id: 'fin', platformRole: 'finanzas' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants**', route => {
+    const query = new URL(route.request().url()).searchParams
+    queries.push(query)
+    return json(route, query.get('status') === 'suspended' ? tenantPage([], 0) : tenantPage([tenant], 30))
+  })
+  await page.goto('/admin')
+  const row = page.getByRole('row', { name: /Barbería Ana/ })
+  await expect(row).toContainText('En prueba')
+  await expect(row).toContainText('Pro v1')
+  await expect(row).toContainText('Versión anterior')
+  await expect(row).toContainText('ana@example.test')
+  await expect(page.getByText('Página 1 de 2')).toBeVisible()
+  expect([...queries[0]!.keys()]).toEqual(['page'])
+
+  await page.getByLabel('Estado', { exact: true }).selectOption('suspended')
+  await page.getByLabel('Plan', { exact: true }).selectOption('Pro')
+  await page.getByLabel('Buscar por nombre, slug o email del dueño').fill('ana')
+  await page.getByRole('button', { name: 'Buscar' }).click()
+  await expect(page.getByText('Ningún negocio coincide con la búsqueda.')).toBeVisible()
+  const last = queries.at(-1)!
+  expect(Object.fromEntries(last)).toEqual({ status: 'suspended', plan: plan.id, query: 'ana', page: '1' })
+})
+
+test('paging keeps the filters of the page on screen, even after the form changed', async ({ page }) => {
+  const queries: Record<string, string>[] = []
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants**', route => {
+    const query = Object.fromEntries(new URL(route.request().url()).searchParams)
+    queries.push(query)
+    return json(route, { ...tenantPage([tenant], 30), page: Number(query.page) })
+  })
+  await page.goto('/admin')
+  await page.getByLabel('Estado', { exact: true }).selectOption('trial')
+  await page.getByRole('button', { name: 'Buscar' }).click()
+  await expect(page.getByText('Página 1 de 2')).toBeVisible()
+  // Changed but not searched: the next page still uses the applied filter.
+  await page.getByLabel('Estado', { exact: true }).selectOption('suspended')
+  await page.getByRole('button', { name: 'Siguiente' }).click()
+  await expect(page.getByText('Página 2 de 2')).toBeVisible()
+  expect(queries.at(-1)).toEqual({ status: 'trial', page: '2' })
+})
+
+test('a page past a total that shrank moves to the new last page', async ({ page }) => {
+  const queries: string[] = []
+  let shrunk = false
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants**', route => {
+    const p = Number(new URL(route.request().url()).searchParams.get('page'))
+    queries.push(String(p))
+    if (p === 2) shrunk = true
+    // 26 tenants at first (2 pages); by the time page 2 is asked for, one left (25, 1 page).
+    const total = shrunk ? 25 : 26
+    return json(route, { ...tenantPage(p === 2 ? [] : [tenant], total), page: p })
+  })
+  await page.goto('/admin')
+  await expect(page.getByText('Página 1 de 2')).toBeVisible()
+  await page.getByRole('button', { name: 'Siguiente' }).click()
+  await expect(page.getByRole('row', { name: /Barbería Ana/ })).toBeVisible()
+  await expect(page.getByText('25 negocios')).toBeVisible()
+  expect(queries).toEqual(['1', '2', '1'])
 })

@@ -31,6 +31,12 @@ const AUTH_TABLES = new Set([
   'verification',
 ])
 
+/**
+ * Platform tables (SA-07 onward): the platform's own data, no RLS, written only by platform use cases. They must not
+ * have a `tenant_id` column, so tenant data can never hide in one. Add new ones here and say why in their schema.
+ */
+const PLATFORM_TABLES = new Set(['plan', 'plan_version', 'tenant_subscription', 'subscription_event', 'tenant_account'])
+
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
 const APP_URL = process.env.APP_DATABASE_URL ?? 'postgres://saas_app:saas_app@localhost:5433/saas'
 
@@ -120,9 +126,23 @@ test('every business table has tenant_id and forced RLS', async () => {
                    where table_schema = 'public' and table_name = c.relname and column_name = 'tenant_id') as has_tenant_id
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind = 'r'`)
-  const business = rows.filter((r) => !AUTH_TABLES.has(r.name) && r.name !== 'rls_probe')
+  const business = rows.filter((r) => !AUTH_TABLES.has(r.name) && !PLATFORM_TABLES.has(r.name) && r.name !== 'rls_probe')
   const bad = business.filter((r) => !r.has_tenant_id || !r.forced).map((r) => r.name)
   assert.deepEqual(bad, [], `business tables missing tenant_id or FORCE RLS: ${bad.join(', ')}`)
+})
+
+test('platform tables exist and carry no tenant_id', async () => {
+  const { rows } = await owner.query(
+    `select c.relname as name,
+            exists (select 1 from information_schema.columns
+                    where table_schema = 'public' and table_name = c.relname and column_name = 'tenant_id') as has_tenant_id
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relkind = 'r' and c.relname = any($1)`,
+    [[...PLATFORM_TABLES]],
+  )
+  assert.deepEqual(rows.map((r) => r.name).sort(), [...PLATFORM_TABLES].sort(), 'a listed platform table is missing')
+  const bad = rows.filter((r) => r.has_tenant_id).map((r) => r.name)
+  assert.deepEqual(bad, [], `platform tables must not hold tenant data (tenant_id): ${bad.join(', ')}`)
 })
 
 test('every business table has the current tenant_isolation policy (not one from an older helper)', async () => {
@@ -133,7 +153,7 @@ test('every business table has the current tenant_isolation policy (not one from
   const { rows: tables } = await owner.query("select tablename from pg_tables where schemaname = 'public'")
   const stale = tables
     .map((t) => t.tablename as string)
-    .filter((name) => !AUTH_TABLES.has(name) && name !== 'rls_probe')
+    .filter((name) => !AUTH_TABLES.has(name) && !PLATFORM_TABLES.has(name) && name !== 'rls_probe')
     .filter((name) => !/NULLIF/.test(byTable.get(name)?.qual ?? '') || !/NULLIF/.test(byTable.get(name)?.with_check ?? ''))
   assert.deepEqual(stale, [], `outdated or missing tenant_isolation policy; re-run tenantRlsSql in a new migration: ${stale.join(', ')}`)
 })

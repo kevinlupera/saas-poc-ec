@@ -46,6 +46,7 @@ export interface BookingRepository {
   /**
    * In ONE transaction: cancels the professional's overlapping expired holds (recording why), then creates the
    * appointment, confirmed. `'taken'` when another occupying appointment already holds any of that time.
+   * `'plan_limit'` when the tenant's plan allows no more appointments this month (SA-07).
    */
-  insert(appointment: NewAppointment): Promise<StoredAppointment | 'taken'>
+  insert(appointment: NewAppointment): Promise<StoredAppointment | 'taken' | 'plan_limit'>
 }

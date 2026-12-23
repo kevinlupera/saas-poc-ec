@@ -1,0 +1,58 @@
+// Platform admin (/admin) helpers. The API owns every rule; these only shape text for staff.
+
+type ApiFailure = { status?: number; statusCode?: number; data?: { data?: { code?: string } } }
+
+/** Spanish message for a failed platform API call (ofetch FetchError). */
+export function platformErrorMessage(cause: unknown, conflict = 'Ya existe un registro con esos datos.') {
+  const failure = cause && typeof cause === 'object' ? (cause as ApiFailure) : undefined
+  const status = failure?.status ?? failure?.statusCode
+  if (status === 400) return 'Revisa los datos: hay un campo vacío o fuera de rango.'
+  if (status === 401) return 'Tu sesión terminó. Inicia sesión de nuevo.'
+  if (status === 403) return 'Tu rol no permite esta acción.'
+  if (status === 404) return 'No lo encontramos. Puede que otra persona lo haya cambiado; recarga la página.'
+  if (status === 409) return conflict
+  return 'No pudimos completar la solicitud. Comprueba tu conexión e inténtalo de nuevo.'
+}
+
+/** Request lifecycle for platform screens: one action at a time, a Spanish error. */
+export function usePlatformAction(conflict?: string) {
+  const pending = ref(false)
+  const error = ref('')
+  async function run(action: () => Promise<void>) {
+    if (pending.value) return
+    pending.value = true
+    error.value = ''
+    try {
+      await action()
+    } catch (cause) {
+      error.value = platformErrorMessage(cause, conflict)
+    } finally {
+      pending.value = false
+    }
+  }
+  return { pending, error, run }
+}
+
+/** Decimal places of a currency's minor unit (USD 2, JPY 0); 2 for a code Intl does not know. */
+export function minorDigits(currency: string) {
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
+  } catch {
+    return 2
+  }
+}
+
+/** Amount in the currency's smallest unit -> '19,00 US$' style text (es-EC). */
+export function formatMoney(minor: number, currency: string) {
+  try {
+    return new Intl.NumberFormat('es-EC', { style: 'currency', currency }).format(minor / 10 ** minorDigits(currency))
+  } catch {
+    return `${minor} ${currency}`
+  }
+}
+
+/** Tenant status (SA-01) as staff call it. */
+export const TENANT_STATUS_LABELS = { trial: 'En prueba', active: 'Activo', past_due: 'Moroso', suspended: 'Suspendido' } as const
+
+/** null -> 'Ilimitado'. */
+export const limitText = (value: number | null) => (value === null ? 'Ilimitado' : String(value))

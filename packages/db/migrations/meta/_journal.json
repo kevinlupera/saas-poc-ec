@@ -50,6 +50,20 @@
       "when": 1797980360404,
       "tag": "0006_two_factor",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797983455246,
+      "tag": "0007_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797984977332,
+      "tag": "0008_tenant_list",
+      "breakpoints": true
     }
   ]
 }
