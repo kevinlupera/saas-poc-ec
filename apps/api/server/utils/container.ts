@@ -1,9 +1,9 @@
 // Composition root: the only place that knows core, auth and db together.
 // Config arrives as `unknown` (Nitro runtimeConfig) and is validated here, so this file
 // has no Nitro auto-imports and typechecks the same from api and web.
-import { betterAuthIdentity, createAuth, createNotifications, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
-import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, type TemplateContent } from '@saas/core'
-import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore } from '@saas/db'
+import { betterAuthIdentity, createAuth, createNotifications, makeOwnerInvitations, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
+import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, makeBusinessUseCases, type TemplateContent } from '@saas/core'
+import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeBusinessProvisioning } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -71,6 +71,7 @@ let cached: ReturnType<typeof build> | undefined
 function build(rawConfig: unknown) {
   const cfg = parseConfig(rawConfig)
   const db = createDb(cfg.databaseUrl)
+  const sendEmail = cfg.mail.kind === 'resend' ? resendSender(cfg.mail) : smtpSender(cfg.mail)
   const auth = createAuth({
     db,
     secret: cfg.authSecret,
@@ -82,7 +83,7 @@ function build(rawConfig: unknown) {
     dynamicClientRegistration: cfg.oauthDcrEnabled,
     relaxedAuthRateLimits: !cfg.production,
     clientIpHeader: cfg.clientIpHeader,
-    sendEmail: cfg.mail.kind === 'resend' ? resendSender(cfg.mail) : smtpSender(cfg.mail),
+    sendEmail,
   })
   return {
     cfg,
@@ -106,6 +107,8 @@ function build(rawConfig: unknown) {
       // One structured line per failed step; the job goes on with the other businesses and retries this one next run.
       console.error(JSON.stringify({ level: 'error', msg: 'trial job step failed', tenantId, step, error: error instanceof Error ? error.message : String(error) })),
     ),
+    /** SA-05: assisted business creation; the owner's link to set a password is Better Auth's reset link. */
+    businesses: makeBusinessUseCases(makeBusinessProvisioning(db), makeOwnerInvitations(auth, { sendEmail, webOrigin: cfg.webOrigin }), makeTrialStore(db)),
     /** SA-14: the module catalog and which modules each business has on. */
     modules: makeModuleUseCases(makeModuleCatalog(db)),
     /** SA-03: for writes outside the tables Postgres guards (API keys are Better Auth rows). */

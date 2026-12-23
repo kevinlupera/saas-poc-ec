@@ -6,6 +6,7 @@ import {
   ForbiddenError,
   type BookAppointment,
   type DefaultMessageUseCases,
+  type BusinessUseCases,
   type StoredTrialPolicy,
   type TrialRunResult,
   type TrialUseCases,
@@ -32,6 +33,9 @@ import type {
   BookingConflict,
   CreateModuleRequest,
   DefaultMessageChangeView,
+  CreateBusinessRequest,
+  CreatedBusinessView,
+  OwnerInvitationView,
   StartTrialRequest,
   StartedTrial,
   TrialPolicyView,
@@ -254,3 +258,9 @@ export async function startTrial(trials: TrialUseCases, principal: Principal, te
 }
 
 export const runTrials = (trials: TrialUseCases, principal: Principal): Promise<TrialRunResultView> => trials.run(principal) satisfies Promise<TrialRunResult>
+
+// SA-05: assisted business creation.
+export const createBusiness = (businesses: BusinessUseCases, principal: Principal, body: CreateBusinessRequest): Promise<CreatedBusinessView> => businesses.create(principal, body)
+
+export const resendOwnerInvitation = (businesses: BusinessUseCases, principal: Principal, tenantId: string): Promise<OwnerInvitationView> =>
+  businesses.resendInvitation(principal, tenantId)

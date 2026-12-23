@@ -5,8 +5,19 @@ import { TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 
 // SA-01: every staff member lists tenants. Filters combine; the search covers name, slug and owner email.
 // SA-02: a tenant's name opens its detail; a superadmin (`canManage`) can change its plan there.
+// SA-05: a superadmin also creates a business here; the new business's detail opens once it exists.
 const props = defineProps<{ canManage: boolean }>()
 const selected = ref<string | null>(null)
+const creating = ref(false)
+const createdNotice = ref('')
+
+async function created(tenantId: string, notice: string) {
+  creating.value = false
+  createdNotice.value = notice
+  selected.value = tenantId
+  // The list behind the detail shows the new business too.
+  await run(() => load(applied.value, 1))
+}
 
 // Back from the detail: focus returns to the tenant that was opened, or to the search field when a refresh after a
 // change dropped it from the filtered list.
@@ -66,10 +77,13 @@ onMounted(() =>
     v-if="selected"
     :tenant-id="selected"
     :can-manage="props.canManage"
-    @close="close"
+    @close="createdNotice = ''; close()"
     @changed="goTo(current)"
   />
+  <AuthMessage v-if="selected && createdNotice">{{ createdNotice }}</AuthMessage>
   <div v-show="!selected" class="space-y-6">
+    <div v-if="props.canManage && !creating"><Button :disabled="pending" @click="creating = true; createdNotice = ''">Nuevo negocio</Button></div>
+    <AdminNewBusiness v-if="creating" :plans="plans" @created="created" @cancel="creating = false" />
     <form class="flex flex-wrap items-end gap-3" :aria-busy="pending" @submit.prevent="search()">
       <div class="min-w-56 flex-1"><AuthField id="tenants-query" v-model="filters.query" label="Buscar por nombre, slug o email del dueño" maxlength="100" :disabled="pending" /></div>
       <div class="space-y-2">

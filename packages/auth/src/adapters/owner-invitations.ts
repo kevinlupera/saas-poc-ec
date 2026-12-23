@@ -1,0 +1,64 @@
+import { randomBytes } from 'node:crypto'
+import type { SendEmail } from './email.ts'
+
+const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** How long the owner's link to set a first password works (SA-05). After that, "¿Olvidaste tu contraseña?" sends a new one. */
+export const OWNER_INVITATION_DAYS = 7
+
+export function ownerInvitationEmail(to: string, businessName: string, link: string) {
+  const intro = `Creamos ${businessName} en CitasSaaS y tú eres su dueño. Para entrar, crea tu contraseña con este enlace (vence en ${OWNER_INVITATION_DAYS} días)`
+  return {
+    to,
+    subject: `Tu negocio ${businessName} está listo en CitasSaaS`,
+    text: `${intro}:\n\n${link}\n\nSi el enlace vence, pide uno nuevo en "¿Olvidaste tu contraseña?". Si no esperabas este mensaje, ignóralo.`,
+    html: `<p>${escapeHtml(intro)}.</p><p><a href="${escapeHtml(link)}">Crear mi contraseña</a></p><p>Si el enlace vence, pide uno nuevo en "¿Olvidaste tu contraseña?". Si no esperabas este mensaje, ignóralo.</p>`,
+  }
+}
+
+/** For an owner who already has a CitasSaaS password: no link to set one, only where to sign in. */
+export function ownerAccessEmail(to: string, businessName: string, webOrigin: string) {
+  const link = `${webOrigin}/login`
+  const intro = `Creamos ${businessName} en CitasSaaS y tú eres su dueño. Entra con tu cuenta de siempre`
+  return {
+    to,
+    subject: `Tu negocio ${businessName} está listo en CitasSaaS`,
+    text: `${intro}:\n\n${link}\n\nSi no esperabas este mensaje, ignóralo.`,
+    html: `<p>${escapeHtml(intro)}.</p><p><a href="${escapeHtml(link)}">Iniciar sesión</a></p><p>Si no esperabas este mensaje, ignóralo.</p>`,
+  }
+}
+
+/** What this adapter needs of Better Auth: its verification store and base URL (`auth.$context`). */
+interface AuthContextLike {
+  baseURL: string
+  internalAdapter: { createVerificationValue(data: { value: string; identifier: string; expiresAt: Date }): Promise<unknown> }
+}
+
+/**
+ * Driven adapter for the core `OwnerInvitations` port (SA-05). The link to set a first password is Better Auth's own
+ * password reset link, with a longer life: a verification value made through Better Auth's adapter (so it is stored
+ * as Better Auth stores its own), checked and consumed by its `/reset-password` endpoints. Sent at once, like Better
+ * Auth's own emails, not through the notification queue: a live link must not sit in the queue's tables.
+ */
+export function makeOwnerInvitations(auth: { $context: Promise<AuthContextLike> }, options: { sendEmail: SendEmail; webOrigin: string; now?: () => Date }) {
+  const send = (message: ReturnType<typeof ownerInvitationEmail>) =>
+    options.sendEmail(message).catch((error: unknown) => {
+      // The failure kind only: never the link, token or recipient. Staff can send it again.
+      console.error(JSON.stringify({ level: 'error', msg: 'email failed', subject: 'owner invitation', error: error instanceof Error ? error.name : 'unknown' }))
+    })
+  return {
+    async invite({ owner, businessName }: { owner: { userId: string; email: string; hasPassword: boolean }; businessName: string }) {
+      if (owner.hasPassword) return void (await send(ownerAccessEmail(owner.email, businessName, options.webOrigin)))
+      const ctx = await auth.$context
+      const token = randomBytes(24).toString('base64url')
+      const now = options.now?.() ?? new Date()
+      await ctx.internalAdapter.createVerificationValue({
+        value: owner.userId,
+        identifier: `reset-password:${token}`,
+        expiresAt: new Date(now.getTime() + OWNER_INVITATION_DAYS * 86_400_000),
+      })
+      const link = `${ctx.baseURL}/reset-password/${token}?callbackURL=${encodeURIComponent(`${options.webOrigin}/restablecer-contrasena`)}`
+      await send(ownerInvitationEmail(owner.email, businessName, link))
+    },
+  }
+}

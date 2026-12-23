@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02), suspension (SA-03),
-# modules (SA-14), templates (SA-13), default messages (SA-15), trials (SA-08).
+# modules (SA-14), templates (SA-13), default messages (SA-15), trials (SA-08), assisted business creation (SA-05).
 # Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
 # There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
 # owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
@@ -220,5 +220,37 @@ $PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('millisecond
 call POST /api/platform/trials/run "$SA" > /dev/null
 R=$(call GET "/api/platform/tenants/$TRIAL2" "$SUP"); expect "trial: ended read-only on the free plan, audited" "suspended gratis system:trials" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['plan']['code']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
 expect "trial: put back the seeded policy" 200 "$(call PUT /api/platform/trial-policy "$SA" "$SEEDED" | code)"
+
+# SA-05: assisted business creation from a template and a plan; the new owner sets a password from the emailed link.
+biz(){ python3 -c "import json,sys;print(json.dumps(dict(name=sys.argv[1],slug=sys.argv[2],ownerEmail=sys.argv[3],ownerName='Dueña',templateKey=sys.argv[4],planId=sys.argv[5],trial=sys.argv[6]=='1',reason='vendido')))" "$@"; }
+NEW_OWNER="biz$S@t.co"
+BIZ=$(biz "Barbería $S" "biz-$S" "$NEW_OWNER" barberia "$PLAN" 0)
+R=$(call POST /api/platform/tenants "$SUP" "$BIZ"); expect "business: soporte cannot create one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST /api/platform/tenants "$SA" "$BIZ"); expect "business: superadmin creates it, the owner is new" "201 False" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']")"
+BIZ_ID=$(echo "$R" | field "d['tenantId']")
+R=$(call POST /api/platform/tenants "$SA" "$BIZ"); expect "business: the slug is unique" "409 slug_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+NO_TPL=$(biz X "biz2-$S" "x$S@t.co" "nope-$S" "$PLAN" 0)
+R=$(call POST /api/platform/tenants "$SA" "$NO_TPL"); expect "business: unknown template" 404 "$(echo "$R" | code)"
+BAD_EMAIL=$(biz X "biz2-$S" not-an-email barberia "$PLAN" 0)
+R=$(call POST /api/platform/tenants "$SA" "$BAD_EMAIL"); expect "business: a bad email is named" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'ownerEmail' in d['message']")"
+R=$(call GET "/api/platform/tenants/$BIZ_ID" "$SUP"); expect "business: type, plan and owner as chosen" "barberia e2e-$S biz$S@t.co owner active" "$(echo "$R" | field "d['vertical']") $(echo "$R" | field "d['plan']['code']") $(echo "$R" | field "d['staff'][0]['email']") $(echo "$R" | field "d['staff'][0]['role']") $(echo "$R" | field "d['status']")"
+expect "business: the template's services are in its catalog" True "$($PSQL -c "SELECT count(*) > 0 FROM service WHERE tenant_id = '$BIZ_ID'" | sed 's/t/True/;s/f/False/')"
+expect "business: it points to the template's current version" 1 "$($PSQL -c "SELECT count(*) FROM tenant_account a JOIN vertical_template t ON t.current_version_id = a.template_version_id WHERE a.organization_id = '$BIZ_ID'")"
+expect "business: the owner got the invitation" 1 "$(mail_count_subject "$NEW_OWNER" "está listo en CitasSaaS")"
+ILINK=$(mail_reset_link "$NEW_OWNER") || ILINK=''
+R=$(curl -s -m 30 -i "$ILINK")
+ITOKEN=$(echo "$R" | grep -i '^location:' | python3 -c "import sys,urllib.parse;print(urllib.parse.parse_qs(urllib.parse.urlparse(sys.stdin.read().split(':',1)[1].strip()).query).get('token',[''])[0])")
+expect "business: the link opens the web page to set the password" 1 "$(echo "$R" | grep -ic "^location: $WEB/restablecer-contrasena?token=")"
+SETPW="{\"newPassword\":\"ownerpass1234\",\"token\":\"$ITOKEN\"}"
+expect "business: the owner sets a password" 200 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/reset-password" -H "$J" -H "$O" -d "$SETPW")"
+SIGNIN="{\"email\":\"$NEW_OWNER\",\"password\":\"ownerpass1234\"}"
+expect "business: and signs in" 200 "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$B/api/auth/sign-in/email" -H "$J" -H "$O" -d "$SIGNIN")"
+R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SUP"); expect "business: soporte cannot email the owner again" 403 "$(echo "$R" | code)"
+R=$(call POST "/api/platform/tenants/$BIZ_ID/owner-invitation" "$SA"); expect "business: emailed again, now to sign in" "200 True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']")"
+R=$(call POST "/api/platform/tenants/nope-$S/owner-invitation" "$SA"); expect "business: unknown tenant" 404 "$(echo "$R" | code)"
+# An owner who already has an account, and a business that starts on trial.
+EXISTING=$(biz "Consultorio $S" "biz3-$S" "OWNER$S@t.co" consultorio "$PLAN" 1)
+R=$(call POST /api/platform/tenants "$SA" "$EXISTING"); expect "business: an existing account becomes owner" "201 True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']")"
+R=$(call GET "/api/platform/tenants/$(echo "$R" | field "d['tenantId']")" "$SUP"); expect "business: started on trial" "trial True owner$S@t.co" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['trial']['used']") $(echo "$R" | field "d['staff'][0]['email']")"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }
