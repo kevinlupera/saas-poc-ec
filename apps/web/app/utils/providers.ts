@@ -8,7 +8,14 @@ interface Field {
   optional?: boolean
 }
 
-export const PROVIDER_FORMS: Record<ProviderKindView, { label: string; channel: string; settings: Field[]; secrets: Field[]; testable: boolean; testHint: string }> = {
+/**
+ * `destination`: the settings that decide where the credentials are sent. Changing one (or the kind) needs the
+ * credentials again, as the API requires.
+ */
+export const PROVIDER_FORMS: Record<
+  ProviderKindView,
+  { label: string; channel: string; settings: Field[]; secrets: Field[]; destination?: string[]; testable: boolean; testHint: string }
+> = {
   resend: { label: 'Resend (email)', channel: 'email', settings: [{ key: 'from', label: 'Remitente' }], secrets: [{ key: 'apiKey', label: 'API key' }], testable: true, testHint: 'Email de destino' },
   smtp: {
     label: 'SMTP (email)',
@@ -22,6 +29,7 @@ export const PROVIDER_FORMS: Record<ProviderKindView, { label: string; channel: 
       { key: 'user', label: 'Usuario', optional: true },
       { key: 'password', label: 'Contraseña', optional: true },
     ],
+    destination: ['host', 'port'],
     testable: true,
     testHint: 'Email de destino',
   },
@@ -56,6 +64,7 @@ export const PROVIDER_FORMS: Record<ProviderKindView, { label: string; channel: 
       { key: 'accessKeyId', label: 'Access key ID' },
       { key: 'secretAccessKey', label: 'Secret access key' },
     ],
+    destination: ['endpoint'],
     testable: false,
     testHint: '',
   },

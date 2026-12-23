@@ -282,6 +282,8 @@ expect "providers: stored sealed, never in clear" "0 1" "$($PSQL -c "SELECT coun
 R=$(call GET /api/platform/providers "$SUP"); expect "providers: soporte lists them, no credential in the answer" "200 False" "$(echo "$R" | code) $(echo "$R" | sed '$d' | python3 -c "import sys;print('$SECRET' in sys.stdin.read())")"
 KEEP="{\"kind\":\"smtp\",\"name\":\"Auth $S\",\"settings\":{\"host\":\"localhost\",\"port\":\"1025\",\"from\":\"a@b.test\"},\"priority\":8,\"enabled\":false}"
 R=$(call PUT "/api/platform/providers/$AUTH_ID" "$SA" "$KEEP"); expect "providers: a change without credentials keeps them" "200 8 •••" "$(echo "$R" | code) $(echo "$R" | field "d['priority']") $(echo "$R" | field "d['secretHints']['password']")"
+MOVE="{\"kind\":\"smtp\",\"name\":\"Auth $S\",\"settings\":{\"host\":\"evil.example\",\"port\":\"1025\",\"from\":\"a@b.test\"},\"priority\":8,\"enabled\":false}"
+R=$(call PUT "/api/platform/providers/$AUTH_ID" "$SA" "$MOVE"); expect "providers: another server without the credentials is refused, the stored ones stay put" "400 True localhost" "$(echo "$R" | code) $(echo "$R" | field "'secrets are required' in d['message']") $($PSQL -c "SELECT settings->>'host' FROM platform_provider WHERE id = '$AUTH_ID'")"
 R=$(call GET "/api/platform/providers/$AUTH_ID/history" "$SUP"); expect "providers: every change recorded" "200 2 sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "len(d)") $(echo "$R" | field "d[0]['actor']")"
 SMS="{\"kind\":\"twilio\",\"name\":\"SMS $S\",\"settings\":{\"accountSid\":\"AC123\",\"from\":\"+15005550006\"},\"secrets\":{\"authToken\":\"token-$S\"},\"priority\":9,\"enabled\":false}"
 SMS_ID=$(call POST /api/platform/providers "$SA" "$SMS" | field "d['id']")

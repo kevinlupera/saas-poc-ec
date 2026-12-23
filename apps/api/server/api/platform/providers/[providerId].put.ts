@@ -10,7 +10,7 @@ defineRouteMeta({
     requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/ProviderRequest' } } } },
     responses: {
       200: { description: 'As stored', content: { 'application/json': { schema: { $ref: '#/components/schemas/Provider' } } } },
-      400: { description: 'A missing or unknown field, or a new kind without credentials' },
+      400: { description: 'A missing or unknown field, or a new kind or a new server (smtp host or port, s3 endpoint) without credentials' },
       401: { description: 'No valid session' },
       403: { description: 'Not a superadmin, or no verified second factor' },
       404: { description: 'No such provider' },

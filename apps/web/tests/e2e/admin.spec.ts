@@ -776,7 +776,7 @@ test('superadmin adds a provider with its credentials, then tests one', async ({
   await page.getByLabel('Tipo').selectOption('resend')
   await page.getByLabel('Nombre').fill('Resend producción')
   await page.getByLabel('Remitente').fill('no-reply@citas.test')
-  await page.getByLabel('API key').fill('re_live_1234567890')
+  await page.getByLabel('API key', { exact: true }).fill('re_live_1234567890')
   // The form checks the priority itself: the browser's own range check would block the submit and hide this message.
   await page.getByLabel('Prioridad (1 se usa primero)').fill('11')
   await page.getByRole('button', { name: 'Guardar' }).click()
@@ -791,4 +791,36 @@ test('superadmin adds a provider with its credentials, then tests one', async ({
   await page.getByRole('button', { name: 'Enviar', exact: true }).click()
   await expect(page.getByText('Mailpit no aceptó la prueba: Twilio rejected the message: HTTP 401.')).toBeVisible()
   expect(testBody).toEqual({ to: 'ana@example.test' })
+})
+
+test('moving a provider to another server asks for its credentials again; a new sender keeps them', async ({ page }) => {
+  const bodies: unknown[] = []
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => json(route, { users: [], total: 0 }))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/providers', route => json(route, [provider]))
+  await page.route('http://localhost:3001/api/platform/providers/p1', route => {
+    bodies.push(route.request().postDataJSON())
+    return json(route, provider)
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Proveedores' }).click()
+  await page.getByRole('button', { name: 'Cambiar', exact: true }).click()
+  await page.getByLabel('Remitente').fill('no-reply@citas.test')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Proveedor actualizado.')).toBeVisible()
+  await page.getByRole('button', { name: 'Cambiar', exact: true }).click()
+  await page.getByLabel('Servidor').fill('smtp.otro.test')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Cambiaste el tipo o el servidor del proveedor', { exact: false })).toBeVisible()
+  expect(bodies).toHaveLength(1)
+  await page.getByLabel('Reemplazar las credenciales guardadas').check()
+  await page.getByLabel('Usuario (opcional)', { exact: true }).fill('mailer')
+  await page.getByLabel('Contraseña (opcional)', { exact: true }).fill('nueva-clave')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Proveedor actualizado.')).toBeVisible()
+  expect(bodies).toEqual([
+    { kind: 'smtp', name: 'Mailpit', settings: { host: 'localhost', port: '1025', from: 'no-reply@citas.test' }, priority: 1, enabled: true },
+    { kind: 'smtp', name: 'Mailpit', settings: { host: 'smtp.otro.test', port: '1025', from: 'a@b.test' }, priority: 1, enabled: true, secrets: { user: 'mailer', password: 'nueva-clave' } },
+  ])
 })

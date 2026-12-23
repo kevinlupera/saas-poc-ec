@@ -1,5 +1,5 @@
 import type { Principal } from '../../domain/principal.ts'
-import { InvalidProviderError, PROVIDER_KINDS, ProviderNotFoundError, ProviderNotTestableError, validateProvider, type Provider } from '../../domain/provider.ts'
+import { InvalidProviderError, PROVIDER_KINDS, ProviderNotFoundError, ProviderNotTestableError, providerNeedsNewSecrets, validateProvider, type Provider } from '../../domain/provider.ts'
 import type { ProviderChange, ProviderRegistry, ProviderTester } from '../ports/out/provider-registry.ts'
 import { authorizePlatformAction } from './authorize-platform-action.ts'
 
@@ -22,9 +22,10 @@ export function makeProviderUseCases(registry: ProviderRegistry, tester: Provide
 
     async update(principal: Principal, id: string, input: Record<string, unknown>): Promise<Provider> {
       authorizePlatformAction(principal, 'platform:providers:manage')
-      const result = await registry.update(id, { ...validateProvider(input, 'update'), actorId: principal.id })
+      const provider = validateProvider(input, 'update')
+      const result = await registry.update(id, { ...provider, actorId: principal.id }, (before) => providerNeedsNewSecrets(before, provider))
       if (result === 'not_found') throw new ProviderNotFoundError('Unknown provider')
-      if (result === 'kind_changed') throw new InvalidProviderError('secrets are required to change the kind')
+      if (result === 'secrets_required') throw new InvalidProviderError('secrets are required to change the kind, the SMTP host or port, or the S3 endpoint')
       return result
     },
 

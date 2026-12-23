@@ -29,8 +29,15 @@ export interface ProviderWithSecrets {
 export interface ProviderRegistry {
   list(): Promise<Provider[]>
   create(input: ProviderInput & { secrets: Record<string, string>; actorId: string }): Promise<Provider>
-  /** `'kind_changed'` when the kind differs from the stored one and no new secrets come with it. */
-  update(id: string, input: ProviderInput & { actorId: string }): Promise<Provider | 'not_found' | 'kind_changed'>
+  /**
+   * `'secrets_required'` when no new secrets come with a change that `needsNewSecrets` names, asked against the stored
+   * kind and settings under the row lock (the use case passes `providerNeedsNewSecrets`).
+   */
+  update(
+    id: string,
+    input: ProviderInput & { actorId: string },
+    needsNewSecrets: (before: { kind: string; settings: Record<string, string> }) => boolean,
+  ): Promise<Provider | 'not_found' | 'secrets_required'>
   history(id: string): Promise<ProviderChange[] | 'not_found'>
   /** `unreadable` when its credentials were sealed with another key and must be entered again. */
   withSecrets(id: string): Promise<ProviderWithSecrets | 'unreadable' | null>

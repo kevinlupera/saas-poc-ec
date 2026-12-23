@@ -13,6 +13,11 @@ interface KindSpec {
   /** Credentials, kept encrypted, required unless listed in `optional`. */
   secrets: readonly string[]
   optional?: readonly string[]
+  /**
+   * Settings that decide where the credentials are sent (a server of the provider's choosing). Changing one needs the
+   * credentials again, or anyone with the console could point them at their own server and read them from a test send.
+   */
+  destination?: readonly string[]
   /** Whether a test send exists for it (storage has none yet). */
   testable: boolean
 }
@@ -20,10 +25,10 @@ interface KindSpec {
 /** The providers the platform knows how to use, by kind. */
 export const PROVIDER_KINDS = {
   resend: { channel: 'email', settings: ['from'], secrets: ['apiKey'], testable: true },
-  smtp: { channel: 'email', settings: ['host', 'port', 'from'], secrets: ['user', 'password'], optional: ['user', 'password'], testable: true },
+  smtp: { channel: 'email', settings: ['host', 'port', 'from'], secrets: ['user', 'password'], optional: ['user', 'password'], destination: ['host', 'port'], testable: true },
   meta_cloud: { channel: 'whatsapp', settings: ['phoneNumberId'], secrets: ['accessToken'], testable: true },
   twilio: { channel: 'sms', settings: ['accountSid', 'from'], secrets: ['authToken'], testable: true },
-  s3: { channel: 'storage', settings: ['bucket', 'region', 'endpoint'], secrets: ['accessKeyId', 'secretAccessKey'], optional: ['endpoint'], testable: false },
+  s3: { channel: 'storage', settings: ['bucket', 'region', 'endpoint'], secrets: ['accessKeyId', 'secretAccessKey'], optional: ['endpoint'], destination: ['endpoint'], testable: false },
 } as const satisfies Record<string, KindSpec>
 export type ProviderKind = keyof typeof PROVIDER_KINDS
 
@@ -113,4 +118,15 @@ export function validateProvider(input: Record<string, unknown>, mode: 'create' 
     if (secrets?.[key] !== undefined && !/^[\x21-\x7e]+$/.test(secrets[key]!)) throw new InvalidProviderError(`secrets.${key} has a character that is not allowed (a space or an invisible character?)`)
   }
   return { kind, channel: spec.channel, name, settings, secrets, priority, enabled: input.enabled }
+}
+
+/**
+ * Whether an update must bring the credentials again: the kind changed, or a setting that decides where the
+ * credentials go (`destination`: the SMTP host or port, the S3 endpoint). Keeping them is only for changes that send
+ * them to the same place, such as the sender, the name or the priority.
+ */
+export function providerNeedsNewSecrets(before: { kind: string; settings: Record<string, string> }, after: { kind: ProviderKind; settings: Record<string, string> }): boolean {
+  if (before.kind !== after.kind) return true
+  const destination: readonly string[] = (PROVIDER_KINDS[after.kind] as KindSpec).destination ?? []
+  return destination.some((key) => (before.settings[key] ?? '') !== (after.settings[key] ?? ''))
 }

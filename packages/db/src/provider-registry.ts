@@ -120,12 +120,16 @@ export function makeProviderRegistry<K extends string = string>(
       })
     },
 
-    async update(id: string, input: ProviderInputRow) {
+    /**
+     * `needsNewSecrets` (core's `providerNeedsNewSecrets`) is asked under the row lock, against the stored kind and
+     * settings: without new secrets, a change it names is refused with `'secrets_required'`.
+     */
+    async update(id: string, input: ProviderInputRow, needsNewSecrets: (before: { kind: string; settings: Record<string, string> }) => boolean) {
       if (!isUuid(id)) return 'not_found' as const
       return db.transaction(async (tx) => {
         const [before] = await tx.select().from(platformProvider).where(eq(platformProvider.id, id)).for('update')
         if (!before) return 'not_found' as const
-        if (!input.secrets && input.kind !== before.kind) return 'kind_changed' as const
+        if (!input.secrets && needsNewSecrets(before)) return 'secrets_required' as const
         const changes: string[] = []
         if (input.kind !== before.kind) changes.push(`tipo ${before.kind} → ${input.kind}`)
         if (input.name !== before.name) changes.push('nombre')

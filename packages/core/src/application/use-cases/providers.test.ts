@@ -46,7 +46,7 @@ test('create needs the secrets; an update may keep them, and a kind change then 
   assert.deepEqual((calls[0]![1] as { actorId: string; secrets: unknown }).secrets, { apiKey: 're_123456789012' })
   assert.equal((calls[1]![2] as { secrets: unknown }).secrets, undefined)
   await assert.rejects(uc.create(staff('superadmin'), { ...input, secrets: undefined }), InvalidProviderError)
-  await assert.rejects(setup({ update: async () => 'kind_changed' }).uc.update(staff('superadmin'), 'p1', input), /secrets are required/)
+  await assert.rejects(setup({ update: async () => 'secrets_required' }).uc.update(staff('superadmin'), 'p1', input), /secrets are required/)
   await assert.rejects(setup({ update: async () => 'not_found' }).uc.update(staff('superadmin'), 'p9', input), ProviderNotFoundError)
 })
 

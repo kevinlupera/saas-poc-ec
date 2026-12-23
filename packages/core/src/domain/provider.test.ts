@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { InvalidProviderError, validateProvider } from './provider.ts'
+import { InvalidProviderError, providerNeedsNewSecrets, validateProvider } from './provider.ts'
 
 const resend = { kind: 'resend', name: ' Resend ', settings: { from: 'no-reply@citas.test' }, secrets: { apiKey: 're_123456789012' }, priority: 1, enabled: true }
 
@@ -36,4 +36,17 @@ test('a key or token with a space or an invisible character is refused; a passwo
   const smtp = { kind: 'smtp', name: 'S', priority: 1, enabled: true, settings: { host: 'h', port: '25', from: 'a@b.test' } }
   assert.equal(validateProvider({ ...smtp, secrets: { user: 'u', password: 'a b c' } }, 'create').secrets?.password, 'a b c')
   assert.equal(validateProvider({ ...smtp, secrets: { user: ' u ', password: ' abc123 ' } }, 'create').secrets?.password, ' abc123 ')
+})
+
+test('credentials are needed again when the kind or where they are sent changes, not for the sender or the name', () => {
+  const smtp = { kind: 'smtp' as const, settings: { host: 'smtp.a.test', port: '587', from: 'a@a.test' } }
+  assert.equal(providerNeedsNewSecrets(smtp, { ...smtp, settings: { ...smtp.settings, from: 'b@a.test' } }), false)
+  assert.equal(providerNeedsNewSecrets(smtp, { ...smtp, settings: { ...smtp.settings, host: 'evil.test' } }), true)
+  assert.equal(providerNeedsNewSecrets(smtp, { ...smtp, settings: { ...smtp.settings, port: '2525' } }), true)
+  assert.equal(providerNeedsNewSecrets(smtp, { kind: 'resend', settings: { from: 'a@a.test' } }), true)
+  const s3 = { kind: 's3' as const, settings: { bucket: 'b', region: 'us-east-1' } }
+  assert.equal(providerNeedsNewSecrets(s3, { ...s3, settings: { ...s3.settings, endpoint: 'https://evil.test' } }), true)
+  assert.equal(providerNeedsNewSecrets(s3, { ...s3, settings: { ...s3.settings, bucket: 'other' } }), false)
+  const resend = { kind: 'resend' as const, settings: { from: 'a@a.test' } }
+  assert.equal(providerNeedsNewSecrets(resend, { ...resend, settings: { from: 'b@a.test' } }), false)
 })

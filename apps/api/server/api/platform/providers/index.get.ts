@@ -40,7 +40,7 @@ defineRouteMeta({
               secrets: {
                 type: 'object',
                 additionalProperties: { type: 'string' },
-                description: 'resend {apiKey}; smtp {user, password} (both or none); meta_cloud {accessToken}; twilio {authToken}; s3 {accessKeyId, secretAccessKey}. Required to create; on a change, leave it out to keep the stored ones.',
+                description: 'resend {apiKey}; smtp {user, password} (both or none); meta_cloud {accessToken}; twilio {authToken}; s3 {accessKeyId, secretAccessKey}. Required to create, and on a change of kind or of where they are sent (smtp host or port, s3 endpoint); on any other change, leave it out to keep the stored ones.',
               },
               priority: { type: 'integer' },
               enabled: { type: 'boolean' },
