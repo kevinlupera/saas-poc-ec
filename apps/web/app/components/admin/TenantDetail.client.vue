@@ -4,7 +4,7 @@ import { LoaderCircle } from 'lucide-vue-next'
 import { limitText, memberRoleLabel, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 
 // SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route) and
-// suspend or reactivate it (SA-03); the API enforces the same rule.
+// suspend or reactivate it (SA-03), and start its one trial (SA-08); the API enforces the same rule.
 const props = defineProps<{ tenantId: string; canManage: boolean }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 const { $api } = useNuxtApp()
@@ -21,8 +21,12 @@ const modulesVersion = ref(0)
 const statusReason = ref('')
 // Its own request state: a 409 here means another staff member changed the status first.
 const statusAction = usePlatformAction('Otra persona del equipo ya cambió el estado de este negocio. Te mostramos el estado actual.')
+// SA-08: a 409 here means the business already had its trial (perhaps started by someone else just now).
+const trialAction = usePlatformAction('Este negocio ya tuvo su prueba. Te mostramos el estado actual.')
+const trialPlanId = ref('')
+const trialReason = ref('')
 // One change at a time: the plan and status forms share `saving`, which keeps the detail open until the list is refreshed.
-const busy = computed(() => pending.value || statusAction.pending.value)
+const busy = computed(() => pending.value || statusAction.pending.value || trialAction.pending.value)
 // Saving a plan change (not the first load): closing then would drop the list refresh that follows the change.
 const saving = ref(false)
 const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
@@ -117,6 +121,43 @@ async function changeStatus(action: 'suspension' | 'reactivation') {
   }
 }
 
+// SA-08: the business uses the plan until the trial ends; then the trial policy decides. One trial per business.
+async function startTrial() {
+  notice.value = ''
+  invalid.value = ''
+  error.value = ''
+  statusAction.error.value = ''
+  trialAction.error.value = ''
+  if (!trialPlanId.value || !trialReason.value.trim()) {
+    invalid.value = 'Elige el plan de la prueba y escribe el motivo.'
+    return
+  }
+  let endsAt = ''
+  saving.value = true
+  try {
+    await trialAction.run(async () => {
+      const started = await $api(`/api/platform/tenants/${props.tenantId}/trial`, { method: 'POST', body: { planId: trialPlanId.value, reason: trialReason.value.trim() } })
+      endsAt = started.endsAt
+    })
+  } finally {
+    saving.value = false
+  }
+  if (!endsAt) {
+    // Someone else may have started it: show the detail as it is now, so the form goes away if the trial is used.
+    await load().catch(() => {})
+    return
+  }
+  notice.value = `Prueba iniciada hasta el ${date.format(new Date(endsAt))}.`
+  trialReason.value = ''
+  modulesVersion.value++
+  emit('changed')
+  try {
+    await load()
+  } catch {
+    invalid.value = 'El cambio se guardó, pero no pudimos recargar el detalle.'
+  }
+}
+
 // Focus moves into the detail when it opens, so keyboard and screen-reader users keep their place.
 const title = ref<HTMLElement | null>(null)
 
@@ -150,6 +191,8 @@ onMounted(async () => {
         <dt class="text-muted-foreground">Estado</dt><dd>{{ TENANT_STATUS_LABELS[detail.status] }}</dd>
         <dt class="text-muted-foreground">Plan</dt>
         <dd>{{ detail.plan ? `${detail.plan.name} v${detail.plan.version}${detail.plan.outdated ? ' (versión anterior)' : ''}` : 'Sin plan' }}</dd>
+        <dt class="text-muted-foreground">Prueba</dt>
+        <dd>{{ detail.trial.endsAt ? `Hasta el ${date.format(new Date(detail.trial.endsAt))}` : detail.trial.used ? 'Ya la usó' : 'No la ha usado' }}</dd>
         <dt class="text-muted-foreground">Tipo</dt><dd>{{ detail.vertical ?? '—' }}</dd>
         <dt class="text-muted-foreground">Alta</dt><dd>{{ date.format(new Date(detail.createdAt)) }}</dd>
         <dt class="text-muted-foreground">Último acceso del equipo</dt><dd>{{ detail.lastAccessAt ? date.format(new Date(detail.lastAccessAt)) : 'Sin datos' }}</dd>
@@ -214,6 +257,18 @@ onMounted(async () => {
           {{ detail.status === 'suspended' ? 'Reactivar negocio' : 'Suspender negocio' }}
         </Button>
       </form>
+      <form v-if="props.canManage && !detail.trial.used && detail.status !== 'suspended'" class="flex flex-wrap items-end gap-3" :aria-busy="busy" @submit.prevent="startTrial">
+        <div class="space-y-2">
+          <Label for="tenant-trial-plan">Empezar prueba con el plan</Label>
+          <select id="tenant-trial-plan" v-model="trialPlanId" class="h-10 rounded-md border border-input bg-background px-3 text-sm" :disabled="busy">
+            <option value="" disabled>Elige un plan</option>
+            <option v-for="p in plans" :key="p.id" :value="p.id">{{ p.name }} (v{{ p.current.version }})</option>
+          </select>
+        </div>
+        <div class="min-w-56 flex-1"><AuthField id="tenant-trial-reason" v-model="trialReason" label="Motivo de la prueba" maxlength="500" :disabled="busy" /></div>
+        <Button type="submit" :disabled="busy">Empezar prueba</Button>
+      </form>
+      <AuthMessage v-if="trialAction.error.value" error>{{ trialAction.error.value }}</AuthMessage>
       <AuthMessage v-if="statusAction.error.value" error>{{ statusAction.error.value }}</AuthMessage>
       <AuthMessage v-if="props.canManage && plansFailed" error>No pudimos cargar los planes para cambiarlo. Recarga la página.</AuthMessage>
       <AuthMessage v-if="notice">{{ notice }}</AuthMessage>

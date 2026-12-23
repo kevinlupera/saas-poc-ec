@@ -1,9 +1,9 @@
 // Composition root: the only place that knows core, auth and db together.
 // Config arrives as `unknown` (Nitro runtimeConfig) and is validated here, so this file
 // has no Nitro auto-imports and typechecks the same from api and web.
-import { betterAuthIdentity, createAuth, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
-import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, type TemplateContent } from '@saas/core'
-import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin } from '@saas/db'
+import { betterAuthIdentity, createAuth, createNotifications, mcpPrincipal, resendSender, smtpSender } from '@saas/auth'
+import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, type TemplateContent } from '@saas/core'
+import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -101,6 +101,8 @@ function build(rawConfig: unknown) {
     templates: makeTemplateUseCases(makeTemplateCatalog<TemplateContent>(db), makeModuleCatalog(db)),
     /** SA-15: the platform's default messages to clients. */
     defaultMessages: makeDefaultMessageUseCases(makeDefaultMessages(db)),
+    /** SA-08: the trial policy, trials, and the job that sends notices and ends trials (notices go through the queue). */
+    trials: makeTrialUseCases(makeTrialStore(db), createNotifications(db, { mail: cfg.mail }).enqueue),
     /** SA-14: the module catalog and which modules each business has on. */
     modules: makeModuleUseCases(makeModuleCatalog(db)),
     /** SA-03: for writes outside the tables Postgres guards (API keys are Better Auth rows). */

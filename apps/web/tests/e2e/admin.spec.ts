@@ -8,9 +8,13 @@ async function me(page: Page, body: unknown, status = 200) {
   await page.route('http://localhost:3001/api/me', route => json(route, body, status))
 }
 
-// The tenant detail also loads its modules (SA-14); tests that need them register their own route, which wins.
+const trialPolicy = { days: 14, onExpiry: 'free', freePlanId: '22222222-2222-4222-8222-222222222222', freePlanName: 'Gratis', updatedAt: '2026-12-01T00:00:00.000Z', updatedBy: 'migration' }
+
+// The tenant detail also loads its modules (SA-14), and the plans tab the trial policy (SA-08); tests that need them
+// register their own route, which wins.
 test.beforeEach(async ({ page }) => {
   await page.route('http://localhost:3001/api/platform/tenants/*/modules', route => json(route, []))
+  await page.route('http://localhost:3001/api/platform/trial-policy', route => json(route, trialPolicy))
 })
 
 test('sign-in with 2FA goes to /2fa and the code completes it', async ({ page }) => {
@@ -255,6 +259,7 @@ const detail = {
   usage: { professionals: { used: 2, limit: 3 }, locations: { used: 1, limit: null }, bookingsThisMonth: { used: 40, limit: 500 }, monthStart: '2026-11-30T23:00:00.000Z', timeZone: 'Europe/Madrid' },
   staff: [{ userId: 'u1', name: 'Ana', email: 'ana@example.test', role: 'owner', joinedAt: '2026-11-02T15:00:00.000Z' }],
   lastAccessAt: null,
+  trial: { endsAt: null, used: false },
   statusHistory: [],
   subscriptionHistory: [{ at: '2026-11-02T15:00:00.000Z', kind: 'assigned', from: null, to: { planCode: 'pro', version: 1 }, actor: 'sales@example.test', reason: 'Venta directa' }],
 }
@@ -542,4 +547,67 @@ test('soporte reads the default messages but cannot edit them', async ({ page })
   await page.getByRole('tab', { name: 'Mensajes' }).click()
   await expect(page.getByRole('article', { name: 'Recordatorio en inglés' }).getByText('Appointment reminder')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Editar' })).toHaveCount(0)
+})
+
+// SA-08: free plan and trial.
+const freePlan = { ...plan, id: trialPolicy.freePlanId, code: 'gratis', name: 'Gratis', current: { ...plan.current, id: 'v-free', priceCents: 0 } }
+
+test('soporte reads the trial policy but cannot change it', async ({ page }) => {
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan, freePlan]))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Planes' }).click()
+  await expect(page.getByText('Cada prueba dura 14 días. Al terminar sin un plan pagado, el negocio pasa al plan Gratis.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Cambiar política' })).toHaveCount(0)
+})
+
+test('superadmin changes the trial policy; only plans at price 0 are offered as free', async ({ page }) => {
+  let body: unknown
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => json(route, { users: [], total: 0 }))
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan, freePlan]))
+  await page.route('http://localhost:3001/api/platform/trial-policy', route => {
+    if (route.request().method() !== 'PUT') return json(route, trialPolicy)
+    body = route.request().postDataJSON()
+    return json(route, { ...trialPolicy, days: 30, onExpiry: 'block', freePlanId: null, freePlanName: null, updatedBy: user.email })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Planes' }).click()
+  await page.getByRole('button', { name: 'Cambiar política' }).click()
+  await expect(page.getByLabel('Plan gratis').locator('option')).toHaveText(['Elige un plan de precio 0', 'Gratis'])
+  await page.getByLabel('Días de prueba').fill('120')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('La prueba dura de 1 a 90 días.')).toBeVisible()
+  await page.getByLabel('Días de prueba').fill('30')
+  await page.getByLabel('Al terminar').selectOption('block')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Política de prueba guardada.', { exact: false })).toBeVisible()
+  await expect(page.getByText('queda en solo lectura hasta que el equipo decida', { exact: false })).toBeVisible()
+  expect(body).toEqual({ days: 30, onExpiry: 'block', freePlanId: null })
+})
+
+test('superadmin starts the one trial of a tenant; a tenant that had it shows no form', async ({ page }) => {
+  let body: unknown
+  let started = false
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route =>
+    json(route, started ? { ...detail, status: 'trial', trial: { endsAt: '2026-12-29T15:00:00.000Z', used: true } } : detail),
+  )
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/trial', route => {
+    body = route.request().postDataJSON()
+    started = true
+    return json(route, { tenantId: 'org-1', endsAt: '2026-12-29T15:00:00.000Z' })
+  })
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+  await expect(page.getByText('No la ha usado')).toBeVisible()
+  await page.getByLabel('Empezar prueba con el plan').selectOption(plan.id)
+  await page.getByLabel('Motivo de la prueba').fill('Demo comercial')
+  await page.getByRole('button', { name: 'Empezar prueba' }).click()
+  await expect(page.getByText('Prueba iniciada hasta el', { exact: false })).toBeVisible()
+  await expect(page.getByText(/^Hasta el /)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Empezar prueba' })).toHaveCount(0)
+  expect(body).toEqual({ planId: plan.id, reason: 'Demo comercial' })
 })

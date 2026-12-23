@@ -80,12 +80,16 @@ export const tenantSubscription = pgTable(
       .references(() => planVersion.id),
     /** Mirrors SUBSCRIPTION_STATUSES in @saas/core: trial, active, or past_due (moroso). */
     status: text('status').$type<'trial' | 'active' | 'past_due'>().notNull().default('active'),
+    /** When the trial ends (SA-08): set exactly while `status` is `trial`. */
+    trialEndsAt: timestamp('trial_ends_at', { withTimezone: true }),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index('tenant_subscription_plan_version_idx').on(t.planVersionId),
     check('tenant_subscription_status_check', sql`${t.status} in ('trial', 'active', 'past_due')`),
+    check('tenant_subscription_trial_check', sql`(${t.status} = 'trial') = (${t.trialEndsAt} is not null)`),
+    index('tenant_subscription_trial_ends_idx').on(t.trialEndsAt),
   ],
 )
 
@@ -104,6 +108,8 @@ export const tenantAccount = pgTable(
     /** The template version the business was created from (SA-13). It keeps it: a newer version never changes it. */
     templateVersionId: uuid('template_version_id').references((): AnyPgColumn => verticalTemplateVersion.id),
     suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+    /** When the business's trial started (SA-08); never cleared: one trial per business. */
+    trialStartedAt: timestamp('trial_started_at', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -311,5 +317,27 @@ export const defaultMessageEvent = pgTable(
     foreignKey({ name: 'default_message_event_message_fk', columns: [t.kind, t.locale], foreignColumns: [defaultMessage.kind, defaultMessage.locale] }),
     index('default_message_event_message_idx').on(t.kind, t.locale, t.at),
     check('default_message_event_actor_check', sql`length(${t.actorId}) > 0`),
+  ],
+)
+
+/**
+ * The trial policy (SA-08): one row. How long a trial lasts and what happens when it ends without a paid plan: move
+ * to the free plan (`free_plan_id`, price 0) or become read-only (`block`, a suspension as SA-03).
+ */
+export const trialPolicy = pgTable(
+  'trial_policy',
+  {
+    id: boolean('id').primaryKey().default(true),
+    days: integer('days').notNull(),
+    onExpiry: text('on_expiry').$type<'free' | 'block'>().notNull(),
+    freePlanId: uuid('free_plan_id').references(() => plan.id),
+    updatedBy: text('updated_by').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('trial_policy_single_row_check', sql`${t.id}`),
+    check('trial_policy_days_check', sql`${t.days} between 1 and 90`),
+    check('trial_policy_on_expiry_check', sql`${t.onExpiry} in ('free', 'block')`),
+    check('trial_policy_free_plan_check', sql`${t.onExpiry} <> 'free' or ${t.freePlanId} is not null`),
   ],
 )

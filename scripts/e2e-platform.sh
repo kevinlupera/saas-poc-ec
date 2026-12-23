@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02), suspension (SA-03).
+# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02), suspension (SA-03),
+# modules (SA-14), templates (SA-13), default messages (SA-15), trials (SA-08).
 # Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
 # There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
 # owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
@@ -181,5 +182,40 @@ R=$(call PUT /api/platform/messages/reminder/fr "$SA" "$MSG"); expect "messages:
 R=$(call PUT /api/platform/messages/reminder/en "$SA" "$MSG"); expect "messages: superadmin changes one" "200 sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "d['updatedBy']")"
 R=$(call GET /api/platform/messages/reminder/en/history "$SUP"); expect "messages: audited, newest first" "200 Hi {cliente}, see you at {hora}. sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "d[0]['body']") $(echo "$R" | field "d[0]['actor']")"
 expect "messages: put back the seeded text" 200 "$(call PUT /api/platform/messages/reminder/en "$SA" "$ORIGINAL" | code)"
+
+# SA-08: free plan and trial. The owner is told 7, 3 and 1 days before the end; then the business moves to the free
+# plan or turns read-only, as the policy says. The job is run by hand here (POST /api/platform/trials/run).
+mk_org(){ curl -s -m 30 -X POST "$B/api/auth/organization/create" -H "$J" -H "$O" -H "cookie: $OWNER" -d "{\"name\":\"$1\",\"slug\":\"p$S-$1\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }
+TRIAL=$(mk_org trial); TRIAL2=$(mk_org trialblock)
+R=$(call GET /api/platform/trial-policy "$SUP"); expect "trial: soporte reads the seeded policy" "200 14 free Gratis" "$(echo "$R" | code) $(echo "$R" | field "d['days']") $(echo "$R" | field "d['onExpiry']") $(echo "$R" | field "d['freePlanName']")"
+FREE=$(echo "$R" | field "d['freePlanId']")
+SEEDED="{\"days\":14,\"onExpiry\":\"free\",\"freePlanId\":\"$FREE\"}"
+R=$(call PUT /api/platform/trial-policy "$SUP" "$SEEDED"); expect "trial: soporte cannot change the policy" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call PUT /api/platform/trial-policy "$SA" '{"days":0,"onExpiry":"block","freePlanId":null}'); expect "trial: days 1 to 90" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'days' in d['message']")"
+PAID_FREE="{\"days\":14,\"onExpiry\":\"free\",\"freePlanId\":\"$PLAN\"}"
+R=$(call PUT /api/platform/trial-policy "$SA" "$PAID_FREE"); expect "trial: the free plan must cost 0" "409 plan_not_free" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+START="{\"planId\":\"$PLAN\",\"reason\":\"demo\"}"
+R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SUP" "$START"); expect "trial: soporte cannot start one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SA" "$START"); expect "trial: superadmin starts a 14-day trial" "200 14" "$(echo "$R" | code) $(echo "$R" | field "round((__import__('datetime').datetime.fromisoformat(d['endsAt'].replace('Z','+00:00')) - __import__('datetime').datetime.now(__import__('datetime').timezone.utc)).total_seconds() / 86400)")"
+R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SA" "$START"); expect "trial: one per business" "409 trial_already_used" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call GET "/api/platform/tenants/$TRIAL" "$SUP"); expect "trial: the detail shows it" "trial True True" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['trial']['endsAt'] is not None") $(echo "$R" | field "d['trial']['used']")"
+# Two days left: the 3-day notice is due, once.
+$PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() + interval '2 days') WHERE organization_id = '$TRIAL'" > /dev/null
+R=$(call POST /api/platform/trials/run "$SUP"); expect "trial: soporte cannot run the job" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+expect "trial: superadmin runs the job" 200 "$(call POST /api/platform/trials/run "$SA" | code)"
+call POST /api/platform/trials/run "$SA" > /dev/null
+expect "trial: the 3-day notice is queued once, to the owner" "1 owner$S@t.co" "$($PSQL -c "SELECT count(*) || ' ' || max(recipient) FROM notification WHERE tenant_id = '$TRIAL' AND idempotency_key LIKE 'trial:%:notice-3d'")"
+expect "trial: the notice says when" 1 "$($PSQL -c "SELECT count(*) FROM notification WHERE tenant_id = '$TRIAL' AND subject = 'Tu prueba de trial termina en 3 días'")"
+# Ended: moved to the free plan, with the job in its history.
+$PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() - interval '1 minute') WHERE organization_id = '$TRIAL'" > /dev/null
+call POST /api/platform/trials/run "$SA" > /dev/null
+R=$(call GET "/api/platform/tenants/$TRIAL" "$SUP"); expect "trial: ended on the free plan" "active gratis None True system:trials" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['plan']['code']") $(echo "$R" | field "d['trial']['endsAt']") $(echo "$R" | field "d['trial']['used']") $(echo "$R" | field "d['subscriptionHistory'][0]['actor']")"
+# With `block`, an ended trial turns read-only instead.
+expect "trial: policy set to block" 200 "$(call PUT /api/platform/trial-policy "$SA" '{"days":7,"onExpiry":"block","freePlanId":null}' | code)"
+expect "trial: second business on trial" 200 "$(call POST "/api/platform/tenants/$TRIAL2/trial" "$SA" "$START" | code)"
+$PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() - interval '1 minute') WHERE organization_id = '$TRIAL2'" > /dev/null
+call POST /api/platform/trials/run "$SA" > /dev/null
+R=$(call GET "/api/platform/tenants/$TRIAL2" "$SUP"); expect "trial: ended read-only, audited" "suspended system:trials" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
+expect "trial: put back the seeded policy" 200 "$(call PUT /api/platform/trial-policy "$SA" "$SEEDED" | code)"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

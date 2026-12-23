@@ -6,6 +6,9 @@ import {
   ForbiddenError,
   type BookAppointment,
   type DefaultMessageUseCases,
+  type StoredTrialPolicy,
+  type TrialRunResult,
+  type TrialUseCases,
   type StoredDefaultMessage,
   type ModuleDisabledError,
   type ModuleUseCases,
@@ -29,6 +32,11 @@ import type {
   BookingConflict,
   CreateModuleRequest,
   DefaultMessageChangeView,
+  StartTrialRequest,
+  StartedTrial,
+  TrialPolicyView,
+  TrialRunResultView,
+  UpdateTrialPolicyRequest,
   DefaultMessageView,
   UpdateDefaultMessageRequest,
   CreateTemplateRequest,
@@ -148,6 +156,7 @@ export async function tenantDetail(tenants: TenantUseCases, principal: Principal
     usage: { ...d.usage, monthStart: d.usage.monthStart.toISOString() },
     staff: d.staff.map((m) => ({ ...m, joinedAt: m.joinedAt.toISOString() })),
     lastAccessAt: d.lastAccessAt?.toISOString() ?? null,
+    trial: { endsAt: d.trial.endsAt?.toISOString() ?? null, used: d.trial.used },
     statusHistory: d.statusHistory.map((h) => ({ ...h, at: h.at.toISOString() })),
     subscriptionHistory: d.subscriptionHistory.map((h) => ({ ...h, at: h.at.toISOString() })),
   }
@@ -230,3 +239,18 @@ export const updateDefaultMessage = async (messages: DefaultMessageUseCases, pri
 /** GET /api/platform/messages/{kind}/{locale}/history: every text one default message has had, newest first. Any staff member. */
 export const defaultMessageHistory = async (messages: DefaultMessageUseCases, principal: Principal, kind: string, locale: string): Promise<DefaultMessageChangeView[]> =>
   (await messages.history(principal, { kind, locale })).map((h) => ({ ...h, at: h.at.toISOString() }))
+
+// SA-08: free plan and trial.
+const trialPolicyView = (p: StoredTrialPolicy): TrialPolicyView => ({ ...p, updatedAt: p.updatedAt.toISOString() })
+
+export const trialPolicy = async (trials: TrialUseCases, principal: Principal): Promise<TrialPolicyView> => trialPolicyView(await trials.policy(principal))
+
+export const updateTrialPolicy = async (trials: TrialUseCases, principal: Principal, body: UpdateTrialPolicyRequest): Promise<TrialPolicyView> =>
+  trialPolicyView(await trials.setPolicy(principal, body))
+
+export async function startTrial(trials: TrialUseCases, principal: Principal, tenantId: string, body: StartTrialRequest): Promise<StartedTrial> {
+  const { endsAt } = await trials.startTrial(principal, tenantId, body)
+  return { tenantId, endsAt: endsAt.toISOString() }
+}
+
+export const runTrials = (trials: TrialUseCases, principal: Principal): Promise<TrialRunResultView> => trials.run(principal) satisfies Promise<TrialRunResult>
