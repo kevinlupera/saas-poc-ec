@@ -1,8 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { BookingTargetNotFoundError, InvalidBookingRequestError, PlanLimitReachedError, SlotTakenError, SlotUnavailableError } from '@saas/core'
+import { BookingTargetNotFoundError, InvalidBookingRequestError, PlanLimitReachedError, SlotTakenError, SlotUnavailableError, TenantSuspendedError } from '@saas/core'
 import { BookAppointmentRequestSchema, BookedAppointmentSchema } from '@saas/shared'
 import { z } from 'zod'
-import { bookAppointment, bookingConflict, planLimitReached } from '../../utils/endpoints.ts'
+import { bookAppointment, bookingConflict, planLimitReached, tenantSuspended } from '../../utils/endpoints.ts'
 import { guarded, ok, type ToolContext } from '../server.ts'
 
 /** The API endpoint this tool exposes. Checked by `pnpm check:api`. */
@@ -18,7 +18,7 @@ export function register(server: McpServer, ctx: ToolContext) {
     {
       title: 'Book an appointment',
       description:
-        'Books a professional for a service at an instant (ISO 8601 with offset). The time must be an offered slot. If it is taken or not offered, the error lists up to three nearby alternatives the user can pick from. If the business plan allows no more bookings this month, the error says `plan_limit_reached`.',
+        'Books a professional for a service at an instant (ISO 8601 with offset). The time must be an offered slot. If it is taken or not offered, the error lists up to three nearby alternatives the user can pick from. If the business plan allows no more bookings this month, the error says `plan_limit_reached`; if the business is suspended, `tenant_suspended`.',
       inputSchema: {
         tenantId: z.string().optional().describe('Tenant (organization) id. Defaults to the tenant the user authorized.'),
         ...BookAppointmentRequestSchema.shape,
@@ -37,6 +37,7 @@ export function register(server: McpServer, ctx: ToolContext) {
           if (e instanceof SlotTakenError || e instanceof SlotUnavailableError) {
             return { isError: true, content: [{ type: 'text', text: JSON.stringify(bookingConflict(e)) }] }
           }
+          if (e instanceof TenantSuspendedError) return { isError: true, content: [{ type: 'text', text: JSON.stringify(tenantSuspended(e)) }] }
           if (e instanceof PlanLimitReachedError) return { isError: true, content: [{ type: 'text', text: JSON.stringify(planLimitReached(e)) }] }
           if (e instanceof BookingTargetNotFoundError) return { isError: true, content: [{ type: 'text', text: 'Not found' }] }
           if (e instanceof InvalidBookingRequestError) return { isError: true, content: [{ type: 'text', text: 'Bad request' }] }

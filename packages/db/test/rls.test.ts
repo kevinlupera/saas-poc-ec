@@ -35,7 +35,7 @@ const AUTH_TABLES = new Set([
  * Platform tables (SA-07 onward): the platform's own data, no RLS, written only by platform use cases. They must not
  * have a `tenant_id` column, so tenant data can never hide in one. Add new ones here and say why in their schema.
  */
-const PLATFORM_TABLES = new Set(['plan', 'plan_version', 'tenant_subscription', 'subscription_event', 'tenant_account'])
+const PLATFORM_TABLES = new Set(['plan', 'plan_version', 'tenant_subscription', 'subscription_event', 'tenant_account', 'tenant_status_event', 'module', 'tenant_module', 'tenant_module_event', 'vertical_template', 'vertical_template_version', 'default_message', 'default_message_event', 'trial_policy', 'platform_provider', 'platform_provider_event'])
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
 const APP_URL = process.env.APP_DATABASE_URL ?? 'postgres://saas_app:saas_app@localhost:5433/saas'

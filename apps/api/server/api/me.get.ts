@@ -11,6 +11,7 @@ defineRouteMeta({
         content: { 'application/json': { schema: { $ref: '#/components/schemas/Principal' } } },
       },
       401: { description: 'No valid credentials' },
+      403: { description: "An API key whose business lost the `api-access` module: `data: { code: 'module_disabled', module, message }` (SA-14)" },
     },
     $global: {
       components: {

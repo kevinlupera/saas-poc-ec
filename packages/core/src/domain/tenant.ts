@@ -45,6 +45,34 @@ export const TENANT_PAGE_SIZE = { default: 25, max: 100 } as const
 export class InvalidTenantFilterError extends Error {
   override readonly name = 'InvalidTenantFilterError'
 }
+/** A change to a tenant's platform state that is malformed (e.g. no reason). */
+export class InvalidTenantChangeError extends Error {
+  override readonly name = 'InvalidTenantChangeError'
+}
+/** Suspending a suspended tenant, or reactivating one that is not suspended. */
+export class TenantStatusConflictError extends Error {
+  override readonly name = 'TenantStatusConflictError'
+  readonly code: 'already_suspended' | 'not_suspended'
+  constructor(code: 'already_suspended' | 'not_suspended') {
+    super(code === 'already_suspended' ? 'The tenant is already suspended' : 'The tenant is not suspended')
+    this.code = code
+  }
+}
+/** A write to a suspended tenant's data (SA-03, enforced in Postgres). Reads still work: the panel is read-only. */
+export class TenantSuspendedError extends Error {
+  override readonly name = 'TenantSuspendedError'
+  readonly code = 'tenant_suspended'
+  constructor() {
+    super('The business is suspended: its data is read-only')
+  }
+}
+
+/** A reason for a change that staff record (audit): 1 to 500 characters once trimmed. */
+export function parseReason(reason: unknown): string {
+  const r = typeof reason === 'string' ? reason.trim() : ''
+  if (!r || r.length > 500) throw new InvalidTenantChangeError('reason must have 1 to 500 characters')
+  return r
+}
 
 const text = (value: unknown, field: string, max: number): string | undefined => {
   if (value === undefined || value === null) return undefined
@@ -103,6 +131,10 @@ export interface TenantDetail extends TenantSummary {
    * Approximate to the day: Better Auth refreshes a session's `updated_at` at most once a day (`updateAge`).
    */
   lastAccessAt: Date | null
+  /** SA-08: when the running trial ends (null when not on trial), and whether the business ever had one. */
+  trial: { endsAt: Date | null; used: boolean }
+  /** Suspensions and reactivations, newest first: who, when, why (SA-03). */
+  statusHistory: { at: Date; kind: 'suspended' | 'reactivated'; actor: string; reason: string }[]
   /** Plan changes, newest first: who, when, why, from which version to which. */
   subscriptionHistory: {
     at: Date

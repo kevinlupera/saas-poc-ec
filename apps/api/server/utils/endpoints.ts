@@ -5,8 +5,22 @@ import {
   authorizeAction,
   ForbiddenError,
   type BookAppointment,
+  type DefaultMessageUseCases,
+  type BusinessUseCases,
+  type Provider,
+  type ProviderUseCases,
+  type StoredTrialPolicy,
+  type TrialRunResult,
+  type TrialUseCases,
+  type StoredDefaultMessage,
+  type ModuleDisabledError,
+  type ModuleUseCases,
+  type TenantModule,
+  type Template,
+  type TemplateUseCases,
   type Plan,
   type PlanLimitReachedError,
+  type TenantSuspendedError,
   type PlanTerms,
   type PlanUseCases,
   type Principal,
@@ -19,6 +33,32 @@ import type {
   BookAppointmentRequest,
   BookedAppointment,
   BookingConflict,
+  CreateModuleRequest,
+  DefaultMessageChangeView,
+  CreateBusinessRequest,
+  ProviderChangeView,
+  ProviderRequest,
+  ProviderTestResultView,
+  ProviderView,
+  CreatedBusinessView,
+  OwnerInvitationView,
+  StartTrialRequest,
+  StartedTrial,
+  TrialPolicyView,
+  TrialRunResultView,
+  UpdateTrialPolicyRequest,
+  DefaultMessageView,
+  UpdateDefaultMessageRequest,
+  CreateTemplateRequest,
+  PublishTemplateVersionRequest,
+  TemplateDetailView,
+  TemplateView,
+  EnabledModules,
+  ModuleDisabled,
+  ModuleView,
+  SetTenantModuleRequest,
+  TenantModuleView,
+  UpdateModuleRequest,
   CreatePlanRequest,
   HealthResponse,
   PlanLimitReached,
@@ -27,6 +67,7 @@ import type {
   PublishPlanVersionRequest,
   TenantDetailView,
   TenantPageView,
+  TenantSuspended,
 } from '@saas/shared'
 
 export const health = (): HealthResponse => ({ status: 'ok', service: 'saas-api' })
@@ -125,6 +166,123 @@ export async function tenantDetail(tenants: TenantUseCases, principal: Principal
     usage: { ...d.usage, monthStart: d.usage.monthStart.toISOString() },
     staff: d.staff.map((m) => ({ ...m, joinedAt: m.joinedAt.toISOString() })),
     lastAccessAt: d.lastAccessAt?.toISOString() ?? null,
+    trial: { endsAt: d.trial.endsAt?.toISOString() ?? null, used: d.trial.used },
+    statusHistory: d.statusHistory.map((h) => ({ ...h, at: h.at.toISOString() })),
     subscriptionHistory: d.subscriptionHistory.map((h) => ({ ...h, at: h.at.toISOString() })),
   }
 }
+
+/** The 423 body (and the MCP tool error) when a suspended tenant tries to write (SA-03). */
+export const tenantSuspended = (e: TenantSuspendedError): TenantSuspended => ({ code: e.code, message: e.message })
+
+/** POST /api/platform/tenants/{tenantId}/suspension: the tenant turns read-only; nothing is deleted (SA-03). Superadmin. */
+export async function suspendTenant(tenants: TenantUseCases, principal: Principal, tenantId: string, body: { reason: string }) {
+  await tenants.suspend(principal, tenantId, body)
+  return { tenantId, status: 'suspended' as const }
+}
+
+/** POST /api/platform/tenants/{tenantId}/reactivation: lifts a suspension (SA-03). Superadmin. */
+export async function reactivateTenant(tenants: TenantUseCases, principal: Principal, tenantId: string, body: { reason: string }) {
+  await tenants.reactivate(principal, tenantId, body)
+  return { tenantId, status: 'reactivated' as const }
+}
+
+/** GET /api/platform/modules: the module catalog (SA-14). Any staff member. */
+export const listModules = (modules: ModuleUseCases, principal: Principal): Promise<ModuleView[]> => modules.list(principal)
+
+/** POST /api/platform/modules: adds a module to the catalog. Superadmin. */
+export const createModule = (modules: ModuleUseCases, principal: Principal, body: CreateModuleRequest): Promise<ModuleView> =>
+  modules.create(principal, { key: body.key, name: body.name, description: body.description, stage: body.stage })
+
+/** PUT /api/platform/modules/{key}: renames a module or moves it between general, beta and disabled. Superadmin. */
+export const updateModule = (modules: ModuleUseCases, principal: Principal, key: string, body: UpdateModuleRequest): Promise<ModuleView> =>
+  modules.update(principal, key, { name: body.name, ...(body.description === undefined ? {} : { description: body.description }), stage: body.stage })
+
+const tenantModuleView = (m: TenantModule): TenantModuleView => ({ ...m, override: m.override ? { ...m.override, at: m.override.at.toISOString() } : null })
+
+/** GET /api/platform/tenants/{tenantId}/modules: every module, whether it is on for the business and why. Any staff member. */
+export const tenantModules = async (modules: ModuleUseCases, principal: Principal, tenantId: string): Promise<TenantModuleView[]> =>
+  (await modules.forTenant(principal, tenantId)).map(tenantModuleView)
+
+/** PUT /api/platform/tenants/{tenantId}/modules/{key}: turns a module on (beta access) or off for one business, or back to its plan. Superadmin. */
+export const setTenantModule = async (modules: ModuleUseCases, principal: Principal, tenantId: string, key: string, body: SetTenantModuleRequest): Promise<TenantModuleView[]> =>
+  (await modules.setForTenant(principal, tenantId, key, { enabled: body.enabled ?? null, reason: body.reason })).map(tenantModuleView)
+
+/** GET /api/tenants/{tenantId}/modules: the business's enabled modules, so its panel hides the rest. Any member. */
+export const enabledModules = async (modules: Pick<ModuleUseCases, 'enabledKeys'>, principal: Principal, tenantId: string): Promise<EnabledModules> => ({
+  tenantId,
+  modules: await modules.enabledKeys(principal, tenantId),
+})
+
+/** The 403 body when a request needs a module the business does not have on (SA-14). */
+export const moduleDisabled = (e: ModuleDisabledError): ModuleDisabled => ({ code: e.code, module: e.module, message: e.message })
+
+const templateView = (t: Template): TemplateView => ({ ...t, current: { ...t.current, createdAt: t.current.createdAt.toISOString() } })
+
+/** GET /api/platform/templates: every vertical template with its current version (SA-13). Any staff member. */
+export const listTemplates = async (templates: TemplateUseCases, principal: Principal): Promise<TemplateView[]> => (await templates.list(principal)).map(templateView)
+
+/** GET /api/platform/templates/{templateId}: one template and its versions. Any staff member. */
+export async function templateDetail(templates: TemplateUseCases, principal: Principal, templateId: string): Promise<TemplateDetailView> {
+  const t = await templates.get(principal, templateId)
+  return { ...templateView(t), versions: t.versions.map((v) => ({ ...v, createdAt: v.createdAt.toISOString() })) }
+}
+
+/** POST /api/platform/templates: a new template at version 1. Superadmin. */
+export const createTemplate = async (templates: TemplateUseCases, principal: Principal, body: CreateTemplateRequest): Promise<TemplateView> =>
+  templateView(await templates.create(principal, { key: body.key, name: body.name, content: body.content }))
+
+/** PUT /api/platform/templates/{templateId}: publishes the next version; businesses keep theirs. Superadmin. */
+export const publishTemplateVersion = async (templates: TemplateUseCases, principal: Principal, templateId: string, body: PublishTemplateVersionRequest): Promise<TemplateView> =>
+  templateView(await templates.publishVersion(principal, templateId, { name: body.name, content: body.content, baseVersionId: body.baseVersionId }))
+
+const defaultMessageView = (m: StoredDefaultMessage): DefaultMessageView => ({ ...m, updatedAt: m.updatedAt.toISOString() })
+
+/** GET /api/platform/messages: every default message, Spanish and English (SA-15). Any staff member. */
+export const listDefaultMessages = async (messages: DefaultMessageUseCases, principal: Principal): Promise<DefaultMessageView[]> =>
+  (await messages.list(principal)).map(defaultMessageView)
+
+/** PUT /api/platform/messages/{kind}/{locale}: replaces one default message, audited. Superadmin. */
+export const updateDefaultMessage = async (messages: DefaultMessageUseCases, principal: Principal, kind: string, locale: string, body: UpdateDefaultMessageRequest): Promise<DefaultMessageView> =>
+  defaultMessageView(await messages.update(principal, { kind, locale, subject: body.subject, body: body.body }))
+
+/** GET /api/platform/messages/{kind}/{locale}/history: every text one default message has had, newest first. Any staff member. */
+export const defaultMessageHistory = async (messages: DefaultMessageUseCases, principal: Principal, kind: string, locale: string): Promise<DefaultMessageChangeView[]> =>
+  (await messages.history(principal, { kind, locale })).map((h) => ({ ...h, at: h.at.toISOString() }))
+
+// SA-08: free plan and trial.
+const trialPolicyView = (p: StoredTrialPolicy): TrialPolicyView => ({ ...p, updatedAt: p.updatedAt.toISOString() })
+
+export const trialPolicy = async (trials: TrialUseCases, principal: Principal): Promise<TrialPolicyView> => trialPolicyView(await trials.policy(principal))
+
+export const updateTrialPolicy = async (trials: TrialUseCases, principal: Principal, body: UpdateTrialPolicyRequest): Promise<TrialPolicyView> =>
+  trialPolicyView(await trials.setPolicy(principal, body))
+
+export async function startTrial(trials: TrialUseCases, principal: Principal, tenantId: string, body: StartTrialRequest): Promise<StartedTrial> {
+  const { endsAt } = await trials.startTrial(principal, tenantId, body)
+  return { tenantId, endsAt: endsAt.toISOString() }
+}
+
+export const runTrials = (trials: TrialUseCases, principal: Principal): Promise<TrialRunResultView> => trials.run(principal) satisfies Promise<TrialRunResult>
+
+// SA-05: assisted business creation.
+export const createBusiness = (businesses: BusinessUseCases, principal: Principal, body: CreateBusinessRequest): Promise<CreatedBusinessView> => businesses.create(principal, body)
+
+export const resendOwnerInvitation = (businesses: BusinessUseCases, principal: Principal, tenantId: string): Promise<OwnerInvitationView> =>
+  businesses.resendInvitation(principal, tenantId)
+
+// SA-17: global providers. Never a secret: hints only.
+const providerView = (p: Provider): ProviderView => ({ ...p, updatedAt: p.updatedAt.toISOString() })
+
+export const listProviders = async (providers: ProviderUseCases, principal: Principal): Promise<ProviderView[]> => (await providers.list(principal)).map(providerView)
+
+export const createProvider = async (providers: ProviderUseCases, principal: Principal, body: ProviderRequest): Promise<ProviderView> =>
+  providerView(await providers.create(principal, body))
+
+export const updateProvider = async (providers: ProviderUseCases, principal: Principal, id: string, body: ProviderRequest): Promise<ProviderView> =>
+  providerView(await providers.update(principal, id, body))
+
+export const providerHistory = async (providers: ProviderUseCases, principal: Principal, id: string): Promise<ProviderChangeView[]> =>
+  (await providers.history(principal, id)).map((c) => ({ ...c, at: c.at.toISOString() }))
+
+export const testProvider = (providers: ProviderUseCases, principal: Principal, id: string, body: { to: string }): Promise<ProviderTestResultView> => providers.test(principal, id, body)

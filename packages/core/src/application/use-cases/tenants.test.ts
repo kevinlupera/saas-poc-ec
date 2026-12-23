@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { resolvePlatformAccess } from '../../domain/platform.ts'
 import type { Principal } from '../../domain/principal.ts'
-import { InvalidTenantFilterError, type TenantListFilter } from '../../domain/tenant.ts'
+import { InvalidTenantChangeError, InvalidTenantFilterError, TenantStatusConflictError, type TenantListFilter } from '../../domain/tenant.ts'
 import { TenantNotFoundError } from '../../domain/plan.ts'
 import { ForbiddenError, TwoFactorRequiredError } from '../errors.ts'
 import { makeTenantUseCases } from './tenants.ts'
@@ -12,6 +12,7 @@ const staff = (role: string, twoFactorEnabled = true): Principal => ({ kind: 'us
 function setup() {
   const calls: TenantListFilter[] = []
   const details: string[] = []
+  const changes: unknown[] = []
   const tenants = makeTenantUseCases({
     list: async (filter) => {
       calls.push(filter)
@@ -21,8 +22,16 @@ function setup() {
       details.push(tenantId)
       return 'not_found'
     },
+    suspend: async (tenantId, input) => {
+      changes.push(['suspend', tenantId, input])
+      return tenantId === 'gone' ? 'not_found' : tenantId === 'twice' ? 'already_suspended' : 'ok'
+    },
+    reactivate: async (tenantId, input) => {
+      changes.push(['reactivate', tenantId, input])
+      return tenantId === 'gone' ? 'not_found' : tenantId === 'active' ? 'not_suspended' : 'ok'
+    },
   })
-  return { tenants, calls, details }
+  return { tenants, calls, details, changes }
 }
 
 test('every staff role lists tenants, with the filter parsed', async () => {
@@ -49,4 +58,27 @@ test('detail: staff only, checked before the read; an unknown tenant is TenantNo
   assert.deepEqual(details, [])
   await assert.rejects(tenants.detail(staff('soporte'), 'gone'), TenantNotFoundError)
   assert.deepEqual(details, ['gone'])
+})
+
+test('suspend and reactivate: superadmin only, with a reason, before anything is written', async () => {
+  const { tenants, changes } = setup()
+  for (const p of [staff('soporte'), staff('finanzas'), staff('superadmin', false), { kind: 'user' as const, id: 'o', tenantId: 't1', role: 'owner' as const }]) {
+    await assert.rejects(tenants.suspend(p, 't1', { reason: 'abuse' }), ForbiddenError)
+    await assert.rejects(tenants.reactivate(p, 't1', { reason: 'paid' }), ForbiddenError)
+  }
+  for (const reason of ['', '  ', 'x'.repeat(501), undefined, 3]) {
+    await assert.rejects(tenants.suspend(staff('superadmin'), 't1', { reason }), InvalidTenantChangeError)
+  }
+  assert.deepEqual(changes, [])
+  await tenants.suspend(staff('superadmin'), 't1', { reason: ' unpaid ' })
+  assert.deepEqual(changes, [['suspend', 't1', { actorId: 'superadmin', reason: 'unpaid' }]])
+})
+
+test('suspend and reactivate: unknown tenant and repeated changes are distinct errors', async () => {
+  const { tenants } = setup()
+  const sa = staff('superadmin')
+  await assert.rejects(tenants.suspend(sa, 'gone', { reason: 'r' }), TenantNotFoundError)
+  await assert.rejects(tenants.suspend(sa, 'twice', { reason: 'r' }), (e: unknown) => e instanceof TenantStatusConflictError && e.code === 'already_suspended')
+  await assert.rejects(tenants.reactivate(sa, 'active', { reason: 'r' }), (e: unknown) => e instanceof TenantStatusConflictError && e.code === 'not_suspended')
+  await tenants.reactivate(sa, 't1', { reason: 'paid' })
 })

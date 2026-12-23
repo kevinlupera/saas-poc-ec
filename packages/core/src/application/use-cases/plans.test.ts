@@ -28,7 +28,8 @@ function setup(over: Partial<PlanCatalog> = {}) {
     assignPlan: record('assignPlan', 'ok' as const),
     ...over,
   }
-  return { plans: makePlanUseCases(catalog), calls }
+  const modules = { list: async () => [{ key: 'api-access', name: 'API', description: '', stage: 'general' as const }] }
+  return { plans: makePlanUseCases(catalog, modules), calls }
 }
 
 test('every staff role reads plans; tenant members and staff without 2FA do not', async () => {
@@ -72,4 +73,14 @@ test('unknown plan or tenant are distinct errors; a reason is required to move t
   assert.deepEqual(calls, [])
   assert.deepEqual(await plans.migrateSubscribers(sa, 'p1', { reason: ' price change ' }), { migrated: 2, version: 3 })
   assert.deepEqual(calls[0], ['migrateSubscribers', 'p1', { actorId: 'id-superadmin', reason: 'price change' }])
+})
+
+test('a plan can only list modules of the catalog: an unknown key would quietly give nothing', async () => {
+  const { plans, calls } = setup()
+  await plans.create(staff('superadmin'), { code: 'pro', name: 'Pro', terms: { ...terms, modules: ['api-access'] } })
+  const err = await plans.publishVersion(staff('superadmin'), 'p1', { name: 'Pro', terms: { ...terms, modules: ['apiaccess', 'api-access'] } }).catch((e: unknown) => e)
+  assert.ok(err instanceof InvalidPlanError)
+  assert.match(err.message, /apiaccess/)
+  await assert.rejects(plans.create(staff('superadmin'), { code: 'pro2', name: 'Pro', terms: { ...terms, modules: ['nope'] } }), InvalidPlanError)
+  assert.equal(calls.length, 1)
 })
