@@ -68,8 +68,15 @@ test('suspended: reads work, writes fail, nothing is deleted; reactivated: write
   const row = { tenantId: t, ...agenda, startsAt: at, endsAt: new Date(at.getTime() + 1_800_000), occupiedFrom: at, occupiedTo: new Date(at.getTime() + 1_800_000), createdBy: 'test', now: new Date() }
   const bookings = makeBookingRepository(app)
   assert.equal(typeof (await bookings.insert(row)), 'object')
+  const window = { from: at, to: new Date(at.getTime() + 86_400_000) }
+  const suspendedFlag = async () => {
+    const ctx = await bookings.loadContext(t, agenda.professionalId, agenda.serviceId, window)
+    return ctx.found ? ctx.suspended : undefined
+  }
+  assert.equal(await suspendedFlag(), false)
 
   assert.equal(await admin.suspend(t, { actorId: 'staff-1', reason: 'unpaid' }), 'ok')
+  assert.equal(await suspendedFlag(), true)
   // Read-only: the data is all there and readable.
   const counts = () =>
     withTenant(app, t, async (tx) => ({

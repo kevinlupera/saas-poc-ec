@@ -13,6 +13,8 @@ export interface BookingContext {
     appointments: readonly ExistingAppointment[]
   }
   service: { id: string; durationMin: number; bufferBeforeMin: number; bufferAfterMin: number }
+  /** Staff suspended the tenant (SA-03): it can book nothing, so no slot is offered as an alternative either. */
+  suspended: boolean
 }
 
 export type BookingContextLookup = ({ found: true } & BookingContext) | { found: false; missing: 'professional' | 'service' }

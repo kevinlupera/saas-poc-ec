@@ -22,12 +22,13 @@ const at = (time: string, date = MON) => localToUtc({ date, time }, ZONE)
 const local = (d: Date) => d.toLocaleTimeString('en-GB', { timeZone: ZONE, hour: '2-digit', minute: '2-digit' })
 const week = (...blocks: LocalBlock[]) => Array.from({ length: 7 }, () => blocks)
 
-function context(over: { appointments?: ExistingAppointment[]; userId?: string | null; bufferAfterMin?: number; hours?: LocalBlock[] } = {}): BookingContext {
+function context(over: { appointments?: ExistingAppointment[]; userId?: string | null; bufferAfterMin?: number; hours?: LocalBlock[]; suspended?: boolean } = {}): BookingContext {
   const hours = week(...(over.hours ?? [{ start: '09:00', end: '12:00' }]))
   return {
     location: { id: 'loc-1', timeZone: ZONE, hours },
     professional: { id: 'pro-1', userId: over.userId === undefined ? 'user-pro' : over.userId, hours, appointments: over.appointments ?? [] },
     service: { id: 'svc-1', durationMin: 30, bufferBeforeMin: 0, bufferAfterMin: over.bufferAfterMin ?? 0 },
+    suspended: over.suspended ?? false,
   }
 }
 
@@ -138,6 +139,14 @@ test('a suspended tenant: tenant_suspended, nothing booked', async () => {
   const err = await book(input('10:00')).catch((e: unknown) => e)
   assert.ok(err instanceof TenantSuspendedError)
   assert.equal(err.code, 'tenant_suspended')
+})
+
+test('a suspended tenant asking for a taken time: tenant_suspended, not slot_taken with alternatives', async () => {
+  const taken: ExistingAppointment = { start: at('10:00'), end: at('10:30'), status: 'confirmed', bufferBeforeMin: 0, bufferAfterMin: 0 }
+  const { book, inserted } = setup([context({ appointments: [taken], suspended: true })])
+  const err = await book(input('10:00')).catch((e: unknown) => e)
+  assert.ok(err instanceof TenantSuspendedError)
+  assert.equal(inserted.length, 0)
 })
 
 test('nothing nearby: still taken, with an empty list', async () => {

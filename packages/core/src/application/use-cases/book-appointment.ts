@@ -135,6 +135,8 @@ export const makeBookAppointment =
 
     const ctx = await load()
     if (onlyLinkedUserId !== undefined && ctx.professional.userId !== onlyLinkedUserId) throw new ForbiddenError('Forbidden')
+    // Before the slot checks: a suspended tenant gets no alternatives it could never book.
+    if (ctx.suspended) throw new TenantSuspendedError()
 
     const slots = offeredSlots(ctx, startsAt, now, rules)
     const slot = slots.find((s) => s.start.getTime() === startsAt.getTime())

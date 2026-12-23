@@ -81,7 +81,8 @@ export default defineEventHandler(async (event) => {
       },
     })
   } catch (e) {
-    if (!isTenantSuspendedError(e)) throw e
+    // The insert trigger, or Better Auth's own hook, refused it: the tenant was suspended after the check above.
+    if (!isTenantSuspendedError(e) && !(await getContainer(config).tenantSuspended(tenantId))) throw e
     setResponseStatus(event, 423)
     return tenantSuspended(new TenantSuspendedError())
   }

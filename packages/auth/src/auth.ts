@@ -6,7 +6,7 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { i18n, locales } from '@better-auth/i18n'
 import { mcp } from '@better-auth/mcp'
 import { authorizeAction } from '@saas/core'
-import { findFirstTenantId, findMemberRole, markDynamicClient, type Db } from '@saas/db'
+import { findFirstTenantId, findMemberRole, isTenantSuspended, markDynamicClient, type Db } from '@saas/db'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
 import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugins'
@@ -202,6 +202,14 @@ export function createAuth(config: AuthConfig) {
       // A hook's return value replaces the endpoint's response: these must resolve to undefined.
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
+        // A suspended business gets no new API key (SA-03). Postgres refuses the insert anyway
+        // (`apikey_tenant_writable_check`); this answers 423 instead of a 500 on Better Auth's own route.
+        if (ctx.path === '/api-key/create') {
+          const organizationId = (ctx.body as { organizationId?: unknown } | undefined)?.organizationId
+          if (typeof organizationId === 'string' && (await isTenantSuspended(config.db, organizationId))) {
+            throw new APIError('LOCKED', { code: 'tenant_suspended', message: 'The business is suspended: its data is read-only' })
+          }
+        }
         if (!ctx.path.startsWith('/admin/')) return
         const user = (await getSessionFromCtx(ctx))?.user
         // Same answer for no session, non-staff and staff without 2FA.

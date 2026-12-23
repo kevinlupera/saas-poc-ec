@@ -2,6 +2,7 @@ import { and, asc, eq, gt, lt, lte, notInArray, sql } from 'drizzle-orm'
 import type { Db } from './index.ts'
 import { appointment, appointmentStatusChange, type AppointmentStatusValue } from './appointment-schema.ts'
 import { location, professional, professionalHours, scheduleRule, service } from './scheduling-schema.ts'
+import { tenantAccount } from './platform-schema.ts'
 import { withTenant } from './tenant.ts'
 
 const MINUTE = 60_000
@@ -22,6 +23,8 @@ export interface BookingContextRow {
     appointments: { start: Date; end: Date; status: AppointmentStatusValue; bufferBeforeMin: number; bufferAfterMin: number; holdExpiresAt?: Date }[]
   }
   service: { id: string; durationMin: number; bufferBeforeMin: number; bufferAfterMin: number }
+  /** `tenant_account.suspended_at` is set (SA-03). The insert is refused by Postgres anyway; this answers early. */
+  suspended: boolean
 }
 
 export type BookingContextResult = ({ found: true } & BookingContextRow) | { found: false; missing: 'professional' | 'service' }
@@ -139,6 +142,7 @@ export function makeBookingRepository(db: Db) {
             })),
           },
           service: svc,
+          suspended: (await tx.select({ at: tenantAccount.suspendedAt }).from(tenantAccount).where(eq(tenantAccount.organizationId, tenantId)))[0]?.at != null,
         }
       })
     },

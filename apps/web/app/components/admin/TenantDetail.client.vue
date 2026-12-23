@@ -87,11 +87,15 @@ async function changeStatus(action: 'suspension' | 'reactivation') {
     saving.value = false
   }
   if (!done) {
-    // Show the status as it is now (e.g. after a 409), so the button offers what is still possible. The reason was
-    // written for the action that failed, so it is cleared rather than sent with the opposite one; the list is refreshed too.
-    statusReason.value = ''
-    emit('changed')
+    // Show the status as it is now, so the button offers what is still possible. When someone else already changed
+    // it (409), the reason was written for the action that failed: clear it rather than send it with the opposite
+    // one, and refresh the list. Any other failure keeps the reason for a retry.
+    const before = detail.value?.status
     await load().catch(() => {})
+    if (detail.value && detail.value.status !== before) {
+      statusReason.value = ''
+      emit('changed')
+    }
     return
   }
   notice.value =
