@@ -109,4 +109,5 @@ export const MESSAGE_SAMPLE: Record<string, string> = {
 }
 
 /** A message with the sample values in place of its variables, for previews only (the API sends the real ones). */
-export const renderSample = (text: string) => text.replace(/\{([a-z_]+)\}/g, (whole, name: string) => MESSAGE_SAMPLE[name] ?? whole)
+// Own keys only: a name every object has (constructor, toString) is not a variable.
+export const renderSample = (text: string) => text.replace(/\{([a-z_A-Z]+)\}/g, (whole, name: string) => (Object.hasOwn(MESSAGE_SAMPLE, name) ? MESSAGE_SAMPLE[name]! : whole))

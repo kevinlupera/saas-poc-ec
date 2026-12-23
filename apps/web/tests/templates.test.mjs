@@ -50,4 +50,5 @@ test('message previews fill every variable with a sample, and leave an unknown o
   const { renderSample } = await import('../app/utils/templates.ts')
   assert.equal(renderSample('{cliente} {servicio} {fecha} {hora} {profesional} {link_gestion}'), 'Ana Corte de cabello 12 de marzo 10:30 Luis https://reservas.example/c/abc123')
   assert.equal(renderSample('Hola {nombre}'), 'Hola {nombre}')
+  assert.equal(renderSample('Hola {constructor} {toString}'), 'Hola {constructor} {toString}')
 })
