@@ -13,8 +13,13 @@ defineRouteMeta({
           'application/json': {
             schema: {
               type: 'object',
-              required: ['notices', 'movedToFree', 'blocked'],
-              properties: { notices: { type: 'integer' }, movedToFree: { type: 'integer' }, blocked: { type: 'integer' } },
+              required: ['notices', 'movedToFree', 'blocked', 'failed'],
+              properties: {
+                notices: { type: 'integer' },
+                movedToFree: { type: 'integer' },
+                blocked: { type: 'integer' },
+                failed: { type: 'integer', description: 'Steps that failed (logged); the next run tries them again' },
+              },
             },
           },
         },

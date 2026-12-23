@@ -42,7 +42,7 @@ async function tenant(ownerEmail?: string) {
 }
 
 const subscription = async (id: string) =>
-  (await owner.query('SELECT plan_version_id, status, trial_ends_at FROM tenant_subscription WHERE organization_id = $1', [id])).rows[0]
+  (await owner.query('SELECT plan_version_id, status, trial_ends_at, pre_trial_plan_version_id FROM tenant_subscription WHERE organization_id = $1', [id])).rows[0]
 const events = async (id: string) => (await owner.query('SELECT actor_id, reason FROM subscription_event WHERE organization_id = $1 ORDER BY at, id', [id])).rows
 
 before(async () => {
@@ -95,7 +95,7 @@ test('one trial per business, with its end and a history row; a plan assignment 
   const endsAt = new Date(Date.now() + 14 * DAY)
   assert.equal(await store.startTrial(t, { planId: pro.id, endsAt, actorId: 'staff-1', reason: 'Demo' }), 'ok')
   const sub = await subscription(t)
-  assert.deepEqual([sub.plan_version_id, sub.status, sub.trial_ends_at.getTime()], [pro.current.id, 'trial', endsAt.getTime()])
+  assert.deepEqual([sub.plan_version_id, sub.status, sub.trial_ends_at.getTime(), sub.pre_trial_plan_version_id], [pro.current.id, 'trial', endsAt.getTime(), null])
   assert.match((await events(t))[0].reason, /^Prueba hasta .*: Demo$/)
   assert.equal(await store.startTrial(t, { planId: pro.id, endsAt, actorId: 'staff-1', reason: 'Otra' }), 'trial_already_used')
   assert.equal(await store.startTrial(`org-${randomUUID()}`, { planId: pro.id, endsAt, actorId: 'staff-1', reason: 'r' }), 'tenant_not_found')
@@ -104,9 +104,29 @@ test('one trial per business, with its end and a history row; a plan assignment 
   assert.equal(await catalog.assignPlan(t, pro.id, { actorId: 'staff-1', reason: 'Pagó' }), 'ok')
   assert.deepEqual([(await subscription(t)).status, (await subscription(t)).trial_ends_at], ['active', null])
   assert.equal((await events(t)).length, 2)
+  assert.equal((await subscription(t)).pre_trial_plan_version_id, null)
   // A trial end without status trial, or the other way round, never reaches the table.
   await assert.rejects(owner.query("UPDATE tenant_subscription SET status = 'trial' WHERE organization_id = $1", [t]))
   await assert.rejects(owner.query('UPDATE tenant_subscription SET trial_ends_at = now() WHERE organization_id = $1', [t]))
+})
+
+test('a trial would replace a paid plan, or start on a suspended business: refused; a free plan is kept to go back to', async () => {
+  const paid = await newPlan('paid3', 1900)
+  const free = await newPlan('free3', 0)
+  const pro = await newPlan('pro3', 4900)
+  const endsAt = new Date(Date.now() + 14 * DAY)
+  const paying = await tenant()
+  await catalog.assignPlan(paying, paid.id, { actorId: 's', reason: 'r' })
+  assert.equal(await store.startTrial(paying, { planId: pro.id, endsAt, actorId: 's', reason: 'r' }), 'paid_plan')
+  assert.equal((await subscription(paying)).status, 'active')
+  const suspended = await tenant()
+  await owner.query('INSERT INTO tenant_account (organization_id, suspended_at) VALUES ($1, now())', [suspended])
+  assert.equal(await store.startTrial(suspended, { planId: pro.id, endsAt, actorId: 's', reason: 'r' }), 'tenant_suspended')
+  assert.equal(await subscription(suspended), undefined)
+  const onFree = await tenant()
+  await catalog.assignPlan(onFree, free.id, { actorId: 's', reason: 'r' })
+  assert.equal(await store.startTrial(onFree, { planId: pro.id, endsAt, actorId: 's', reason: 'r' }), 'ok')
+  assert.equal((await subscription(onFree)).pre_trial_plan_version_id, free.current.id)
 })
 
 test('ending and expired trials, with the owner email; each expiry as the policy says, once', async () => {
@@ -123,20 +143,21 @@ test('ending and expired trials, with the owner email; each expiry as the policy
   await owner.query("UPDATE tenant_subscription SET trial_ends_at = now() - interval '1 hour' WHERE organization_id = ANY($1)", [[gone, blocked, changed]])
 
   const ending = (await store.endingTrials(now, new Date(now.getTime() + 7 * DAY))).filter((e) => tenants.includes(e.tenantId))
-  assert.deepEqual(ending.map((e) => [e.tenantId, e.ownerEmail, e.businessName]), [[soon, `soon-${run}@example.test`, `Negocio ${run}`]])
+  assert.deepEqual(ending.map((e) => [e.tenantId, e.ownerEmail, e.businessName, e.timeZone]), [[soon, `soon-${run}@example.test`, `Negocio ${run}`, null]])
   const expired = (await store.expiredTrials(new Date())).filter((e) => tenants.includes(e.tenantId))
   assert.deepEqual(new Set(expired.map((e) => e.tenantId)), new Set([gone, blocked, changed]))
   const endsOf = (id: string) => expired.find((e) => e.tenantId === id)!.endsAt
 
   assert.equal(await store.expire(gone, endsOf(gone), { onExpiry: 'free', freePlanId: free.id }), 'moved')
-  assert.deepEqual(Object.values(await subscription(gone)), [free.current.id, 'active', null])
+  assert.deepEqual(Object.values(await subscription(gone)), [free.current.id, 'active', null, null])
   assert.deepEqual((await events(gone)).at(-1), { actor_id: TRIAL_JOB_ACTOR, reason: 'Fin de la prueba: pasa al plan gratis' })
   // Run again (two jobs at once, or a retry): nothing more happens.
   assert.equal(await store.expire(gone, endsOf(gone), { onExpiry: 'free', freePlanId: free.id }), 'skipped')
   assert.equal((await events(gone)).length, 2)
 
+  // Read-only: it leaves the trial's paid plan (it had none before), so a reactivation does not hand it Pro.
   assert.equal(await store.expire(blocked, endsOf(blocked), { onExpiry: 'block', freePlanId: null }), 'blocked')
-  assert.deepEqual([(await subscription(blocked)).status, (await subscription(blocked)).plan_version_id], ['active', pro.current.id])
+  assert.equal(await subscription(blocked), undefined)
   assert.ok((await owner.query('SELECT suspended_at FROM tenant_account WHERE organization_id = $1', [blocked])).rows[0]?.suspended_at)
   assert.deepEqual((await owner.query('SELECT actor_id, kind FROM tenant_status_event WHERE organization_id = $1', [blocked])).rows, [{ actor_id: TRIAL_JOB_ACTOR, kind: 'suspended' }])
 
@@ -144,4 +165,21 @@ test('ending and expired trials, with the owner email; each expiry as the policy
   await catalog.assignPlan(changed, pro.id, { actorId: 'staff-1', reason: 'Pagó' })
   assert.equal(await store.expire(changed, endsOf(changed), { onExpiry: 'free', freePlanId: free.id }), 'skipped')
   assert.equal((await subscription(changed)).plan_version_id, pro.current.id)
+})
+
+test('a free plan that costs money now is never where a trial ends: read-only, back on the plan it had before', async () => {
+  const pro = await newPlan('pro4', 4900)
+  const free = await newPlan('free4', 0)
+  const before = await newPlan('before4', 0)
+  const t = await tenant()
+  await catalog.assignPlan(t, before.id, { actorId: 's', reason: 'r' })
+  await store.startTrial(t, { planId: pro.id, endsAt: new Date(Date.now() + DAY), actorId: 's', reason: 'r' })
+  await owner.query("UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() - interval '1 hour') WHERE organization_id = $1", [t])
+  // Staff publish a paid version of the free plan after the policy was set.
+  await catalog.publishVersion(free.id, { name: free.name, terms: terms(900), actorId: 's' })
+  const [expired] = (await store.expiredTrials(new Date())).filter((e) => e.tenantId === t)
+  assert.equal(await store.expire(t, expired!.endsAt, { onExpiry: 'free', freePlanId: free.id }), 'blocked')
+  assert.deepEqual(Object.values(await subscription(t)), [before.current.id, 'active', null, null])
+  assert.deepEqual((await events(t)).at(-1), { actor_id: TRIAL_JOB_ACTOR, reason: 'Fin de la prueba sin plan pagado: vuelve a su plan anterior' })
+  assert.ok((await owner.query('SELECT suspended_at FROM tenant_account WHERE organization_id = $1', [t])).rows[0]?.suspended_at)
 })

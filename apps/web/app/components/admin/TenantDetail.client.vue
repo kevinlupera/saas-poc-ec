@@ -21,8 +21,9 @@ const modulesVersion = ref(0)
 const statusReason = ref('')
 // Its own request state: a 409 here means another staff member changed the status first.
 const statusAction = usePlatformAction('Otra persona del equipo ya cambió el estado de este negocio. Te mostramos el estado actual.')
-// SA-08: a 409 here means the business already had its trial (perhaps started by someone else just now).
-const trialAction = usePlatformAction('Este negocio ya tuvo su prueba. Te mostramos el estado actual.')
+// SA-08: a 409 here means the business cannot start a trial now: it had one (perhaps just started by someone else),
+// it is on a paid plan (a trial would replace it), or it is suspended.
+const trialAction = usePlatformAction('No se puede empezar la prueba: este negocio ya la tuvo, tiene un plan pagado o está suspendido. Te mostramos el estado actual.')
 const trialPlanId = ref('')
 const trialReason = ref('')
 // One change at a time: the plan and status forms share `saving`, which keeps the detail open until the list is refreshed.
@@ -50,6 +51,7 @@ async function changePlan() {
   invalid.value = ''
   error.value = ''
   statusAction.error.value = ''
+  trialAction.error.value = ''
   if (!planId.value || !reason.value.trim()) {
     invalid.value = 'Elige un plan y escribe el motivo del cambio.'
     return
@@ -82,6 +84,7 @@ async function changeStatus(action: 'suspension' | 'reactivation') {
   invalid.value = ''
   error.value = ''
   statusAction.error.value = ''
+  trialAction.error.value = ''
   if (!statusReason.value.trim()) {
     invalid.value = action === 'suspension' ? 'Escribe el motivo de la suspensión.' : 'Escribe el motivo de la reactivación.'
     return
@@ -258,6 +261,7 @@ onMounted(async () => {
         </Button>
       </form>
       <form v-if="props.canManage && !detail.trial.used && detail.status !== 'suspended'" class="flex flex-wrap items-end gap-3" :aria-busy="busy" @submit.prevent="startTrial">
+        <p class="w-full text-xs text-muted-foreground">Una prueba por negocio, solo sin plan o con un plan de precio 0. Al terminar, decide la política de prueba.</p>
         <div class="space-y-2">
           <Label for="tenant-trial-plan">Empezar prueba con el plan</Label>
           <select id="tenant-trial-plan" v-model="trialPlanId" class="h-10 rounded-md border border-input bg-background px-3 text-sm" :disabled="busy">

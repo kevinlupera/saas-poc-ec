@@ -198,14 +198,15 @@ START="{\"planId\":\"$PLAN\",\"reason\":\"demo\"}"
 R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SUP" "$START"); expect "trial: soporte cannot start one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SA" "$START"); expect "trial: superadmin starts a 14-day trial" "200 14" "$(echo "$R" | code) $(echo "$R" | field "round((__import__('datetime').datetime.fromisoformat(d['endsAt'].replace('Z','+00:00')) - __import__('datetime').datetime.now(__import__('datetime').timezone.utc)).total_seconds() / 86400)")"
 R=$(call POST "/api/platform/tenants/$TRIAL/trial" "$SA" "$START"); expect "trial: one per business" "409 trial_already_used" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call POST "/api/platform/tenants/$ORG/trial" "$SA" "$START"); expect "trial: never over a paid plan" "409 paid_plan" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 R=$(call GET "/api/platform/tenants/$TRIAL" "$SUP"); expect "trial: the detail shows it" "trial True True" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['trial']['endsAt'] is not None") $(echo "$R" | field "d['trial']['used']")"
 # Two days left: the 3-day notice is due, once.
 $PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() + interval '2 days') WHERE organization_id = '$TRIAL'" > /dev/null
 R=$(call POST /api/platform/trials/run "$SUP"); expect "trial: soporte cannot run the job" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
-expect "trial: superadmin runs the job" 200 "$(call POST /api/platform/trials/run "$SA" | code)"
+R=$(call POST /api/platform/trials/run "$SA"); expect "trial: superadmin runs the job, nothing fails" "200 0" "$(echo "$R" | code) $(echo "$R" | field "d['failed']")"
 call POST /api/platform/trials/run "$SA" > /dev/null
 expect "trial: the 3-day notice is queued once, to the owner" "1 owner$S@t.co" "$($PSQL -c "SELECT count(*) || ' ' || max(recipient) FROM notification WHERE tenant_id = '$TRIAL' AND idempotency_key LIKE 'trial:%:notice-3d'")"
-expect "trial: the notice says when" 1 "$($PSQL -c "SELECT count(*) FROM notification WHERE tenant_id = '$TRIAL' AND subject = 'Tu prueba de trial termina en 3 días'")"
+expect "trial: the notice says the days actually left" 1 "$($PSQL -c "SELECT count(*) FROM notification WHERE tenant_id = '$TRIAL' AND subject = 'Tu prueba de trial termina en 2 días'")"
 # Ended: moved to the free plan, with the job in its history.
 $PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() - interval '1 minute') WHERE organization_id = '$TRIAL'" > /dev/null
 call POST /api/platform/trials/run "$SA" > /dev/null
@@ -215,7 +216,7 @@ expect "trial: policy set to block" 200 "$(call PUT /api/platform/trial-policy "
 expect "trial: second business on trial" 200 "$(call POST "/api/platform/tenants/$TRIAL2/trial" "$SA" "$START" | code)"
 $PSQL -c "UPDATE tenant_subscription SET trial_ends_at = date_trunc('milliseconds', now() - interval '1 minute') WHERE organization_id = '$TRIAL2'" > /dev/null
 call POST /api/platform/trials/run "$SA" > /dev/null
-R=$(call GET "/api/platform/tenants/$TRIAL2" "$SUP"); expect "trial: ended read-only, audited" "suspended system:trials" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
+R=$(call GET "/api/platform/tenants/$TRIAL2" "$SUP"); expect "trial: ended read-only, off the trial's plan, audited" "suspended None system:trials" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['plan']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"
 expect "trial: put back the seeded policy" 200 "$(call PUT /api/platform/trial-policy "$SA" "$SEEDED" | code)"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

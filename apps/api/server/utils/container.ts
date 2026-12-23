@@ -102,7 +102,10 @@ function build(rawConfig: unknown) {
     /** SA-15: the platform's default messages to clients. */
     defaultMessages: makeDefaultMessageUseCases(makeDefaultMessages(db)),
     /** SA-08: the trial policy, trials, and the job that sends notices and ends trials (notices go through the queue). */
-    trials: makeTrialUseCases(makeTrialStore(db), createNotifications(db, { mail: cfg.mail }).enqueue),
+    trials: makeTrialUseCases(makeTrialStore(db), createNotifications(db, { mail: cfg.mail }).enqueue, (error, { tenantId, step }) =>
+      // One structured line per failed step; the job goes on with the other businesses and retries this one next run.
+      console.error(JSON.stringify({ level: 'error', msg: 'trial job step failed', tenantId, step, error: error instanceof Error ? error.message : String(error) })),
+    ),
     /** SA-14: the module catalog and which modules each business has on. */
     modules: makeModuleUseCases(makeModuleCatalog(db)),
     /** SA-03: for writes outside the tables Postgres guards (API keys are Better Auth rows). */

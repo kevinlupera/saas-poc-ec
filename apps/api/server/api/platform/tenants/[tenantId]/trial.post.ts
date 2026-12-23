@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'startTenantTrial',
     summary: 'Start a trial for a tenant',
     description:
-      "Superadmin only, with a verified second factor. Puts the business on a plan's current version as a trial for the policy's days, recorded in its plan history with `reason` (1 to 500 characters). One trial per business. Assigning it a plan later ends the trial.",
+      "Superadmin only, with a verified second factor. Puts the business on a plan's current version as a trial for the policy's days, recorded in its plan history with `reason` (1 to 500 characters). Only a business with no plan or on a plan that costs 0, not suspended, and once. Assigning it a plan later ends the trial.",
     security: [{ sessionCookie: [] }],
     parameters: [{ in: 'path', name: 'tenantId', required: true, description: 'Organization id', schema: { type: 'string' } }],
     requestBody: {
@@ -26,7 +26,7 @@ defineRouteMeta({
       401: { description: 'No valid session' },
       403: { description: 'Not a superadmin, or no verified second factor' },
       404: { description: 'No such tenant or plan' },
-      409: { description: '`trial_already_used`: the business already had a trial' },
+      409: { description: '`trial_already_used` (one trial per business), `paid_plan` (on a plan that costs money: the trial would replace it) or `tenant_suspended`' },
     },
   },
 })

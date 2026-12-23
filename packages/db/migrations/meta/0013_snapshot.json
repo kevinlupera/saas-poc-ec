@@ -1,5 +1,5 @@
 {
-  "id": "d6b549bf-011d-4348-94fd-d497fe04c21f",
+  "id": "bd6335df-14f7-4cfa-a702-b97fa50635b8",
   "prevId": "db10ba05-7e7d-4527-b834-9aca7ad86108",
   "version": "7",
   "dialect": "postgresql",
@@ -5007,6 +5007,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "pre_trial_plan_version_id": {
+          "name": "pre_trial_plan_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "started_at": {
           "name": "started_at",
           "type": "timestamp with time zone",
@@ -5080,6 +5086,19 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "tenant_subscription_pre_trial_plan_version_id_plan_version_id_fk": {
+          "name": "tenant_subscription_pre_trial_plan_version_id_plan_version_id_fk",
+          "tableFrom": "tenant_subscription",
+          "tableTo": "plan_version",
+          "columnsFrom": [
+            "pre_trial_plan_version_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5093,6 +5112,10 @@
         "tenant_subscription_trial_check": {
           "name": "tenant_subscription_trial_check",
           "value": "(\"tenant_subscription\".\"status\" = 'trial') = (\"tenant_subscription\".\"trial_ends_at\" is not null)"
+        },
+        "tenant_subscription_pre_trial_check": {
+          "name": "tenant_subscription_pre_trial_check",
+          "value": "\"tenant_subscription\".\"status\" = 'trial' or \"tenant_subscription\".\"pre_trial_plan_version_id\" is null"
         }
       },
       "isRLSEnabled": false

@@ -163,7 +163,7 @@ export function makePlanCatalog(db: Db) {
         // Already there: nothing changes and nothing is recorded. Except a trial: staff putting a business on a plan
         // ends its trial (SA-08), even on the plan it was trying, so it does not expire later.
         if (before?.planVersionId === target.current && before.status !== 'trial') return 'ok' as const
-        const endsTrial = before?.status === 'trial' ? { status: 'active' as const, trialEndsAt: null } : {}
+        const endsTrial = before?.status === 'trial' ? { status: 'active' as const, trialEndsAt: null, preTrialPlanVersionId: null } : {}
         await tx
           .insert(tenantSubscription)
           .values({ organizationId: tenantId, planVersionId: target.current })

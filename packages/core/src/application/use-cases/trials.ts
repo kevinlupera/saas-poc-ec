@@ -19,6 +19,8 @@ export interface TrialRunResult {
   notices: number
   movedToFree: number
   blocked: number
+  /** Notices or expiries that failed in this run; the next run tries them again. */
+  failed: number
 }
 
 /**
@@ -26,7 +28,7 @@ export interface TrialRunResult {
  * `platform:tenants:manage` starts a trial. `run` is the scheduled job (notices, then expiries); staff can also start
  * it by hand. It is safe to run often: notices are idempotent and each expiry is re-checked under a lock.
  */
-export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotification) {
+export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotification, onJobError: (error: unknown, step: { tenantId: string; step: 'notice' | 'expiry' }) => void = () => {}) {
   return {
     async policy(principal: Principal): Promise<StoredTrialPolicy> {
       authorizePlatformAction(principal, 'platform:tenants:read')
@@ -50,7 +52,7 @@ export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotificatio
       const result = await store.startTrial(tenantId, { planId: input.planId, endsAt, actorId: principal.id, reason })
       if (result === 'plan_not_found') throw new PlanNotFoundError('Unknown plan')
       if (result === 'tenant_not_found') throw new TenantNotFoundError('Unknown tenant')
-      if (result === 'trial_already_used') throw new TrialNotAllowedError()
+      if (result === 'trial_already_used' || result === 'paid_plan' || result === 'tenant_suspended') throw new TrialNotAllowedError(result)
       return { endsAt }
     },
 
@@ -58,19 +60,37 @@ export function makeTrialUseCases(store: TrialStore, enqueue: EnqueueNotificatio
     async run(principal: Principal | null, now = new Date()): Promise<TrialRunResult> {
       if (principal) authorizePlatformAction(principal, 'platform:tenants:manage')
       const policy = await store.getPolicy()
-      const result: TrialRunResult = { notices: 0, movedToFree: 0, blocked: 0 }
+      const result: TrialRunResult = { notices: 0, movedToFree: 0, blocked: 0, failed: 0 }
+      // One business's failure (a deadlock, a bad address) must not hold back the others: count it and go on.
       for (const trial of await store.endingTrials(now, new Date(now.getTime() + TRIAL_NOTICE_DAYS[0] * DAY))) {
         const due = trialNoticeDue(trial.endsAt, now)
         if (!due || !trial.ownerEmail) continue
-        const message = trialNoticeMessage({ businessName: trial.businessName, endsAt: trial.endsAt, daysLeft: due, onExpiry: policy.onExpiry, freePlanName: policy.freePlanName ?? undefined })
-        // One notice per threshold and trial: the key names both, so a later trial of the same business is not muted.
-        const { created } = await enqueue(trial.tenantId, { idempotencyKey: `trial:${trial.endsAt.toISOString()}:notice-${due}d`, channel: 'email', to: trial.ownerEmail, ...message })
-        if (created) result.notices++
+        const message = trialNoticeMessage({
+          businessName: trial.businessName,
+          endsAt: trial.endsAt,
+          now,
+          onExpiry: policy.onExpiry,
+          freePlanName: policy.freePlanName ?? undefined,
+          timeZone: trial.timeZone ?? undefined,
+        })
+        try {
+          // One notice per threshold and trial: the key names both, so a later trial of the same business is not muted.
+          const { created } = await enqueue(trial.tenantId, { idempotencyKey: `trial:${trial.endsAt.toISOString()}:notice-${due}d`, channel: 'email', to: trial.ownerEmail, ...message })
+          if (created) result.notices++
+        } catch (error) {
+          result.failed++
+          onJobError(error, { tenantId: trial.tenantId, step: 'notice' })
+        }
       }
       for (const trial of await store.expiredTrials(now)) {
-        const outcome = await store.expire(trial.tenantId, trial.endsAt, { onExpiry: policy.onExpiry, freePlanId: policy.freePlanId })
-        if (outcome === 'moved') result.movedToFree++
-        if (outcome === 'blocked') result.blocked++
+        try {
+          const outcome = await store.expire(trial.tenantId, trial.endsAt, { onExpiry: policy.onExpiry, freePlanId: policy.freePlanId })
+          if (outcome === 'moved') result.movedToFree++
+          if (outcome === 'blocked') result.blocked++
+        } catch (error) {
+          result.failed++
+          onJobError(error, { tenantId: trial.tenantId, step: 'expiry' })
+        }
       }
       return result
     },

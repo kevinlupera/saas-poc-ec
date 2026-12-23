@@ -17,7 +17,7 @@ const staff = (role: string): Principal => ({ kind: 'user', id: `id-${role}`, ..
 const owner: Principal = { kind: 'user', id: 'owner', tenantId: 't1', role: 'owner' }
 const policy: StoredTrialPolicy = { days: 14, onExpiry: 'free', freePlanId: 'free-1', freePlanName: 'Gratis', updatedAt: new Date(0), updatedBy: 'migration' }
 
-function setup(over: Partial<TrialStore> = {}) {
+function setup(over: Partial<TrialStore> = {}, failEnqueueFor?: string) {
   const calls: unknown[][] = []
   const queued: [string, NewNotification][] = []
   const keys = new Set<string>()
@@ -32,9 +32,9 @@ function setup(over: Partial<TrialStore> = {}) {
       return 'ok'
     },
     endingTrials: async () => [
-      { tenantId: 't1', businessName: 'Ana', endsAt: new Date(now.getTime() + 2 * DAY), ownerEmail: 'ana@example.test' },
-      { tenantId: 't2', businessName: 'Sin dueño', endsAt: new Date(now.getTime() + DAY / 2), ownerEmail: null },
-      { tenantId: 't3', businessName: 'Lejos', endsAt: new Date(now.getTime() + 6.5 * DAY), ownerEmail: 'lejos@example.test' },
+      { tenantId: 't1', businessName: 'Ana', endsAt: new Date(now.getTime() + 2 * DAY), ownerEmail: 'ana@example.test', timeZone: 'America/Guayaquil' },
+      { tenantId: 't2', businessName: 'Sin dueño', endsAt: new Date(now.getTime() + DAY / 2), ownerEmail: null, timeZone: null },
+      { tenantId: 't3', businessName: 'Lejos', endsAt: new Date(now.getTime() + 6.5 * DAY), ownerEmail: 'lejos@example.test', timeZone: null },
     ],
     expiredTrials: async () => [
       { tenantId: 't4', endsAt: new Date(now.getTime() - DAY) },
@@ -46,13 +46,15 @@ function setup(over: Partial<TrialStore> = {}) {
     },
     ...over,
   }
+  const errors: unknown[][] = []
   const enqueue: EnqueueNotification = async (tenantId, n) => {
+    if (tenantId === failEnqueueFor) throw new Error('queue down')
     const created = !keys.has(`${tenantId}/${n.idempotencyKey}`)
     keys.add(`${tenantId}/${n.idempotencyKey}`)
     if (created) queued.push([tenantId, n])
     return { notification: {} as never, created }
   }
-  return { trials: makeTrialUseCases(store, enqueue), calls, queued }
+  return { trials: makeTrialUseCases(store, enqueue, (e, step) => errors.push([(e as Error).message, step])), calls, queued, errors }
 }
 
 test('every staff role reads the policy; only superadmin changes it or starts a trial', async () => {
@@ -80,13 +82,15 @@ test('startTrial lasts the policy days, needs a reason, and one trial per busine
   assert.deepEqual(await trials.startTrial(staff('superadmin'), 't1', { planId: 'pro', reason: ' Demo ' }, now), { endsAt: new Date(now.getTime() + 14 * DAY) })
   assert.deepEqual(calls, [['startTrial', 't1', { planId: 'pro', endsAt: new Date(now.getTime() + 14 * DAY), actorId: 'id-superadmin', reason: 'Demo' }]])
   await assert.rejects(trials.startTrial(staff('superadmin'), 't1', { planId: 'pro', reason: '' }), InvalidTenantChangeError)
-  await assert.rejects(setup({ startTrial: async () => 'trial_already_used' }).trials.startTrial(staff('superadmin'), 't1', { planId: 'pro', reason: 'r' }), TrialNotAllowedError)
+  for (const refusal of ['trial_already_used', 'paid_plan', 'tenant_suspended'] as const) {
+    await assert.rejects(setup({ startTrial: async () => refusal }).trials.startTrial(staff('superadmin'), 't1', { planId: 'pro', reason: 'r' }), (e: unknown) => e instanceof TrialNotAllowedError && e.code === refusal)
+  }
   await assert.rejects(setup({ startTrial: async () => 'tenant_not_found' }).trials.startTrial(staff('superadmin'), 't9', { planId: 'pro', reason: 'r' }), TenantNotFoundError)
 })
 
 test('a run queues each due notice once, to the owner, then ends expired trials as the policy says', async () => {
   const { trials, queued, calls } = setup()
-  assert.deepEqual(await trials.run(null, now), { notices: 2, movedToFree: 1, blocked: 0 })
+  assert.deepEqual(await trials.run(null, now), { notices: 2, movedToFree: 1, blocked: 0, failed: 0 })
   assert.deepEqual(
     queued.map(([t, n]) => [t, n.to, n.idempotencyKey]),
     [
@@ -94,11 +98,31 @@ test('a run queues each due notice once, to the owner, then ends expired trials 
       ['t3', 'lejos@example.test', `trial:${new Date(now.getTime() + 6.5 * DAY).toISOString()}:notice-7d`],
     ],
   )
-  assert.match(queued[0]![1].subject, /Ana termina en 3 días/)
+  assert.match(queued[0]![1].subject, /Ana termina en 2 días/)
   assert.deepEqual(calls.map((c) => [c[0], c[1], c[3]]), [
     ['expire', 't4', { onExpiry: 'free', freePlanId: 'free-1' }],
     ['expire', 't5', { onExpiry: 'free', freePlanId: 'free-1' }],
   ])
   // A second run in the same window queues nothing new.
   assert.equal((await trials.run(staff('superadmin'), now)).notices, 0)
+})
+
+test('one failing business does not stop the run: it is counted, reported, and the others go on', async () => {
+  const { trials, queued, calls, errors } = setup(
+    {
+      expire: async (tenantId) => {
+        if (tenantId === 't4') throw new Error('deadlock')
+        calls.push(['expire', tenantId])
+        return 'blocked'
+      },
+    },
+    't1',
+  )
+  assert.deepEqual(await trials.run(null, now), { notices: 1, movedToFree: 0, blocked: 1, failed: 2 })
+  assert.deepEqual(queued.map(([t]) => t), ['t3'])
+  assert.deepEqual(calls, [['expire', 't5']])
+  assert.deepEqual(errors, [
+    ['queue down', { tenantId: 't1', step: 'notice' }],
+    ['deadlock', { tenantId: 't4', step: 'expiry' }],
+  ])
 })

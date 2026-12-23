@@ -23,13 +23,23 @@ export class InvalidTrialPolicyError extends Error {
 export class PlanNotFreeError extends Error {
   override readonly name = 'PlanNotFreeError'
 }
-/** The tenant already has a trial, or had one: one trial per business. */
+const TRIAL_REFUSALS = {
+  trial_already_used: 'This business already had a trial',
+  paid_plan: 'This business is on a paid plan: a trial would replace it',
+  tenant_suspended: 'This business is suspended',
+} as const
+export type TrialRefusal = keyof typeof TRIAL_REFUSALS
+
+/**
+ * A trial cannot start: the business already had one (one per business), it is on a paid plan (the trial would
+ * replace it, and the trial's end would not give it back), or it is suspended.
+ */
 export class TrialNotAllowedError extends Error {
   override readonly name = 'TrialNotAllowedError'
-  readonly code: 'trial_already_used'
-  constructor() {
-    super('This business already had a trial')
-    this.code = 'trial_already_used'
+  readonly code: TrialRefusal
+  constructor(code: TrialRefusal) {
+    super(TRIAL_REFUSALS[code])
+    this.code = code
   }
 }
 
@@ -55,10 +65,25 @@ export function trialNoticeDue(endsAt: Date, now: Date): (typeof TRIAL_NOTICE_DA
   return due.length ? due[due.length - 1]! : null
 }
 
-/** The notice to the owner (Spanish, the platform's default language). */
-export function trialNoticeMessage(input: { businessName: string; endsAt: Date; daysLeft: number; onExpiry: TrialExpiryAction; freePlanName?: string; timeZone?: string }) {
-  const date = new Intl.DateTimeFormat('es-EC', { dateStyle: 'long', timeZone: input.timeZone ?? 'America/Guayaquil' }).format(input.endsAt)
-  const when = input.daysLeft === 1 ? 'mañana' : `en ${input.daysLeft} días`
+/** The end date as the business reads it: in its own time zone; the platform's when unknown or not valid. */
+function endDate(endsAt: Date, timeZone: string | undefined) {
+  try {
+    return new Intl.DateTimeFormat('es-EC', { dateStyle: 'long', timeZone: timeZone ?? 'America/Guayaquil' }).format(endsAt)
+  } catch {
+    return new Intl.DateTimeFormat('es-EC', { dateStyle: 'long', timeZone: 'America/Guayaquil' }).format(endsAt)
+  }
+}
+
+/**
+ * The notice to the owner (Spanish, the platform's default language). It says the time actually left, not the
+ * threshold that made it due: a notice sent late, or for a short trial, must not say more days than remain.
+ */
+export function trialNoticeMessage(input: { businessName: string; endsAt: Date; now: Date; onExpiry: TrialExpiryAction; freePlanName?: string; timeZone?: string }) {
+  const date = endDate(input.endsAt, input.timeZone)
+  const left = input.endsAt.getTime() - input.now.getTime()
+  // Rounded: a notice sent a few seconds after the 2-day mark still says 2 days, not 1.
+  const days = Math.round(left / DAY)
+  const when = left < DAY ? 'en menos de un día' : `en ${days} ${days === 1 ? 'día' : 'días'}`
   const after =
     input.onExpiry === 'free'
       ? `Después pasará al plan ${input.freePlanName ?? 'gratis'}, con sus límites.`

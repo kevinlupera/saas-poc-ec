@@ -82,6 +82,8 @@ export const tenantSubscription = pgTable(
     status: text('status').$type<'trial' | 'active' | 'past_due'>().notNull().default('active'),
     /** When the trial ends (SA-08): set exactly while `status` is `trial`. */
     trialEndsAt: timestamp('trial_ends_at', { withTimezone: true }),
+    /** The plan it had before the trial (a free one, or none): where a trial ending read-only puts it back. */
+    preTrialPlanVersionId: uuid('pre_trial_plan_version_id').references(() => planVersion.id),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -89,6 +91,7 @@ export const tenantSubscription = pgTable(
     index('tenant_subscription_plan_version_idx').on(t.planVersionId),
     check('tenant_subscription_status_check', sql`${t.status} in ('trial', 'active', 'past_due')`),
     check('tenant_subscription_trial_check', sql`(${t.status} = 'trial') = (${t.trialEndsAt} is not null)`),
+    check('tenant_subscription_pre_trial_check', sql`${t.status} = 'trial' or ${t.preTrialPlanVersionId} is null`),
     index('tenant_subscription_trial_ends_idx').on(t.trialEndsAt),
   ],
 )

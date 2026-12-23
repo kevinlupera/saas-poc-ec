@@ -1,5 +1,7 @@
 import { and, asc, eq, gt, isNotNull, lte, sql } from 'drizzle-orm'
 import { member, organization, user } from './auth-schema.ts'
+import { location } from './scheduling-schema.ts'
+import { withTenant } from './tenant.ts'
 import type { Db } from './index.ts'
 import { plan, planVersion, subscriptionEvent, tenantAccount, tenantStatusEvent, tenantSubscription, trialPolicy } from './platform-schema.ts'
 
@@ -66,14 +68,26 @@ export function makeTrialStore(db: Db) {
         // Same lock as plan changes and suspensions: one change to this tenant's platform state at a time.
         const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
         if (!org) return 'tenant_not_found' as const
-        const [account] = await tx.select({ trialStartedAt: tenantAccount.trialStartedAt }).from(tenantAccount).where(eq(tenantAccount.organizationId, tenantId))
+        const [account] = await tx
+          .select({ trialStartedAt: tenantAccount.trialStartedAt, suspendedAt: tenantAccount.suspendedAt })
+          .from(tenantAccount)
+          .where(eq(tenantAccount.organizationId, tenantId))
         if (account?.trialStartedAt) return 'trial_already_used' as const
+        if (account?.suspendedAt) return 'tenant_suspended' as const
+        const [before] = await tx
+          .select({ planVersionId: tenantSubscription.planVersionId, price: planVersion.priceCents })
+          .from(tenantSubscription)
+          .innerJoin(planVersion, eq(planVersion.id, tenantSubscription.planVersionId))
+          .where(eq(tenantSubscription.organizationId, tenantId))
+          .for('update', { of: tenantSubscription })
+        // A trial replaces the plan, and its end does not give a paid plan back: only for a business with no plan or
+        // on one that costs 0 (the version it is on, which is what it pays).
+        if (before && before.price !== 0) return 'paid_plan' as const
         await tx
           .insert(tenantAccount)
           .values({ organizationId: tenantId, trialStartedAt: sql`now()` })
           .onConflictDoUpdate({ target: tenantAccount.organizationId, set: { trialStartedAt: sql`now()`, updatedAt: sql`now()` } })
-        const [before] = await tx.select({ planVersionId: tenantSubscription.planVersionId }).from(tenantSubscription).where(eq(tenantSubscription.organizationId, tenantId)).for('update')
-        const values = { planVersionId: target.current, status: 'trial' as const, trialEndsAt: input.endsAt }
+        const values = { planVersionId: target.current, status: 'trial' as const, trialEndsAt: input.endsAt, preTrialPlanVersionId: before?.planVersionId ?? null }
         await tx
           .insert(tenantSubscription)
           .values({ organizationId: tenantId, ...values })
@@ -103,7 +117,13 @@ export function makeTrialStore(db: Db) {
         .innerJoin(organization, eq(organization.id, tenantSubscription.organizationId))
         .where(and(eq(tenantSubscription.status, 'trial'), gt(tenantSubscription.trialEndsAt, now), lte(tenantSubscription.trialEndsAt, until)))
         .orderBy(asc(tenantSubscription.trialEndsAt))
-      return rows.map((r) => ({ ...r, endsAt: r.endsAt! }))
+      // The first location's time zone, as the plan's monthly window uses: business data, read as that tenant.
+      return Promise.all(
+        rows.map(async (r) => {
+          const [zone] = await withTenant(db, r.tenantId, (tx) => tx.select({ timeZone: location.timeZone }).from(location).orderBy(asc(location.createdAt), asc(location.id)).limit(1))
+          return { ...r, endsAt: r.endsAt!, timeZone: zone?.timeZone ?? null }
+        }),
+      )
     },
 
     async expiredTrials(now: Date) {
@@ -117,14 +137,20 @@ export function makeTrialStore(db: Db) {
 
     async expire(tenantId: string, endsAt: Date, action: { onExpiry: 'free' | 'block'; freePlanId: string | null }): Promise<'moved' | 'blocked' | 'skipped'> {
       return db.transaction(async (tx) => {
-        // Free plan first, as plan changes lock it first: the same order, so no deadlock with them.
+        // Free plan first, as plan changes lock it first: the same order, so no deadlock with them. Its current version
+        // must still cost 0: staff may have published a paid version since the policy was set.
         const [free] =
           action.onExpiry === 'free' && action.freePlanId
-            ? await tx.select({ current: plan.currentVersionId }).from(plan).where(eq(plan.id, action.freePlanId)).for('share')
+            ? await tx
+                .select({ current: plan.currentVersionId })
+                .from(plan)
+                .innerJoin(planVersion, eq(planVersion.id, plan.currentVersionId))
+                .where(and(eq(plan.id, action.freePlanId), eq(planVersion.priceCents, 0)))
+                .for('share', { of: plan })
             : []
         await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
         const [sub] = await tx
-          .select({ planVersionId: tenantSubscription.planVersionId })
+          .select({ planVersionId: tenantSubscription.planVersionId, preTrial: tenantSubscription.preTrialPlanVersionId })
           .from(tenantSubscription)
           .where(and(eq(tenantSubscription.organizationId, tenantId), eq(tenantSubscription.status, 'trial'), sql`date_trunc('milliseconds', ${tenantSubscription.trialEndsAt}) = ${endsAt}`))
           .for('update')
@@ -133,7 +159,7 @@ export function makeTrialStore(db: Db) {
         if (action.onExpiry === 'free' && free?.current) {
           await tx
             .update(tenantSubscription)
-            .set({ planVersionId: free.current, status: 'active', trialEndsAt: null, updatedAt: sql`now()` })
+            .set({ planVersionId: free.current, status: 'active', trialEndsAt: null, preTrialPlanVersionId: null, updatedAt: sql`now()` })
             .where(eq(tenantSubscription.organizationId, tenantId))
           await tx.insert(subscriptionEvent).values({
             organizationId: tenantId,
@@ -145,15 +171,37 @@ export function makeTrialStore(db: Db) {
           })
           return 'moved' as const
         }
-        // `block`, or a free plan that is gone: read-only until staff decide (a suspension, as SA-03).
-        await tx.update(tenantSubscription).set({ status: 'active', trialEndsAt: null, updatedAt: sql`now()` }).where(eq(tenantSubscription.organizationId, tenantId))
+        // `block`, or a free plan that is gone or costs money now: read-only until staff decide (a suspension, as SA-03).
+        // It leaves the trial's plan, so a later reactivation does not hand it a paid plan: back to the plan it had
+        // before (one that cost 0, as `startTrial` requires) or to no plan.
+        if (sub.preTrial) {
+          await tx
+            .update(tenantSubscription)
+            .set({ planVersionId: sub.preTrial, status: 'active', trialEndsAt: null, preTrialPlanVersionId: null, updatedAt: sql`now()` })
+            .where(eq(tenantSubscription.organizationId, tenantId))
+          await tx.insert(subscriptionEvent).values({
+            organizationId: tenantId,
+            kind: 'assigned',
+            fromPlanVersionId: sub.planVersionId,
+            toPlanVersionId: sub.preTrial,
+            actorId: TRIAL_JOB_ACTOR,
+            reason: 'Fin de la prueba sin plan pagado: vuelve a su plan anterior',
+          })
+        } else {
+          await tx.delete(tenantSubscription).where(eq(tenantSubscription.organizationId, tenantId))
+        }
         const [account] = await tx.select({ suspendedAt: tenantAccount.suspendedAt }).from(tenantAccount).where(eq(tenantAccount.organizationId, tenantId))
         if (!account?.suspendedAt) {
           await tx
             .insert(tenantAccount)
             .values({ organizationId: tenantId, suspendedAt: sql`now()` })
             .onConflictDoUpdate({ target: tenantAccount.organizationId, set: { suspendedAt: sql`now()`, updatedAt: sql`now()` } })
-          await tx.insert(tenantStatusEvent).values({ organizationId: tenantId, kind: 'suspended', actorId: TRIAL_JOB_ACTOR, reason: 'Fin de la prueba sin plan pagado' })
+          await tx.insert(tenantStatusEvent).values({
+            organizationId: tenantId,
+            kind: 'suspended',
+            actorId: TRIAL_JOB_ACTOR,
+            reason: sub.preTrial ? 'Fin de la prueba sin plan pagado' : 'Fin de la prueba sin plan pagado: queda sin plan hasta que el equipo asigne uno',
+          })
         }
         return 'blocked' as const
       })

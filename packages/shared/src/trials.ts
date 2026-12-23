@@ -23,5 +23,5 @@ export const StartedTrialSchema = z.object({ tenantId: z.string(), endsAt: z.str
 export type StartedTrial = z.infer<typeof StartedTrialSchema>
 
 /** POST /api/platform/trials/run answer. */
-export const TrialRunResultSchema = z.object({ notices: z.number(), movedToFree: z.number(), blocked: z.number() })
+export const TrialRunResultSchema = z.object({ notices: z.number(), movedToFree: z.number(), blocked: z.number(), failed: z.number() })
 export type TrialRunResultView = z.infer<typeof TrialRunResultSchema>

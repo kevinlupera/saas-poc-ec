@@ -13,13 +13,18 @@ CREATE TABLE "trial_policy" (
 --> statement-breakpoint
 ALTER TABLE "tenant_account" ADD COLUMN "trial_started_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "tenant_subscription" ADD COLUMN "trial_ends_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "tenant_subscription" ADD COLUMN "pre_trial_plan_version_id" uuid;--> statement-breakpoint
 ALTER TABLE "trial_policy" ADD CONSTRAINT "trial_policy_free_plan_id_plan_id_fk" FOREIGN KEY ("free_plan_id") REFERENCES "public"."plan"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_pre_trial_plan_version_id_plan_version_id_fk" FOREIGN KEY ("pre_trial_plan_version_id") REFERENCES "public"."plan_version"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "tenant_subscription_trial_ends_idx" ON "tenant_subscription" USING btree ("trial_ends_at");--> statement-breakpoint
--- Hand-written. Businesses already marked as on trial had no end date: give them the default length from now.
+-- Hand-written. Businesses already marked as on trial had no end date: give them the default length from now, and
+-- count it as their one trial (a business may have no tenant_account row yet).
 UPDATE "tenant_subscription" SET "trial_ends_at" = date_trunc('milliseconds', now() + interval '14 days') WHERE "status" = 'trial';--> statement-breakpoint
-UPDATE "tenant_account" SET "trial_started_at" = now()
-WHERE "organization_id" IN (SELECT "organization_id" FROM "tenant_subscription" WHERE "status" = 'trial');--> statement-breakpoint
-ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_trial_check" CHECK (("tenant_subscription"."status" = 'trial') = ("tenant_subscription"."trial_ends_at" is not null));
+INSERT INTO "tenant_account" ("organization_id", "trial_started_at")
+SELECT "organization_id", now() FROM "tenant_subscription" WHERE "status" = 'trial'
+ON CONFLICT ("organization_id") DO UPDATE SET "trial_started_at" = now();--> statement-breakpoint
+ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_trial_check" CHECK (("tenant_subscription"."status" = 'trial') = ("tenant_subscription"."trial_ends_at" is not null));--> statement-breakpoint
+ALTER TABLE "tenant_subscription" ADD CONSTRAINT "tenant_subscription_pre_trial_check" CHECK ("tenant_subscription"."status" = 'trial' or "tenant_subscription"."pre_trial_plan_version_id" is null);
 --> statement-breakpoint
 -- The free plan and the policy the platform starts with: 14-day trials that end on the free plan. Staff change both
 -- from the console. The free plan only holds small limits; its price is 0.

@@ -27,13 +27,22 @@ test('notices at 7, 3 and 1 days: the closest one due, none before 7 days or aft
   assert.equal(trialNoticeDue(endsIn(-1), now), null)
 })
 
-test('the notice says when it ends and what happens after, as the policy says', () => {
-  const free = trialNoticeMessage({ businessName: 'Barbería <Ana>', endsAt: new Date('2026-12-08T15:00:00Z'), daysLeft: 7, onExpiry: 'free', freePlanName: 'Gratis' })
+test('the notice says the time actually left, the date in the business zone, and what happens after', () => {
+  const free = trialNoticeMessage({ businessName: 'Barbería <Ana>', endsAt: new Date('2026-12-08T15:00:00Z'), now: new Date('2026-12-01T15:00:00Z'), onExpiry: 'free', freePlanName: 'Gratis' })
   assert.equal(free.subject, 'Tu prueba de Barbería <Ana> termina en 7 días')
   assert.match(free.text, /8 de diciembre de 2026/)
   assert.match(free.text, /pasará al plan Gratis/)
   assert.match(free.html, /Barbería &lt;Ana&gt;/)
-  const block = trialNoticeMessage({ businessName: 'Ana', endsAt: new Date('2026-12-08T15:00:00Z'), daysLeft: 1, onExpiry: 'block' })
-  assert.equal(block.subject, 'Tu prueba de Ana termina mañana')
-  assert.match(block.text, /solo lectura/)
+  // Due at the 3-day threshold, but about two days are left: it says 2, never 3.
+  const late = trialNoticeMessage({ businessName: 'Ana', endsAt: new Date('2026-12-08T15:00:00Z'), now: new Date('2026-12-06T15:00:05Z'), onExpiry: 'block' })
+  assert.equal(late.subject, 'Tu prueba de Ana termina en 2 días')
+  assert.match(late.text, /solo lectura/)
+  const soon = trialNoticeMessage({ businessName: 'Ana', endsAt: new Date('2026-12-08T15:00:00Z'), now: new Date('2026-12-08T14:30:00Z'), onExpiry: 'block' })
+  assert.equal(soon.subject, 'Tu prueba de Ana termina en menos de un día')
+  assert.equal(trialNoticeMessage({ businessName: 'Ana', endsAt: new Date('2026-12-08T15:00:00Z'), now: new Date('2026-12-07T15:00:00Z'), onExpiry: 'block' }).subject, 'Tu prueba de Ana termina en 1 día')
+  // 03:00 UTC on the 8th is still the 7th in Guayaquil, already the 8th in Madrid; an unknown zone falls back.
+  const at = { businessName: 'Ana', endsAt: new Date('2026-12-08T03:00:00Z'), now: new Date('2026-12-05T03:00:00Z'), onExpiry: 'block' as const }
+  assert.match(trialNoticeMessage(at).text, /7 de diciembre/)
+  assert.match(trialNoticeMessage({ ...at, timeZone: 'Europe/Madrid' }).text, /8 de diciembre/)
+  assert.match(trialNoticeMessage({ ...at, timeZone: 'Mars/Base' }).text, /7 de diciembre/)
 })
