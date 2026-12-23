@@ -22,6 +22,12 @@ const form = reactive({
   modules: current?.modules.join(', ') ?? '',
 })
 const invalid = ref('')
+// Without the catalog the keys cannot be checked here, and the API's refusal reads as a generic error: say so up front.
+const modulesHint = computed(() =>
+  props.moduleKeys
+    ? 'Claves del catálogo de módulos, separadas por comas'
+    : 'Claves del catálogo de módulos, separadas por comas. No pudimos cargar el catálogo: revisa en la pestaña Módulos que cada clave exista.',
+)
 const prefix = props.plan ? `plan-${props.plan.id}` : 'plan-new'
 
 // Empty limit = unlimited. Counts are whole numbers; the API checks ranges again.
@@ -92,7 +98,7 @@ function submit() {
       <AuthField :id="`${prefix}-bookings`" v-model="form.maxBookingsPerMonth" label="Reservas al mes" hint="Vacío = ilimitado" inputmode="numeric" :disabled="pending" />
       <AuthField :id="`${prefix}-whatsapp`" v-model="form.whatsappCredits" label="Créditos de WhatsApp al mes" inputmode="numeric" :disabled="pending" />
       <AuthField :id="`${prefix}-sms`" v-model="form.smsCredits" label="Créditos de SMS al mes" inputmode="numeric" :disabled="pending" />
-      <AuthField :id="`${prefix}-modules`" v-model="form.modules" label="Módulos incluidos" hint="Claves del catálogo de módulos, separadas por comas" :disabled="pending" />
+      <AuthField :id="`${prefix}-modules`" v-model="form.modules" label="Módulos incluidos" :hint="modulesHint" :disabled="pending" />
     </div>
     <AuthMessage v-if="invalid" error>{{ invalid }}</AuthMessage>
     <div class="flex gap-2">
