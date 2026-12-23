@@ -17,8 +17,10 @@ fails clearly (never after `DeliveryUncertainError`), and it brings back D6 and 
 where a message is sent twice. SMTP counts as uncertain when the connection drops or times out while or after the
 message is sent (`smtpMayHaveDelivered`); only a server refusal or a failure before the message is a clear failure.
 An uncertain delivery pins the message to that provider (`notification.pinned_provider`, the provider's stable
-`<kind>:<id>` name): later attempts go to it alone, even if staff reorder or turn off providers meanwhile, and the
-mail config stays on standby for messages pinned to it. A pinned provider that is gone gets no substitute: the message
+`<kind>:<id>:<credentials version>` name): later attempts go to it alone, even if staff reorder or turn off providers
+meanwhile, and the mail config stays on standby for messages pinned to it. Changing a provider's settings or
+credentials changes its version, so pinned messages do not go to the new account or server. Messages already being
+retried when this shipped were pinned to the provider of their last attempt. A pinned provider that is gone gets no substitute: the message
 fails after its retries rather than arrive twice. With one provider enabled, or none, the guarantee above holds.
 
 `failed` means "not confirmed", not "not delivered": when the last attempt ends uncertain, the email may have

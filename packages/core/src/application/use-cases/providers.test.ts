@@ -9,7 +9,7 @@ import { makeProviderUseCases } from './providers.ts'
 
 const staff = (role: string): Principal => ({ kind: 'user', id: `id-${role}`, ...resolvePlatformAccess({ role, twoFactorEnabled: true }) })
 const stored: Provider = { id: 'p1', kind: 'resend', channel: 'email', name: 'Resend', settings: { from: 'a@b.test' }, secretHints: { apiKey: '…9012' }, priority: 1, enabled: true, updatedAt: new Date(0), updatedBy: 's' }
-const withSecrets: ProviderWithSecrets = { id: 'p1', kind: 'resend', channel: 'email', name: 'Resend', settings: { from: 'a@b.test' }, secrets: { apiKey: 're_123456789012' } }
+const withSecrets: ProviderWithSecrets = { id: 'p1', kind: 'resend', channel: 'email', name: 'Resend', settings: { from: 'a@b.test' }, secrets: { apiKey: 're_123456789012' }, credentialsVersion: 'v1' }
 const input = { kind: 'resend', name: 'Resend', settings: { from: 'a@b.test' }, secrets: { apiKey: 're_123456789012' }, priority: 1, enabled: true }
 
 function setup(over: Partial<ProviderRegistry> = {}) {
@@ -62,4 +62,12 @@ test('a test goes through that provider to the chosen recipient; storage has non
   assert.deepEqual(await sms.uc.test(staff('superadmin'), 'p1', { to: '+593991234567' }), { ok: true })
   const s3 = setup({ withSecrets: async () => ({ ...withSecrets, kind: 's3', channel: 'storage' }) })
   await assert.rejects(s3.uc.test(staff('superadmin'), 'p1', { to: 'x' }), ProviderNotTestableError)
+})
+
+test('a test through a provider whose credentials cannot be read says to enter them again', async () => {
+  const { uc, tests } = setup({ withSecrets: async () => 'unreadable' as const })
+  const result = await uc.test(staff('superadmin'), 'p1', { to: 'a@b.test' })
+  assert.deepEqual(tests, [])
+  assert.equal(result.ok, false)
+  assert.match((result as { error: string }).error, /enter them again/)
 })

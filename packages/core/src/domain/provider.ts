@@ -99,7 +99,9 @@ export function validateProvider(input: Record<string, unknown>, mode: 'create' 
   if (typeof priority !== 'number' || !Number.isInteger(priority) || priority < 1 || priority > 10) throw new InvalidProviderError('priority must be a whole number from 1 to 10')
   if (typeof input.enabled !== 'boolean') throw new InvalidProviderError('enabled must be true or false')
   const settings = fieldsOf(input.settings ?? {}, spec.settings, spec.settings.filter((k) => !optional.includes(k)), 'settings', 300)
-  if (kind === 'smtp' && !/^\d{1,5}$/.test(settings.port ?? '')) throw new InvalidProviderError('settings.port must be a port number')
+  if (kind === 'smtp' && !(/^\d{1,5}$/.test(settings.port ?? '') && Number(settings.port) >= 1 && Number(settings.port) <= 65535)) {
+    throw new InvalidProviderError('settings.port must be a port number from 1 to 65535')
+  }
   const keepSecrets = mode === 'update' && (input.secrets === undefined || input.secrets === null)
   const secrets = keepSecrets ? undefined : fieldsOf(input.secrets, spec.secrets, spec.secrets.filter((k) => !optional.includes(k)), 'secrets', 2000)
   if (kind === 'smtp' && secrets && Boolean(secrets.user) !== Boolean(secrets.password)) throw new InvalidProviderError('secrets.user and secrets.password go together')

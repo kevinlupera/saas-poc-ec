@@ -15,6 +15,11 @@ export interface ProviderWithSecrets {
   name: string
   settings: Record<string, string>
   secrets: Record<string, string>
+  /**
+   * Changes whenever the settings or the credentials do. A message pinned to a provider (an uncertain delivery) is
+   * pinned to this version too: on another account or server the idempotency key means nothing, so it is not used.
+   */
+  credentialsVersion: string
 }
 
 /**
@@ -27,7 +32,8 @@ export interface ProviderRegistry {
   /** `'kind_changed'` when the kind differs from the stored one and no new secrets come with it. */
   update(id: string, input: ProviderInput & { actorId: string }): Promise<Provider | 'not_found' | 'kind_changed'>
   history(id: string): Promise<ProviderChange[] | 'not_found'>
-  withSecrets(id: string): Promise<ProviderWithSecrets | null>
+  /** `unreadable` when its credentials were sealed with another key and must be entered again. */
+  withSecrets(id: string): Promise<ProviderWithSecrets | 'unreadable' | null>
   /** The enabled providers of a channel, in order, decrypted: what the sending code uses. */
   enabledWithSecrets(channel: ProviderChannel): Promise<ProviderWithSecrets[]>
 }

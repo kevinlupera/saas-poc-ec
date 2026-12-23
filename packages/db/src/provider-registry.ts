@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { user } from './auth-schema.ts'
 import type { Db } from './index.ts'
@@ -62,6 +63,7 @@ export function makeProviderRegistry<K extends string = string>(
     name: row.name,
     settings: row.settings,
     secrets: JSON.parse(box.open(row.secrets)) as Record<string, string>,
+    credentialsVersion: createHash('sha256').update(canonical(row.settings)).update('\n').update(row.secrets).digest('hex').slice(0, 12),
   })
   const full = { id: platformProvider.id, kind: platformProvider.kind, channel: platformProvider.channel, name: platformProvider.name, settings: platformProvider.settings, secrets: platformProvider.secrets }
 
@@ -145,7 +147,13 @@ export function makeProviderRegistry<K extends string = string>(
     async withSecrets(id: string) {
       if (!isUuid(id)) return null
       const [row] = await db.select(full).from(platformProvider).where(eq(platformProvider.id, id))
-      return row ? opened(row) : null
+      if (!row) return null
+      try {
+        return opened(row)
+      } catch {
+        onUnreadable(row.id)
+        return 'unreadable' as const
+      }
     },
 
     async enabledWithSecrets(channel: Channel) {

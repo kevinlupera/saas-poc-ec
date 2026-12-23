@@ -84,18 +84,25 @@ export function smtpSender({
   }
 }
 
-/** Commands sent before the message itself: a failure there means nothing was delivered. */
-const BEFORE_DATA = new Set(['CONN', 'EHLO', 'HELO', 'LHLO', 'STARTTLS', 'AUTH PLAIN', 'AUTH LOGIN', 'AUTH XOAUTH2', 'AUTH CRAM-MD5', 'MAIL FROM', 'RCPT TO'])
+/** Commands sent before the message itself: a failure on one of them means nothing was delivered. */
+const BEFORE_DATA = new Set(['EHLO', 'HELO', 'LHLO', 'STARTTLS', 'MAIL FROM', 'RCPT TO'])
+/** nodemailer's timeouts while connecting or waiting for the greeting, before any command. */
+const SETUP_TIMEOUTS = new Set(['CONNECT_TIMEOUT', 'GREETING_TIMEOUT'])
+/** Network errors from opening the connection: it never existed. */
+const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
 
 /**
- * Whether an SMTP failure may still have delivered the email. A refusal from the server (a 4xx/5xx code) or a failure
- * before the message was sent did not; a dropped connection or timeout while sending it, or after, may have. Those are
- * uncertain, so the worker never hands the message to another provider (SMTP has no idempotency key).
+ * Whether an SMTP failure may still have delivered the email. A refusal from the server (a 4xx/5xx code), a failure to
+ * connect or to sign in, a rejected envelope and a failure on a command before the message did not. Anything else may
+ * have, as nodemailer reports a timeout or a dropped connection with the command "CONN" whatever stage it was in: it
+ * counts as uncertain, so the worker never hands the message to another provider (SMTP has no idempotency key).
  */
 export function smtpMayHaveDelivered(error: unknown): boolean {
-  const e = error as { responseCode?: unknown; command?: unknown; code?: unknown }
+  const e = error as { responseCode?: unknown; command?: unknown; code?: unknown; originalCode?: unknown; timeoutType?: unknown }
   if (typeof e?.responseCode === 'number' && e.responseCode >= 400) return false
-  if (typeof e?.command === 'string' && BEFORE_DATA.has(e.command)) return false
+  if (typeof e?.command === 'string' && (BEFORE_DATA.has(e.command) || e.command.startsWith('AUTH '))) return false
   if (e?.code === 'EAUTH' || e?.code === 'EENVELOPE' || e?.code === 'EDNS' || e?.code === 'ETLS') return false
+  if (typeof e?.timeoutType === 'string' && SETUP_TIMEOUTS.has(e.timeoutType)) return false
+  if (typeof e?.originalCode === 'string' && NEVER_CONNECTED.has(e.originalCode)) return false
   return true
 }

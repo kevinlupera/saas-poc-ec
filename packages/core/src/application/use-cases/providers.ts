@@ -41,6 +41,7 @@ export function makeProviderUseCases(registry: ProviderRegistry, tester: Provide
       const to = typeof input.to === 'string' ? input.to.trim() : ''
       const provider = await registry.withSecrets(id)
       if (!provider) throw new ProviderNotFoundError('Unknown provider')
+      if (provider === 'unreadable') return { ok: false, error: 'The stored credentials cannot be read (the secrets key changed): enter them again' }
       if (!PROVIDER_KINDS[provider.kind].testable) throw new ProviderNotTestableError()
       if (provider.channel === 'email' && (to.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to))) throw new InvalidProviderError('to must be an email address')
       // WhatsApp and SMS take the number in international format, as their APIs do.

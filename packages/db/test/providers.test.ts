@@ -54,7 +54,7 @@ test('credentials are stored sealed, shown as hints, and opened only for sending
   assert.ok(!JSON.stringify(created).includes('super-secret-password'))
   const [row] = (await owner.query('SELECT secrets FROM platform_provider WHERE id = $1', [created.id])).rows
   assert.ok(row.secrets.startsWith('v1.') && !row.secrets.includes('super-secret-password'))
-  assert.deepEqual((await registry.withSecrets(created.id))?.secrets, { user: 'mailer', password: 'super-secret-password' })
+  assert.deepEqual(((await registry.withSecrets(created.id)) as { secrets: Record<string, string> } | null)?.secrets, { user: 'mailer', password: 'super-secret-password' })
   assert.equal(await registry.withSecrets('nope'), null)
   // A value in clear never reaches the column.
   await assert.rejects(owner.query("UPDATE platform_provider SET secrets = '{\"password\":\"x\"}' WHERE id = $1", [created.id]))
@@ -67,7 +67,7 @@ test('a change keeps the credentials unless new ones come; a kind change needs t
   const changed = await registry.update(created.id, kept)
   assert.ok(typeof changed === 'object')
   assert.deepEqual([changed.priority, changed.enabled, changed.secretHints.password], [8, true, '•••'])
-  assert.deepEqual((await registry.withSecrets(created.id))?.secrets.password, 'super-secret-password')
+  assert.deepEqual(((await registry.withSecrets(created.id)) as { secrets: Record<string, string> } | null)?.secrets.password, 'super-secret-password')
   // The same again: nothing changes, nothing is recorded.
   await registry.update(created.id, kept)
   assert.equal(await registry.update(created.id, { ...kept, kind: 'resend', settings: { from: 'a@b.test' } }), 'kind_changed')
@@ -99,5 +99,23 @@ test('a provider sealed with another key is skipped and reported, not the end of
   const names = (await strict.enabledWithSecrets('email')).map((p) => p.name)
   assert.ok(!names.includes(`0-bad-${run}`))
   assert.deepEqual(unreadable, [bad.id])
+  assert.equal(await strict.withSecrets(bad.id), 'unreadable')
+  assert.deepEqual(unreadable, [bad.id, bad.id])
   await owner.query('UPDATE platform_provider SET enabled = false WHERE id = $1', [bad.id])
+})
+
+test('the credentials version changes with the settings or the credentials, not with the name or the order', async () => {
+  const p = await registry.create(smtp({ name: `ver-${run}` }))
+  ids.push(p.id)
+  const version = async () => ((await registry.withSecrets(p.id)) as { credentialsVersion: string }).credentialsVersion
+  const v1 = await version()
+  const { secrets: _, ...kept } = smtp({ name: `ver2-${run}`, priority: 9 })
+  await registry.update(p.id, kept)
+  assert.equal(await version(), v1)
+  const moved = { ...kept, settings: { host: 'mail.other.test', port: '587', from: 'a@b.test' } }
+  await registry.update(p.id, moved)
+  const v2 = await version()
+  assert.notEqual(v2, v1)
+  await registry.update(p.id, { ...moved, secrets: { user: 'other', password: 'another-password' } })
+  assert.notEqual(await version(), v2)
 })

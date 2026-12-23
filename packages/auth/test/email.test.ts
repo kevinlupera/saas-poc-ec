@@ -141,11 +141,16 @@ test('existing account notice links to sign-in and escapes it in HTML', async ()
 })
 
 test('SMTP: a refusal or a failure before the message is a clear failure; a cut while sending it is uncertain', () => {
-  assert.equal(smtpMayHaveDelivered({ code: 'ESOCKET', command: 'CONN' }), false)
+  // The shapes nodemailer 10 gives its errors (smtp-connection _formatError).
+  assert.equal(smtpMayHaveDelivered({ code: 'ESOCKET', originalCode: 'ECONNREFUSED', command: 'CONN' }), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', timeoutType: 'CONNECT_TIMEOUT', command: 'CONN' }), false)
+  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', timeoutType: 'GREETING_TIMEOUT', command: 'CONN' }), false)
   assert.equal(smtpMayHaveDelivered({ code: 'EAUTH', command: 'AUTH PLAIN', responseCode: 535 }), false)
   assert.equal(smtpMayHaveDelivered({ code: 'EENVELOPE', command: 'RCPT TO', responseCode: 550 }), false)
   assert.equal(smtpMayHaveDelivered({ code: 'EMESSAGE', command: 'DATA', responseCode: 554 }), false)
-  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', command: 'DATA' }), true)
-  assert.equal(smtpMayHaveDelivered({ code: 'ECONNECTION' }), true)
+  // A timeout or a dropped connection is tagged "CONN" at any stage: it may have come after the message.
+  assert.equal(smtpMayHaveDelivered({ code: 'ETIMEDOUT', timeoutType: 'SOCKET_TIMEOUT', command: 'CONN' }), true)
+  assert.equal(smtpMayHaveDelivered({ code: 'ESOCKET', originalCode: 'ECONNRESET', command: 'CONN' }), true)
+  assert.equal(smtpMayHaveDelivered({ code: 'ECONNECTION', command: 'CONN', message: 'Connection closed unexpectedly' }), true)
   assert.equal(smtpMayHaveDelivered(new Error('socket hang up')), true)
 })

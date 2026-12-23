@@ -36,3 +36,13 @@ CREATE TRIGGER platform_provider_event_no_update_delete BEFORE UPDATE OR DELETE 
 --> statement-breakpoint
 CREATE TRIGGER platform_provider_event_no_truncate BEFORE TRUNCATE ON "platform_provider_event"
   FOR EACH STATEMENT EXECUTE FUNCTION platform_append_only();
+--> statement-breakpoint
+-- Hand-written. Messages already being retried were tried on the configured provider, whose last answer may have been
+-- uncertain: they stay pinned to it, so turning on a global provider never sends them a second time elsewhere.
+UPDATE "notification" n SET "pinned_provider" = (
+  SELECT d."provider" FROM "notification_delivery" d
+  WHERE d."notification_id" = n."id"
+  ORDER BY d."attempt" DESC, d."attempted_at" DESC
+  LIMIT 1
+)
+WHERE n."status" IN ('pending', 'processing') AND n."attempts" > 0;

@@ -9,11 +9,12 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1'])
 
 /**
  * An email sender for a global provider (SA-17): Resend or SMTP with its stored settings and credentials. Its name in
- * the delivery log is the kind and the provider's id: stable across renames, as a message pinned to a provider (an
- * uncertain delivery) must find the same one. SMTP to anything but this machine uses TLS when the server offers it.
+ * the delivery log is the kind, the provider's id and its credentials version: stable across renames and reorders, as a
+ * message pinned to a provider (an uncertain delivery) must find the same one, and different once its account or
+ * server changes, where a retry could send a second copy. SMTP to anything but this machine uses TLS when the server offers it.
  */
 export function providerEmailSender(p: ProviderWithSecrets): NotificationSender {
-  const provider = `${p.kind}:${p.id}`
+  const provider = `${p.kind}:${p.id}:${p.credentialsVersion}`
   if (p.kind === 'resend') return emailNotificationSender(provider, resendSender({ apiKey: p.secrets.apiKey!, from: p.settings.from! }))
   if (p.kind === 'smtp') {
     const auth = p.secrets.user && p.secrets.password ? { user: p.secrets.user, pass: p.secrets.password } : undefined
