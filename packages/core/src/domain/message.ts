@@ -65,7 +65,3 @@ export function pickMessageBody(input: { kind: MessageKind; locale: MessageLocal
   if (input.locale === 'es' && input.template?.[input.kind]) return input.template[input.kind]
   return input.defaults.find((d) => d.kind === input.kind && d.locale === input.locale)?.body
 }
-
-export class MessageNotFoundError extends Error {
-  override readonly name = 'MessageNotFoundError'
-}
