@@ -109,7 +109,9 @@ R=$(call POST "/api/platform/tenants/$ORG/suspension" "$SA" '{"reason":"again"}'
 R=$(book 17); expect "suspended: booking refused" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
 KEY_BODY='{"name":"k","scopes":["agenda:own"]}'
 R=$(call POST "/api/tenants/$ORG/api-keys" "$OWNER" "$KEY_BODY"); expect "suspended: no new API keys" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
-R=$(call POST /api/auth/api-key/create "$OWNER" "{\"name\":\"k\",\"organizationId\":\"$ORG\"}"); expect "suspended: no new API keys through Better Auth either" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+AUTH_KEY_BODY="{\"name\":\"k\",\"configId\":\"org-keys\",\"organizationId\":\"$ORG\"}"
+R=$(call POST /api/auth/api-key/create "$OWNER" "$AUTH_KEY_BODY"); expect "suspended: no new API keys through Better Auth either" "423 tenant_suspended" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
+R=$(call POST /api/auth/api-key/create "" "$AUTH_KEY_BODY"); expect "suspended: not readable without a session" "401 UNAUTHORIZED_SESSION" "$(echo "$R" | code) $(echo "$R" | field "d['code']")"
 expect "suspended: data kept" "$BEFORE" "$($PSQL -c "SELECT count(*) FROM appointment WHERE tenant_id = '$ORG'")"
 R=$(call GET "/api/platform/tenants?query=p$S-platform&status=suspended" "$SUP"); expect "suspended: listed as suspended" 1 "$(echo "$R" | field "d['total']")"
 R=$(call GET "/api/platform/tenants/$ORG" "$SUP"); expect "suspended: audited with its reason" "suspended unpaid sa$S@t.co" "$(echo "$R" | field "d['statusHistory'][0]['kind']") $(echo "$R" | field "d['statusHistory'][0]['reason']") $(echo "$R" | field "d['statusHistory'][0]['actor']")"

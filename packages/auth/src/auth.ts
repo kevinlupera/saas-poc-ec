@@ -204,9 +204,17 @@ export function createAuth(config: AuthConfig) {
         if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
         // A suspended business gets no new API key (SA-03). Postgres refuses the insert anyway
         // (`apikey_tenant_writable_check`); this answers 423 instead of a 500 on Better Auth's own route.
+        // Only for a member of that business: anyone else gets Better Auth's own refusal, so the
+        // suspension is not readable from outside.
         if (ctx.path === '/api-key/create') {
           const organizationId = (ctx.body as { organizationId?: unknown } | undefined)?.organizationId
-          if (typeof organizationId === 'string' && (await isTenantSuspended(config.db, organizationId))) {
+          const userId = typeof organizationId === 'string' ? (await getSessionFromCtx(ctx))?.user.id : undefined
+          if (
+            typeof organizationId === 'string' &&
+            userId &&
+            (await findMemberRole(config.db, userId, organizationId)) &&
+            (await isTenantSuspended(config.db, organizationId))
+          ) {
             throw new APIError('LOCKED', { code: 'tenant_suspended', message: 'The business is suspended: its data is read-only' })
           }
         }
