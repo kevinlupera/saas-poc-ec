@@ -16,6 +16,8 @@ const reason = ref('')
 const notice = ref('')
 const invalid = ref('')
 const plansFailed = ref(false)
+// Saving a plan change (not the first load): closing then would drop the list refresh that follows the change.
+const saving = ref(false)
 const dateTime = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
 const date = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium' })
 // The month of the plan limit, named in its own time zone (the instant alone reads as the previous month east of UTC).
@@ -41,10 +43,15 @@ async function changePlan() {
     return
   }
   let done = false
-  await run(async () => {
-    await $api(`/api/platform/tenants/${props.tenantId}/plan`, { method: 'PUT', body: { planId: planId.value, reason: reason.value.trim() } })
-    done = true
-  })
+  saving.value = true
+  try {
+    await run(async () => {
+      await $api(`/api/platform/tenants/${props.tenantId}/plan`, { method: 'PUT', body: { planId: planId.value, reason: reason.value.trim() } })
+      done = true
+    })
+  } finally {
+    saving.value = false
+  }
   if (!done) return
   notice.value = 'Plan actualizado. Los límites aplican desde ya.'
   reason.value = ''
@@ -77,8 +84,7 @@ onMounted(async () => {
   <section class="space-y-6 rounded-lg border border-border p-4" aria-labelledby="tenant-detail-title">
     <div class="flex flex-wrap items-start justify-between gap-2">
       <h3 id="tenant-detail-title" ref="title" tabindex="-1" class="text-lg font-semibold focus:outline-none">{{ detail?.name ?? 'Negocio' }}</h3>
-      <!-- Disabled while saving: closing mid-request would drop the list refresh that follows the change. -->
-      <Button variant="outline" size="sm" :disabled="pending" @click="emit('close')">Volver a la lista</Button>
+      <Button variant="outline" size="sm" :disabled="saving" @click="emit('close')">Volver a la lista</Button>
     </div>
     <AuthMessage v-if="error" error>{{ error }}</AuthMessage>
     <div v-if="pending && !detail" role="status" class="flex items-center gap-2 text-sm text-muted-foreground">

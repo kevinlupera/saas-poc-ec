@@ -1,5 +1,5 @@
 import { alias } from 'drizzle-orm/pg-core'
-import { and, asc, count, desc, eq, exists, ilike, isNotNull, isNull, max, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, gte, ilike, isNotNull, isNull, max, or, sql, type SQL } from 'drizzle-orm'
 import { member, organization, session, user } from './auth-schema.ts'
 import { appointment } from './appointment-schema.ts'
 import { location, professional } from './scheduling-schema.ts'
@@ -243,20 +243,26 @@ export function makeTenantAdmin(db: Db) {
       if (!platform) return 'not_found'
 
       const counts = await withTenant(db, tenantId, async (tx) => {
-        // The first location's zone, as Postgres (and so `plan_limit_check`) knows it. `location.time_zone` is free
-        // text: a zone Postgres does not know must not hide the whole detail, so it reads as UTC here.
-        const [zone] = await tx
-          .select({ timeZone: location.timeZone, known: sql<boolean>`exists (select 1 from pg_timezone_names where name = ${location.timeZone})` })
-          .from(location)
-          .orderBy(asc(location.createdAt), asc(location.id))
-          .limit(1)
-        const tz = zone?.known ? zone.timeZone : 'UTC'
-        const monthStart = sql`(date_trunc('month', now() at time zone ${tz}) at time zone ${tz})`
+        const [zone] = await tx.select({ timeZone: location.timeZone }).from(location).orderBy(asc(location.createdAt), asc(location.id)).limit(1)
+        const startOfMonth = async (z: string) => {
+          const { rows } = await tx.execute<{ start: Date | string }>(sql`select date_trunc('month', now() at time zone ${z}) at time zone ${z} as start`)
+          return new Date(rows[0]!.start)
+        }
+        // The first location's zone, resolved by Postgres exactly as `plan_limit_check` does (any case, abbreviations).
+        // `location.time_zone` is free text: one Postgres rejects must not hide the whole detail, so it reads as UTC.
+        // Tried in a savepoint, because a failed statement would abort the whole transaction.
+        let tz = zone?.timeZone ?? 'UTC'
+        let monthStart: Date
+        try {
+          monthStart = await tx.transaction(() => startOfMonth(tz))
+        } catch {
+          tz = 'UTC'
+          monthStart = await startOfMonth(tz)
+        }
         const [pros] = await tx.select({ n: count() }).from(professional)
         const [locs] = await tx.select({ n: count() }).from(location)
-        const [bookings] = await tx.select({ n: count() }).from(appointment).where(sql`${appointment.createdAt} >= ${monthStart}`)
-        const [start] = await tx.execute<{ start: Date }>(sql`select ${monthStart} as start`).then((r) => r.rows)
-        return { professionals: pros?.n ?? 0, locations: locs?.n ?? 0, bookings: bookings?.n ?? 0, monthStart: new Date(start!.start), timeZone: tz }
+        const [bookings] = await tx.select({ n: count() }).from(appointment).where(gte(appointment.createdAt, monthStart))
+        return { professionals: pros?.n ?? 0, locations: locs?.n ?? 0, bookings: bookings?.n ?? 0, monthStart, timeZone: tz }
       })
 
       return {

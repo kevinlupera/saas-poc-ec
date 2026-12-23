@@ -235,6 +235,13 @@ test('detail: a location with an unknown time zone reads as UTC instead of faili
   const detail = await admin.detail(t)
   if (detail === 'not_found') throw new Error('expected the tenant')
   assert.equal(detail.usage.timeZone, 'UTC')
+  // Postgres resolves names in any case, like the plan limit trigger: kept as stored.
+  const lower = await org('Iota')
+  await seedAgenda(app, lower, { timeZone: 'america/guayaquil' })
+  const lowered = await admin.detail(lower)
+  if (lowered === 'not_found') throw new Error('expected the tenant')
+  assert.equal(lowered.usage.timeZone, 'america/guayaquil')
+  assert.equal(lowered.usage.monthStart.getUTCHours(), 5)
   // A name Postgres knows is kept, whatever its shape.
   const u = await org('Theta')
   await seedAgenda(app, u, { timeZone: 'Etc/GMT+5' })
