@@ -870,3 +870,17 @@ test('an S3 provider moved to another endpoint asks for its keys, with no word o
   await page.getByRole('button', { name: 'Guardar' }).click()
   await expect(page.getByText('Escribe las credenciales nuevas: sin ellas se borrarían las guardadas.', { exact: true })).toBeVisible()
 })
+
+test('changing the kind of a provider asks for the new credentials', async ({ page }) => {
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => json(route, { users: [], total: 0 }))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/providers', route => json(route, [provider]))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Proveedores' }).click()
+  await page.getByRole('button', { name: 'Cambiar', exact: true }).click()
+  await page.getByLabel('Tipo').selectOption('resend')
+  await page.getByLabel('Remitente').fill('no-reply@citas.test')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Cambiaste el tipo o el servidor del proveedor: marca "Reemplazar las credenciales guardadas" y escribe las nuevas.', { exact: true })).toBeVisible()
+})
