@@ -23,8 +23,9 @@ Changing a provider's credentials or server settings (not the sender address) ch
 messages never go to the new account or server: like a provider whose credentials cannot be read, it gets no substitute, and the message fails after its
 retries rather than arrive twice. The worker also notes the provider it is about to try (`notification.sending_provider`, cleared when the attempt is
 recorded): if the worker dies mid-send, the next claim pins the message to that provider, so a crash never moves a
-message to another one either. Messages already being retried when this shipped, whose last attempt was
-uncertain, were pinned to that provider. The server's own mail config is pinned by name only (`resend` or `smtp`):
+message to another one either. Messages already being retried when this shipped were pinned to their last
+provider unless that attempt was a clear refusal (a Resend 4xx other than 409), and messages being sent at that
+moment were marked as sending through Resend. The server's own mail config is pinned by name only (`resend` or `smtp`):
 while messages are pinned to it, change `NITRO_RESEND_API_KEY` only to a key of the same Resend account. When the
 provider list cannot be read, the run sends nothing and the queue waits for the next one. With one provider enabled, or none, the guarantee above holds.
 

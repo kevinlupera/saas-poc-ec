@@ -44,8 +44,8 @@ CREATE TRIGGER platform_provider_event_no_truncate BEFORE TRUNCATE ON "platform_
 -- the table owner for this statement only, and forced again right after.
 ALTER TABLE "notification" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "notification_delivery" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
--- Only those whose last attempt was uncertain (the configured Resend's timeout or 409): a clear refusal, like a revoked
--- key, is free to go through the providers staff turn on.
+-- Pinned unless their last attempt was a clear refusal (a Resend 4xx other than 409, like a revoked key): those are
+-- free to go through the providers staff turn on. A timeout, a 409, a 5xx or a lost connection may have delivered.
 UPDATE "notification" n SET "pinned_provider" = last."provider"
 FROM (
   SELECT DISTINCT ON (d."notification_id") d."notification_id", d."provider", d."error"
@@ -54,6 +54,10 @@ FROM (
 ) last
 WHERE last."notification_id" = n."id"
   AND n."status" IN ('pending', 'processing') AND n."attempts" > 0
-  AND (last."error" LIKE 'Resend did not answer%' OR last."error" LIKE '%HTTP 409%');--> statement-breakpoint
+  AND NOT (last."error" ~ '^Resend rejected the email: HTTP 4[0-9][0-9]' AND last."error" NOT LIKE '%HTTP 409%');--> statement-breakpoint
+-- A message an old worker may be sending right now: if that attempt never records its result, the next claim pins it
+-- to the provider it was going through, the production mail config (Resend), as the new worker would have noted.
+UPDATE "notification" SET "sending_provider" = 'resend'
+WHERE "status" = 'processing' AND "pinned_provider" IS NULL;--> statement-breakpoint
 ALTER TABLE "notification" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "notification_delivery" FORCE ROW LEVEL SECURITY;
