@@ -2,8 +2,8 @@
 // Config arrives as `unknown` (Nitro runtimeConfig) and is validated here, so this file
 // has no Nitro auto-imports and typechecks the same from api and web.
 import { betterAuthIdentity, createAuth, createNotifications, makeOwnerInvitations, makeSecretBox, mcpPrincipal, providerEmailSender, providerTester, resendSender, secretsKey, smtpSender } from '@saas/auth'
-import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, makeBusinessUseCases, makeProviderUseCases, type ProviderKind, type TemplateContent } from '@saas/core'
-import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeBusinessProvisioning, makeProviderRegistry, revokePasswordResetTokens } from '@saas/db'
+import { authorizeAction, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, makePaymentUseCases, makeBusinessUseCases, makeProviderUseCases, type ProviderKind, type TemplateContent } from '@saas/core'
+import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeSubscriptionPayments, makeBusinessProvisioning, makeProviderRegistry, revokePasswordResetTokens } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -122,6 +122,8 @@ function build(rawConfig: unknown) {
     plans: makePlanUseCases(makePlanCatalog(db), makeModuleCatalog(db)),
     /** SA-01 onward: tenants as platform staff see them. */
     tenants: makeTenantUseCases(makeTenantAdmin(db)),
+    /** SA-18: payments tenants made to the platform; soporte gets them masked. */
+    payments: makePaymentUseCases(makeSubscriptionPayments(db)),
     /** SA-13: vertical templates. Content is typed as core's: core checks it before storing, and it is read back as stored. */
     templates: makeTemplateUseCases(makeTemplateCatalog<TemplateContent>(db), makeModuleCatalog(db)),
     /** SA-15: the platform's default messages to clients. */
