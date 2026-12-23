@@ -58,6 +58,15 @@ function submit() {
     invalid.value = 'El código y el nombre son obligatorios.'
     return
   }
+  // Same rules as the API (PLAN_CODE and ISO 4217 in core), checked here so the message names the field.
+  if (!props.plan && !/^[a-z0-9][a-z0-9-]{1,39}$/.test(form.code.trim())) {
+    invalid.value = 'El código va en minúsculas, números o guiones, de 2 a 40 caracteres y sin espacios (p. ej. pro-2027).'
+    return
+  }
+  if (!/^[A-Z]{3}$/.test(terms.currency)) {
+    invalid.value = 'La moneda es un código de 3 letras, p. ej. USD.'
+    return
+  }
   emit('submit', { code: form.code.trim(), name: form.name.trim(), terms })
 }
 </script>
