@@ -15,8 +15,14 @@ const applied = ref<Record<string, string>>({})
 const pages = computed(() => (page.value ? Math.max(1, Math.ceil(page.value.total / page.value.pageSize)) : 1))
 const dateFormat = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium' })
 
+const fetchPage = (chosen: Record<string, string>, to: number) => $api('/api/platform/tenants', { query: { ...chosen, page: String(to) } })
+
 async function load(chosen: Record<string, string>, to: number) {
-  const result = await $api('/api/platform/tenants', { query: { ...chosen, page: String(to) } })
+  const first = await fetchPage(chosen, to)
+  // The total shrank under us (a tenant left): show the new last page instead of an empty one past the end.
+  const last = Math.max(1, Math.ceil(first.total / first.pageSize))
+  if (!first.items.length && to > last) to = last
+  const result = to === first.page ? first : await fetchPage(chosen, to)
   page.value = result
   applied.value = chosen
   current.value = to
