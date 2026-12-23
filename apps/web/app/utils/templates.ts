@@ -10,10 +10,10 @@ export const FIELD_TYPE_LABELS: Record<Field['type'], string> = { text: 'texto',
 export const MESSAGE_KIND_LABELS = { confirmation: 'Confirmación', reminder: 'Recordatorio', cancellation: 'Cancelación', rescheduled: 'Cambio de horario' } as const
 export const TERM_LABELS = { professional: 'Profesional', client: 'Cliente', appointment: 'Cita', service: 'Servicio' } as const
 
-// A `|` (between columns) or a `,` (between options) inside a value is written `\|` or `\,`. Any other backslash
-// is kept as typed.
-const ESCAPED = /\\([|,])/g
-const escape = (v: string, separators: '|' | '|,') => v.replace(separators === '|' ? /\|/g : /[|,]/g, (c) => `\\${c}`)
+// A `|` (between columns) or a `,` (between options) inside a value is written `\|` or `\,`, and a backslash
+// right before one of them, or before another backslash, as `\\`. Any other backslash is kept as typed.
+const ESCAPED = /\\([\\|,])/g
+const escape = (v: string, separators: '|' | '|,') => v.replace(separators === '|' ? /[\\|]/g : /[\\|,]/g, (c) => `\\${c}`)
 const unescape = (v: string) => v.replace(ESCAPED, '$1').trim()
 /** Splits on `separator` where it is not escaped, keeping the escapes in each part. */
 function splitRaw(line: string, separator: string) {
@@ -21,7 +21,7 @@ function splitRaw(line: string, separator: string) {
   let current = ''
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!
-    if (c === '\\' && (line[i + 1] === '|' || line[i + 1] === ',')) current += c + line[++i]
+    if (c === '\\' && (line[i + 1] === '|' || line[i + 1] === ',' || line[i + 1] === '\\')) current += c + line[++i]
     else if (c === separator) {
       parts.push(current)
       current = ''
@@ -77,7 +77,8 @@ export function parseFields(text: string): { fields: Field[]; errors: string[] }
     const e = byLabel(FIELD_ENTITY_LABELS, entity)
     const t = byLabel(FIELD_TYPE_LABELS, type)
     const r = ['sí', 'si', 'no'].includes(required.toLowerCase()) ? required.toLowerCase() !== 'no' : undefined
-    if (raw.length > 6 || !key || !label || !e || !t || r === undefined) {
+    // Options on a field that is not a list would be dropped: the line is refused instead.
+    if (raw.length > 6 || !key || !label || !e || !t || r === undefined || (t !== 'list' && unescape(raw[5] ?? ''))) {
       errors.push(`línea ${i + 1}`)
       return
     }
