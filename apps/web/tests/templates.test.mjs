@@ -45,3 +45,16 @@ test('a refused template save quotes the field the API names; other screens keep
   assert.equal(platformErrorMessage(refused), 'Revisa los datos: hay un campo vacío o fuera de rango.')
   assert.equal(platformErrorMessage({ status: 400 }, undefined, true), 'Revisa los datos: hay un campo vacío o fuera de rango.')
 })
+
+test('message previews fill every variable with a sample, and leave an unknown one as typed', async () => {
+  const { renderSample } = await import('../app/utils/templates.ts')
+  assert.equal(renderSample('{cliente} {servicio} {fecha} {hora} {profesional} {link_gestion}'), 'Ana Corte de cabello 12 de marzo 10:30 Luis https://reservas.example/c/abc123')
+  assert.equal(renderSample('Hola {nombre}'), 'Hola {nombre}')
+  assert.equal(renderSample('Hola {constructor} {toString}'), 'Hola {constructor} {toString}')
+})
+
+test('an owner email that was not confirmed: ask first only when a new link would void the earlier one', async () => {
+  const { ownerEmailUncertainAdvice } = await import('../app/utils/platform.ts')
+  assert.match(ownerEmailUncertainAdvice(false), /anula el enlace anterior/)
+  assert.doesNotMatch(ownerEmailUncertainAdvice(true), /anula|Pregúntale/)
+})

@@ -6,7 +6,7 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { i18n, locales } from '@better-auth/i18n'
 import { mcp } from '@better-auth/mcp'
 import { authorizeAction, BUILT_IN_MODULES, makeModuleUseCases, ModuleDisabledError } from '@saas/core'
-import { findFirstTenantId, findMemberRole, isTenantSuspended, makeModuleCatalog, markDynamicClient, type Db } from '@saas/db'
+import { findFirstTenantId, findMemberRole, isTenantSuspended, makeModuleCatalog, markDynamicClient, revokePasswordResetTokens, type Db } from '@saas/db'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
 import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugins'
@@ -182,6 +182,11 @@ export function createAuth(config: AuthConfig) {
       sendResetPassword: ({ user, url }) => send(resetPasswordEmail(user.email, url)),
       // Someone who needed a reset may have lost control of the account: end every session.
       revokeSessionsOnPasswordReset: true,
+      // And every other unused link (several resets, or owner invitations sent again, SA-05): only one sets it.
+      onPasswordReset: ({ user }) =>
+        revokePasswordResetTokens(config.db, user.id).catch((error: unknown) => {
+          console.error(JSON.stringify({ level: 'error', msg: 'revoking password links failed', error: error instanceof Error ? error.name : 'unknown' }))
+        }),
     },
     emailVerification: {
       sendOnSignUp: true,
