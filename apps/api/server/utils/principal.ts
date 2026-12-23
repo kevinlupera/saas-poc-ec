@@ -4,6 +4,9 @@ import {
   ForbiddenError,
   InvalidBookingRequestError,
   InvalidModuleError,
+  InvalidTemplateError,
+  TemplateKeyTakenError,
+  TemplateNotFoundError,
   ModuleDisabledError,
   ModuleKeyTakenError,
   ModuleNotFoundError,
@@ -30,10 +33,11 @@ function toHttp(e: unknown): never {
   if (e instanceof BookingTargetNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof InvalidBookingRequestError) throw createError({ statusCode: 400, statusMessage: 'Bad request' })
   // Platform (staff) errors: only staff reach them, after authorization, so naming the problem leaks nothing.
-  if (e instanceof InvalidPlanError || e instanceof InvalidTenantFilterError || e instanceof InvalidTenantChangeError || e instanceof InvalidModuleError)
+  if (e instanceof InvalidPlanError || e instanceof InvalidTenantFilterError || e instanceof InvalidTenantChangeError || e instanceof InvalidModuleError || e instanceof InvalidTemplateError)
     throw createError({ statusCode: 400, statusMessage: 'Bad request', message: e.message })
-  if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError || e instanceof ModuleNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+  if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError || e instanceof ModuleNotFoundError || e instanceof TemplateNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof PlanCodeTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'plan_code_taken' } })
+  if (e instanceof TemplateKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'template_key_taken' } })
   if (e instanceof ModuleKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'module_key_taken' } })
   // A module that is off for the business (SA-14): which one, so a client can tell it from a missing permission.
   if (e instanceof ModuleDisabledError) throw createError({ statusCode: 403, statusMessage: 'Forbidden', data: moduleDisabled(e) })

@@ -8,6 +8,8 @@ import {
   type ModuleDisabledError,
   type ModuleUseCases,
   type TenantModule,
+  type Template,
+  type TemplateUseCases,
   type Plan,
   type PlanLimitReachedError,
   type TenantSuspendedError,
@@ -24,6 +26,10 @@ import type {
   BookedAppointment,
   BookingConflict,
   CreateModuleRequest,
+  CreateTemplateRequest,
+  PublishTemplateVersionRequest,
+  TemplateDetailView,
+  TemplateView,
   EnabledModules,
   ModuleDisabled,
   ModuleView,
@@ -186,3 +192,22 @@ export const enabledModules = async (modules: Pick<ModuleUseCases, 'enabledKeys'
 
 /** The 403 body when a request needs a module the business does not have on (SA-14). */
 export const moduleDisabled = (e: ModuleDisabledError): ModuleDisabled => ({ code: e.code, module: e.module, message: e.message })
+
+const templateView = (t: Template): TemplateView => ({ ...t, current: { ...t.current, createdAt: t.current.createdAt.toISOString() } })
+
+/** GET /api/platform/templates: every vertical template with its current version (SA-13). Any staff member. */
+export const listTemplates = async (templates: TemplateUseCases, principal: Principal): Promise<TemplateView[]> => (await templates.list(principal)).map(templateView)
+
+/** GET /api/platform/templates/{templateId}: one template and its versions. Any staff member. */
+export async function templateDetail(templates: TemplateUseCases, principal: Principal, templateId: string): Promise<TemplateDetailView> {
+  const t = await templates.get(principal, templateId)
+  return { ...templateView(t), versions: t.versions.map((v) => ({ ...v, createdAt: v.createdAt.toISOString() })) }
+}
+
+/** POST /api/platform/templates: a new template at version 1. Superadmin. */
+export const createTemplate = async (templates: TemplateUseCases, principal: Principal, body: CreateTemplateRequest): Promise<TemplateView> =>
+  templateView(await templates.create(principal, { key: body.key, name: body.name, content: body.content }))
+
+/** PUT /api/platform/templates/{templateId}: publishes the next version; businesses keep theirs. Superadmin. */
+export const publishTemplateVersion = async (templates: TemplateUseCases, principal: Principal, templateId: string, body: PublishTemplateVersionRequest): Promise<TemplateView> =>
+  templateView(await templates.publishVersion(principal, templateId, { name: body.name, content: body.content }))

@@ -39,12 +39,14 @@ onMounted(load)
       <TabsTrigger value="tenants">Negocios</TabsTrigger>
       <TabsTrigger value="plans">Planes</TabsTrigger>
       <TabsTrigger value="modules">Módulos</TabsTrigger>
+      <TabsTrigger value="templates">Plantillas</TabsTrigger>
       <TabsTrigger v-if="superadmin" value="staff">Equipo</TabsTrigger>
     </TabsList>
     <TabsContent value="tenants"><AdminTenants :can-manage="superadmin" /></TabsContent>
     <TabsContent v-if="superadmin" value="staff"><AdminStaff :self-id="me.id" /></TabsContent>
     <TabsContent value="plans"><AdminPlans :can-manage="superadmin" /></TabsContent>
     <TabsContent value="modules"><AdminModules :can-manage="superadmin" /></TabsContent>
+    <TabsContent value="templates"><AdminTemplates :can-manage="superadmin" /></TabsContent>
   </Tabs>
   <AuthMessage v-else error>Esta sección es solo para el equipo interno de la plataforma.</AuthMessage>
 </template>

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, foreignKey, index, integer, pgTable, primaryKey, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core'
+import { boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core'
 import { organization } from './auth-schema.ts'
 
 // Platform tables: data of the platform itself, read and written only by platform use cases (staff authorized with
@@ -101,6 +101,8 @@ export const tenantAccount = pgTable(
       .references(() => organization.id, { onDelete: 'cascade' }),
     /** Business type key (e.g. `barberia`), set at sign-up or by staff. */
     vertical: text('vertical'),
+    /** The template version the business was created from (SA-13). It keeps it: a newer version never changes it. */
+    templateVersionId: uuid('template_version_id').references((): AnyPgColumn => verticalTemplateVersion.id),
     suspendedAt: timestamp('suspended_at', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -219,5 +221,49 @@ export const tenantModuleEvent = pgTable(
     index('tenant_module_event_organization_idx').on(t.organizationId, t.at),
     check('tenant_module_event_actor_check', sql`length(${t.actorId}) > 0`),
     check('tenant_module_event_reason_check', sql`length(btrim(${t.reason})) between 1 and 500`),
+  ],
+)
+
+/**
+ * A vertical template (SA-13): the starting configuration of a type of business. `key` is the business type
+ * (`tenant_account.vertical`). Its content lives in `vertical_template_version`.
+ */
+export const verticalTemplate = pgTable(
+  'vertical_template',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    key: text('key').notNull().unique(),
+    name: text('name').notNull(),
+    // Set right after the first version is inserted (same transaction); null only inside that transaction.
+    currentVersionId: uuid('current_version_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({ name: 'vertical_template_current_version_fk', columns: [t.id, t.currentVersionId], foreignColumns: [verticalTemplateVersion.templateId, verticalTemplateVersion.id] }),
+    check('vertical_template_key_check', sql`${t.key} ~ '^[a-z0-9][a-z0-9-]{1,39}$'`),
+    check('vertical_template_name_check', sql`length(btrim(${t.name})) between 1 and 100`),
+  ],
+)
+
+/** One version of a template's content (`TemplateContent` in @saas/core, checked there). Immutable (trigger). */
+export const verticalTemplateVersion = pgTable(
+  'vertical_template_version',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    templateId: uuid('template_id')
+      .notNull()
+      .references((): AnyPgColumn => verticalTemplate.id),
+    version: integer('version').notNull(),
+    content: jsonb('content').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('vertical_template_version_template_version_unique').on(t.templateId, t.version),
+    unique('vertical_template_version_template_id_id_unique').on(t.templateId, t.id),
+    check('vertical_template_version_version_check', sql`${t.version} > 0`),
+    check('vertical_template_version_content_check', sql`jsonb_typeof(${t.content}) = 'object'`),
+    check('vertical_template_version_created_by_check', sql`length(${t.createdBy}) > 0`),
   ],
 )

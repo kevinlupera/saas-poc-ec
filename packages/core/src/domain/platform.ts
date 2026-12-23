@@ -12,6 +12,8 @@ export const PLATFORM_ACTIONS = [
   'platform:plans:manage',
   /** Add modules to the catalog and move them between general, beta and disabled (SA-14). Every staff member reads them. */
   'platform:modules:manage',
+  /** Create vertical templates and publish new versions of them (SA-13). Every staff member reads them. */
+  'platform:templates:manage',
   'platform:staff:manage',
   'platform:payments:read',
   /** Full payment data. Soporte never gets it. */

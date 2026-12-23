@@ -47,6 +47,7 @@ export {
 } from './booking-repository.ts'
 export { makeAppointmentRepository, type AppointmentRepositoryAdapter, type AppointmentStatusChangeRow } from './appointment-repository.ts'
 export { createNotificationQueue, createTenantDirectory } from './notification-queue.ts'
+export { makeTemplateCatalog, type TemplateCatalogAdapter, type TemplateContentRow, type TemplateDetailRow, type TemplateRow } from './template-catalog.ts'
 export { makeModuleCatalog, type ModuleCatalogAdapter, type ModuleRow, type TenantModuleInputsRow } from './module-catalog.ts'
 export { makePlanCatalog, type PlanCatalogAdapter, type PlanRow, type PlanTermsRow } from './plan-catalog.ts'
 export { isTenantSuspended, isTenantSuspendedError, makeTenantAdmin, SUBSCRIPTION_HISTORY_LIMIT, type TenantAdminAdapter, type TenantDetailRow, type TenantListFilterRow, type TenantSummaryRow } from './tenant-admin.ts'

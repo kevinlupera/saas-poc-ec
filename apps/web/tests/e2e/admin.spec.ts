@@ -435,3 +435,69 @@ test('superadmin gives one business access to a beta module, with a reason', asy
   await expect(page.getByText(/Activado por el equipo para este negocio\. staff@example\.test: Piloto/)).toBeVisible()
   expect(body).toEqual({ enabled: true, reason: 'Piloto' })
 })
+
+const barberiaContent = {
+  terminology: {
+    professional: { singular: 'Barbero', plural: 'Barberos' },
+    client: { singular: 'Cliente', plural: 'Clientes' },
+    appointment: { singular: 'Turno', plural: 'Turnos' },
+    service: { singular: 'Servicio', plural: 'Servicios' },
+  },
+  services: [{ name: 'Corte de cabello', durationMin: 30, priceCents: 800 }],
+  fields: [{ key: 'preferencias-corte', label: 'Preferencias de corte', entity: 'client', type: 'text', required: false }],
+  policies: { minNoticeMin: 30, maxAdvanceDays: 30, slotIntervalMin: 15, manualApproval: false, cancellationNoticeHours: 2, noShowAfterMin: 15, reminderHoursBefore: [2] },
+  modules: [],
+  messages: {},
+}
+const barberiaTemplate = { id: 'tp-1', key: 'barberia', name: 'Barbería / peluquería', current: { id: 'tv-1', version: 1, content: barberiaContent, createdAt: '2026-12-01T15:00:00.000Z' }, businesses: { current: 3, outdated: 0 } }
+
+test('soporte previews a template booking page but cannot edit it', async ({ page }) => {
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/modules', route => json(route, []))
+  await page.route('http://localhost:3001/api/platform/templates', route => json(route, [barberiaTemplate]))
+  await page.route('http://localhost:3001/api/platform/templates/tp-1', route => json(route, { ...barberiaTemplate, versions: [{ id: 'tv-1', version: 1, createdAt: '2026-12-01T15:00:00.000Z', actor: 'migration' }] }))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Plantillas' }).click()
+  await page.getByRole('button', { name: 'Ver plantilla Barbería / peluquería' }).click()
+  const preview = page.getByRole('region', { name: 'Vista previa de la página de reservas' })
+  await expect(preview.getByText('Reserva tu turno en línea')).toBeVisible()
+  await expect(preview.getByText('Corte de cabello')).toBeVisible()
+  await expect(preview.getByText('Preferencias de corte')).toBeVisible()
+  await expect(preview.getByText('Te recordamos tu turno 2 horas antes.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Editar (nueva versión)' })).toHaveCount(0)
+})
+
+test('superadmin publishes a new template version; the preview follows the editor', async ({ page }) => {
+  let body: { name: string; content: typeof barberiaContent } | undefined
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/modules', route => json(route, []))
+  await page.route('http://localhost:3001/api/platform/templates', route => json(route, [barberiaTemplate]))
+  await page.route('http://localhost:3001/api/platform/templates/tp-1', route => {
+    if (route.request().method() === 'PUT') {
+      body = route.request().postDataJSON()
+      return json(route, { ...barberiaTemplate, current: { ...barberiaTemplate.current, id: 'tv-2', version: 2 }, businesses: { current: 0, outdated: 3 } })
+    }
+    return json(route, { ...barberiaTemplate, versions: [{ id: 'tv-1', version: 1, createdAt: '2026-12-01T15:00:00.000Z', actor: 'migration' }] })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Plantillas' }).click()
+  await page.getByRole('button', { name: 'Ver plantilla Barbería / peluquería' }).click()
+  await page.getByRole('button', { name: 'Editar (nueva versión)' }).click()
+  await page.getByLabel('Servicios de ejemplo').fill('Corte de cabello | 30 | 8\nBarba | 20 | 5.50')
+  await expect(page.getByRole('region', { name: 'Vista previa de la página de reservas' }).getByText('Barba')).toBeVisible()
+  await page.getByLabel('Recordatorios (horas antes, separadas por comas)').fill('24, dos')
+  await page.getByRole('button', { name: 'Publicar versión 2' }).click()
+  await expect(page.getByText('Los recordatorios son horas enteras separadas por comas', { exact: false })).toBeVisible()
+  await page.getByLabel('Recordatorios (horas antes, separadas por comas)').fill('24, 2')
+  await page.getByRole('button', { name: 'Publicar versión 2' }).click()
+  await expect(page.getByText('Publicaste la versión 2 de Barbería / peluquería. Los negocios ya creados mantienen la suya.')).toBeVisible()
+  expect(body?.content.services).toEqual([
+    { name: 'Corte de cabello', durationMin: 30, priceCents: 800 },
+    { name: 'Barba', durationMin: 20, priceCents: 550 },
+  ])
+  expect(body?.content.policies.reminderHoursBefore).toEqual([24, 2])
+})
