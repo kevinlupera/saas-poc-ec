@@ -122,6 +122,21 @@ test('a key created without a plan keeps api-access when a plan comes later; on 
   await owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), t])
   const { rows } = await owner.query("SELECT count(*)::int AS n FROM tenant_module_event WHERE organization_id = $1 AND module_key = 'api-access'", [t])
   assert.equal(rows[0].n, 1)
+  // Staff remove it; a later key does not record it again.
+  await catalog.setOverride(t, 'api-access', { enabled: null, actorId: 'staff-1', reason: 'que siga su plan' })
+  await owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), t])
+  const removed = await catalog.forTenant(t)
+  assert.ok(removed !== 'tenant_not_found')
+  assert.equal(removed.overrides.has('api-access'), false)
+
+  // Two first keys at once: both are created, one override and one audit row.
+  const pair = await tenant()
+  const pool = new pg.Pool({ connectionString: APP_URL, max: 2 })
+  const insertKey = () => pool.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), pair])
+  await Promise.all([insertKey(), insertKey()])
+  await pool.end()
+  const pairEvents = await owner.query("SELECT count(*)::int AS n FROM tenant_module_event WHERE organization_id = $1 AND module_key = 'api-access'", [pair])
+  assert.equal(pairEvents.rows[0].n, 1)
 
   const onPlan = await tenant()
   const created = await plans.create({ code: `p-${randomUUID().slice(0, 8)}`, name: 'P', terms: { ...terms, modules: [] }, actorId: 's' })
@@ -136,6 +151,22 @@ test('a key created without a plan keeps api-access when a plan comes later; on 
   const planned = await catalog.forTenant(onPlan)
   assert.ok(planned !== 'tenant_not_found')
   assert.equal(planned.overrides.has('api-access'), false)
+})
+
+test('a key is refused while api-access is a beta without access, even for a business without a plan', async () => {
+  const t = await tenant()
+  await owner.query("UPDATE module SET stage = 'beta' WHERE key = 'api-access'")
+  try {
+    await assert.rejects(
+      owner.query("INSERT INTO apikey (id, config_id, key, reference_id, created_at, updated_at) VALUES ($1, 'org-keys', $2, $3, now(), now())", [randomUUID(), randomUUID(), t]),
+      (e: unknown) => (e as { constraint?: string }).constraint === 'module_disabled',
+    )
+    const inputs = await catalog.forTenant(t)
+    assert.ok(inputs !== 'tenant_not_found')
+    assert.equal(inputs.overrides.has('api-access'), false)
+  } finally {
+    await owner.query("UPDATE module SET stage = 'general' WHERE key = 'api-access'")
+  }
 })
 
 test('tenant_module_enabled in Postgres follows the same order as resolveModule in core', async () => {

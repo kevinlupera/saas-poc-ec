@@ -91,24 +91,32 @@ $$;
 --> statement-breakpoint
 -- API keys are the `api-access` module, enforced here too so no path (Better Auth's own routes included) and no
 -- plan change racing a key's creation skips it: the organization row is locked FOR SHARE first, as plan changes
--- lock it FOR NO KEY UPDATE. A key created while the business has no plan works, since such a business has every
--- general module; putting it on a plan later must not stop that key without anyone deciding so, so its creation
--- records an audited `api-access` override, which staff can remove from the business's detail. A refused key is
--- `23514` with constraint `module_disabled`.
+-- lock it FOR NO KEY UPDATE. A refused key is `23514` with constraint `module_disabled`.
+-- A business without a plan has every general module, so its first key works; putting it on a plan later must not
+-- stop that key without anyone deciding so. So the first key of a business without a plan, when `api-access` is on
+-- for it and no override was ever set, records an audited `api-access` override. Staff can remove it from the
+-- business's detail, and that removal stands: the audit then has a row, so no later key records it again.
 CREATE OR REPLACE FUNCTION apikey_api_access_check() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  recorded integer;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM organization WHERE id = NEW.reference_id FOR SHARE) THEN
     RETURN NEW;
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM tenant_subscription WHERE organization_id = NEW.reference_id)
-     AND NOT EXISTS (SELECT 1 FROM tenant_module WHERE organization_id = NEW.reference_id AND module_key = 'api-access') THEN
-    INSERT INTO tenant_module (organization_id, module_key, enabled, actor_id, reason)
-    VALUES (NEW.reference_id, 'api-access', true, 'system', 'SA-14: API key created while the business had no plan');
-    INSERT INTO tenant_module_event (organization_id, module_key, enabled, actor_id, reason)
-    VALUES (NEW.reference_id, 'api-access', true, 'system', 'SA-14: API key created while the business had no plan');
-  END IF;
   IF NOT tenant_module_enabled(NEW.reference_id, 'api-access') THEN
     RAISE EXCEPTION 'module api-access is not enabled for %', NEW.reference_id USING ERRCODE = 'check_violation', CONSTRAINT = 'module_disabled';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM tenant_subscription WHERE organization_id = NEW.reference_id)
+     AND NOT EXISTS (SELECT 1 FROM tenant_module_event WHERE organization_id = NEW.reference_id AND module_key = 'api-access') THEN
+    -- Two first keys at once: one records it, the other finds the row and records nothing.
+    INSERT INTO tenant_module (organization_id, module_key, enabled, actor_id, reason)
+    VALUES (NEW.reference_id, 'api-access', true, 'system', 'SA-14: API key created while the business had no plan')
+    ON CONFLICT DO NOTHING;
+    GET DIAGNOSTICS recorded = ROW_COUNT;
+    IF recorded > 0 THEN
+      INSERT INTO tenant_module_event (organization_id, module_key, enabled, actor_id, reason)
+      VALUES (NEW.reference_id, 'api-access', true, 'system', 'SA-14: API key created while the business had no plan');
+    END IF;
   END IF;
   RETURN NEW;
 END
