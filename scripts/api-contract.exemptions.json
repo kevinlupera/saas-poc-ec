@@ -110,5 +110,25 @@
   {
     "route": "POST /api/platform/tenants/{tenantId}/owner-invitation",
     "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "GET /api/platform/providers",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "POST /api/platform/providers",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "PUT /api/platform/providers/{providerId}",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "GET /api/platform/providers/{providerId}/history",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "POST /api/platform/providers/{providerId}/test",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
   }
 ]

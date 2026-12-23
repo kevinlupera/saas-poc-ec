@@ -16,6 +16,8 @@ export const PLATFORM_ACTIONS = [
   'platform:templates:manage',
   /** Change the platform's default messages to clients (SA-15). Every staff member reads them. */
   'platform:messages:manage',
+  /** Configure the global providers (email, WhatsApp, SMS, storage), their credentials and order, and test them (SA-17). Every staff member reads them, without secrets. */
+  'platform:providers:manage',
   'platform:staff:manage',
   'platform:payments:read',
   /** Full payment data. Soporte never gets it. */

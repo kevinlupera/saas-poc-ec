@@ -43,16 +43,17 @@ export function resendSender({ apiKey, from }: { apiKey: string; from: string })
 }
 
 /**
- * Local development and tests: plain SMTP to Mailpit, no TLS or auth.
+ * SMTP. Without credentials: plain SMTP to Mailpit (local development and tests), no TLS or auth. With credentials (a
+ * global provider, SA-17): TLS is required, implicit on port 465 and STARTTLS otherwise, so a password never travels
+ * in clear.
  * nodemailer waits up to 2 min to connect and 10 min on an idle socket by default, longer than the
  * notification worker's lease: `timeoutMs` bounds the connection, the greeting and each idle wait.
  */
-export function smtpSender({ host, port, from, timeoutMs = 30_000 }: { host: string; port: number; from: string; timeoutMs?: number }): SendEmail {
+export function smtpSender({ host, port, from, auth, timeoutMs = 30_000 }: { host: string; port: number; from: string; auth?: { user: string; pass: string }; timeoutMs?: number }): SendEmail {
   const transport = createTransport({
     host,
     port,
-    secure: false,
-    ignoreTLS: true,
+    ...(auth ? { auth, secure: port === 465, requireTLS: port !== 465 } : { secure: false, ignoreTLS: true }),
     connectionTimeout: timeoutMs,
     greetingTimeout: timeoutMs,
     socketTimeout: timeoutMs,

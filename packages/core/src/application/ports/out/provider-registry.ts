@@ -1,0 +1,44 @@
+import type { Provider, ProviderChannel, ProviderInput, ProviderKind } from '../../../domain/provider.ts'
+
+export interface ProviderChange {
+  at: Date
+  actor: string
+  /** What changed, in words: never a secret. */
+  summary: string
+}
+
+/** A provider as the worker and the test need it: its credentials decrypted. Never leaves the server. */
+export interface ProviderWithSecrets {
+  id: string
+  kind: ProviderKind
+  channel: ProviderChannel
+  name: string
+  settings: Record<string, string>
+  secrets: Record<string, string>
+}
+
+/**
+ * Driven port: the global providers (SA-17). Platform data: callers authorize first. Secrets are encrypted before they
+ * are stored (`SecretBox`) and only decrypted for `withSecrets`.
+ */
+export interface ProviderRegistry {
+  list(): Promise<Provider[]>
+  create(input: ProviderInput & { secrets: Record<string, string>; actorId: string }): Promise<Provider>
+  /** `'kind_changed'` when the kind differs from the stored one and no new secrets come with it. */
+  update(id: string, input: ProviderInput & { actorId: string }): Promise<Provider | 'not_found' | 'kind_changed'>
+  history(id: string): Promise<ProviderChange[] | 'not_found'>
+  withSecrets(id: string): Promise<ProviderWithSecrets | null>
+  /** The enabled providers of a channel, in order, decrypted: what the sending code uses. */
+  enabledWithSecrets(channel: ProviderChannel): Promise<ProviderWithSecrets[]>
+}
+
+/** Driven port: sealing secrets (SA-17). An authenticated cipher, so a changed value fails to open. */
+export interface SecretBox {
+  seal(plain: string): string
+  open(sealed: string): string
+}
+
+/** Driven port: a test send through one provider, to an address or phone number the staff member chose. */
+export interface ProviderTester {
+  test(provider: ProviderWithSecrets, to: string): Promise<{ ok: true } | { ok: false; error: string }>
+}

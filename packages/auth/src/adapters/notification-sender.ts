@@ -23,14 +23,25 @@ export type MailConfig =
 /**
  * Wires the Postgres queue into the core use cases for the composition root: `enqueue` to queue
  * messages, `process` for one worker run (to be scheduled, e.g. EventBridge on Lambda).
- * One provider, never a fallback chain: Resend when configured (production), else SMTP (Mailpit).
- * A Resend -> SMTP fallback could send an email twice (docs/notification-delivery.md, D7).
+ * The email providers come from the global providers staff configure (SA-17, `emailProviders`), read at the start of
+ * each run, in their order: the next is a fallback used only when one fails clearly. Staff opt into a fallback by
+ * enabling a second provider; it can send an email twice in one crash case (docs/notification-delivery.md, D7).
+ * With none enabled, the API mail config is the one provider, never a fallback chain: Resend when configured
+ * (production), else SMTP (Mailpit).
  */
-export function createNotifications(db: Db, { mail, ...options }: Omit<ProcessNotificationsDeps, 'queue' | 'tenants' | 'senders'> & { mail: MailConfig }) {
+export function createNotifications(
+  db: Db,
+  { mail, emailProviders, ...options }: Omit<ProcessNotificationsDeps, 'queue' | 'tenants' | 'senders'> & { mail: MailConfig; emailProviders?: () => Promise<NotificationSender[]> },
+) {
   const queue = createNotificationQueue(db)
-  const sender = mail.kind === 'resend' ? resendNotificationSender(mail) : smtpNotificationSender(mail)
+  const tenants = createTenantDirectory(db)
+  const configured = mail.kind === 'resend' ? resendNotificationSender(mail) : smtpNotificationSender(mail)
   return {
     enqueue: makeEnqueueNotification(queue),
-    process: makeProcessNotifications({ ...options, senders: { email: [sender] }, queue, tenants: createTenantDirectory(db) }),
+    process: async () => {
+      const fromRegistry = emailProviders ? await emailProviders() : []
+      const email = fromRegistry.length ? fromRegistry : [configured]
+      return makeProcessNotifications({ ...options, senders: { email }, queue, tenants })()
+    },
   }
 }

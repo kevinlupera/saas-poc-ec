@@ -10,6 +10,12 @@ sender: Resend when configured (always in production), SMTP (Mailpit) only for l
 outage is retried on Resend with backoff instead. A fallback chain would break the guarantee, because SMTP
 has no idempotency (D7). The worker in core still supports a chain; D6 and D7 describe what it would do.
 
+**Update (SA-17): global providers.** Staff can configure the email providers in the console (`platform_provider`).
+When any is enabled, `createNotifications` uses the enabled ones in their order instead of the API mail config, read at
+the start of each run. Enabling a second provider is an explicit opt-in to a fallback: it is used only when the first
+fails clearly (never after `DeliveryUncertainError`), and it brings back D6 and D7 for that chain, including the case
+where a message is sent twice. With one provider enabled, or none, the guarantee above holds unchanged.
+
 `failed` means "not confirmed", not "not delivered": when the last attempt ends uncertain, the email may have
 gone out (D9). The delivery log (`notification_delivery`) records every provider try, so an operator can tell.
 

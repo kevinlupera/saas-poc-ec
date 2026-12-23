@@ -47,6 +47,7 @@ export {
 } from './booking-repository.ts'
 export { makeAppointmentRepository, type AppointmentRepositoryAdapter, type AppointmentStatusChangeRow } from './appointment-repository.ts'
 export { createNotificationQueue, createTenantDirectory } from './notification-queue.ts'
+export { makeProviderRegistry, type ProviderInputRow, type ProviderRegistryAdapter } from './provider-registry.ts'
 export { revokePasswordResetTokens } from './verification.ts'
 export { makeBusinessProvisioning, type BusinessOwnerRow, type BusinessProvisioningAdapter, type NewBusinessRow } from './business-provisioning.ts'
 export { makeTrialStore, TRIAL_JOB_ACTOR, type TrialPolicyRow, type TrialStoreAdapter } from './trial-store.ts'

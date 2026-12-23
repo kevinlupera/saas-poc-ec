@@ -1,0 +1,87 @@
+// Integration test (SA-17): global providers, with their credentials sealed and their changes recorded. Needs the
+// local Postgres (`docker compose up -d`, `pnpm --filter @saas/db db:migrate`, `pnpm --filter @saas/db db:app-role`).
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { after, before, test } from 'node:test'
+import pg from 'pg'
+import { createDb, makeProviderRegistry } from '../src/index.ts'
+
+const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
+const APP_URL = process.env.APP_DATABASE_URL ?? 'postgres://saas_app:saas_app@localhost:5433/saas'
+
+const owner = new pg.Client({ connectionString: OWNER_URL })
+const app = createDb(APP_URL)
+// A stand-in cipher: enough to see that only sealed values reach the table.
+const box = { seal: (plain: string) => `v1.${Buffer.from(plain).toString('base64url')}`, open: (sealed: string) => Buffer.from(sealed.slice(3), 'base64url').toString() }
+const registry = makeProviderRegistry(app, box)
+const run = randomUUID().slice(0, 8)
+const ids: string[] = []
+
+const smtp = (over: Record<string, unknown> = {}) => ({
+  kind: 'smtp',
+  channel: 'email' as const,
+  name: `smtp-${run}`,
+  settings: { host: 'localhost', port: '1025', from: 'a@b.test' },
+  secrets: { user: 'mailer', password: 'super-secret-password' },
+  priority: 9,
+  enabled: false,
+  actorId: 'staff-1',
+  ...over,
+})
+
+before(async () => {
+  await owner.connect()
+})
+
+after(async () => {
+  await owner.query('BEGIN')
+  await owner.query('SET LOCAL session_replication_role = replica')
+  await owner.query('DELETE FROM platform_provider_event WHERE provider_id = ANY($1)', [ids])
+  await owner.query('DELETE FROM platform_provider WHERE id = ANY($1)', [ids])
+  await owner.query('COMMIT')
+  await owner.end()
+  await app.$client.end()
+})
+
+test('credentials are stored sealed, shown as hints, and opened only for sending', async () => {
+  const created = await registry.create(smtp())
+  ids.push(created.id)
+  assert.deepEqual([created.secretHints, created.updatedBy], [{ user: '…', password: '…word' }, 'staff-1'])
+  assert.ok(!JSON.stringify(created).includes('super-secret-password'))
+  const [row] = (await owner.query('SELECT secrets FROM platform_provider WHERE id = $1', [created.id])).rows
+  assert.ok(row.secrets.startsWith('v1.') && !row.secrets.includes('super-secret-password'))
+  assert.deepEqual((await registry.withSecrets(created.id))?.secrets, { user: 'mailer', password: 'super-secret-password' })
+  assert.equal(await registry.withSecrets('nope'), null)
+  // A value in clear never reaches the column.
+  await assert.rejects(owner.query("UPDATE platform_provider SET secrets = '{\"password\":\"x\"}' WHERE id = $1", [created.id]))
+})
+
+test('a change keeps the credentials unless new ones come; a kind change needs them; every change is recorded once', async () => {
+  const created = await registry.create(smtp({ name: `smtp2-${run}` }))
+  ids.push(created.id)
+  const { secrets: _, ...kept } = smtp({ name: `smtp2-${run}`, priority: 8, enabled: true })
+  const changed = await registry.update(created.id, kept)
+  assert.ok(typeof changed === 'object')
+  assert.deepEqual([changed.priority, changed.enabled, changed.secretHints.password], [8, true, '…word'])
+  assert.deepEqual((await registry.withSecrets(created.id))?.secrets.password, 'super-secret-password')
+  // The same again: nothing changes, nothing is recorded.
+  await registry.update(created.id, kept)
+  assert.equal(await registry.update(created.id, { ...kept, kind: 'resend', settings: { from: 'a@b.test' } }), 'kind_changed')
+  assert.equal(await registry.update(randomUUID(), kept), 'not_found')
+  const history = await registry.history(created.id)
+  assert.ok(Array.isArray(history))
+  assert.deepEqual(history.map((h) => h.summary), ['Cambios: prioridad 9 → 8, activado', 'Creado (smtp, prioridad 9, inactivo)'])
+  assert.ok(!JSON.stringify(history).includes('super-secret'))
+  await assert.rejects(owner.query("UPDATE platform_provider_event SET summary = 'x' WHERE provider_id = $1", [created.id]))
+})
+
+test('the enabled providers of a channel, in order, decrypted', async () => {
+  const second = await registry.create(smtp({ name: `b-${run}`, priority: 7, enabled: true }))
+  const first = await registry.create(smtp({ name: `a-${run}`, priority: 6, enabled: true }))
+  const off = await registry.create(smtp({ name: `c-${run}`, priority: 5, enabled: false }))
+  ids.push(second.id, first.id, off.id)
+  const mine = (await registry.enabledWithSecrets('email')).filter((p) => p.name.endsWith(run))
+  assert.deepEqual(mine.map((p) => p.name).slice(0, 2), [`a-${run}`, `b-${run}`])
+  assert.ok(!mine.some((p) => p.name === `c-${run}`))
+  assert.equal(mine[0]!.secrets.password, 'super-secret-password')
+})

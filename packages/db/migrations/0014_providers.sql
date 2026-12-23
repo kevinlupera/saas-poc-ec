@@ -1,0 +1,36 @@
+CREATE TABLE "platform_provider" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"channel" text NOT NULL,
+	"kind" text NOT NULL,
+	"name" text NOT NULL,
+	"settings" jsonb NOT NULL,
+	"secrets" text NOT NULL,
+	"secret_hints" jsonb NOT NULL,
+	"priority" integer NOT NULL,
+	"enabled" boolean NOT NULL,
+	"updated_by" text NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "platform_provider_channel_check" CHECK ("platform_provider"."channel" in ('email', 'whatsapp', 'sms', 'storage')),
+	CONSTRAINT "platform_provider_priority_check" CHECK ("platform_provider"."priority" between 1 and 10),
+	CONSTRAINT "platform_provider_settings_check" CHECK (jsonb_typeof("platform_provider"."settings") = 'object'),
+	CONSTRAINT "platform_provider_secrets_sealed_check" CHECK ("platform_provider"."secrets" ~ '^v1\.')
+);
+--> statement-breakpoint
+CREATE TABLE "platform_provider_event" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"provider_id" uuid NOT NULL,
+	"summary" text NOT NULL,
+	"actor_id" text NOT NULL,
+	"at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+	CONSTRAINT "platform_provider_event_actor_check" CHECK (length("platform_provider_event"."actor_id") > 0)
+);
+--> statement-breakpoint
+ALTER TABLE "platform_provider_event" ADD CONSTRAINT "platform_provider_event_provider_id_platform_provider_id_fk" FOREIGN KEY ("provider_id") REFERENCES "public"."platform_provider"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "platform_provider_channel_idx" ON "platform_provider" USING btree ("channel","priority");--> statement-breakpoint
+CREATE INDEX "platform_provider_event_provider_idx" ON "platform_provider_event" USING btree ("provider_id","at");--> statement-breakpoint
+-- Hand-written. A provider's history is append-only.
+CREATE TRIGGER platform_provider_event_no_update_delete BEFORE UPDATE OR DELETE ON "platform_provider_event"
+  FOR EACH ROW EXECUTE FUNCTION platform_append_only();
+--> statement-breakpoint
+CREATE TRIGGER platform_provider_event_no_truncate BEFORE TRUNCATE ON "platform_provider_event"
+  FOR EACH STATEMENT EXECUTE FUNCTION platform_append_only();

@@ -41,6 +41,7 @@ onMounted(load)
       <TabsTrigger value="modules">Módulos</TabsTrigger>
       <TabsTrigger value="templates">Plantillas</TabsTrigger>
       <TabsTrigger value="messages">Mensajes</TabsTrigger>
+      <TabsTrigger value="providers">Proveedores</TabsTrigger>
       <TabsTrigger v-if="superadmin" value="staff">Equipo</TabsTrigger>
     </TabsList>
     <TabsContent value="tenants"><AdminTenants :can-manage="superadmin" /></TabsContent>
@@ -49,6 +50,7 @@ onMounted(load)
     <TabsContent value="modules"><AdminModules :can-manage="superadmin" /></TabsContent>
     <TabsContent value="templates"><AdminTemplates :can-manage="superadmin" /></TabsContent>
     <TabsContent value="messages"><AdminMessages :can-manage="superadmin" /></TabsContent>
+    <TabsContent value="providers"><AdminProviders :can-manage="superadmin" /></TabsContent>
   </Tabs>
   <AuthMessage v-else error>Esta sección es solo para el equipo interno de la plataforma.</AuthMessage>
 </template>

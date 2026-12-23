@@ -277,6 +277,32 @@ test('wiring: without Resend (local development) the only sender is SMTP', async
   assert.equal(await mailpitCount(s.subject), 1)
 })
 
+test('wiring: enabled global providers (SA-17) replace the mail config, in their order, read at each run', async (t) => {
+  const s = await setup(t)
+  const tried: string[] = []
+  let providers: NotificationSender[] = [
+    { provider: 'primary', send: async () => (tried.push('primary'), Promise.reject(new Error('down'))) },
+    { provider: 'fallback', send: async () => void tried.push('fallback') },
+  ]
+  const { process } = createNotifications(app, {
+    mail: { kind: 'resend', apiKey: 're_test', from: 'Citas <no-reply@example.com>' },
+    emailProviders: async () => providers,
+    retry: policy,
+    leaseMs: LEASE,
+    now: () => T0,
+  })
+  await process()
+  assert.deepEqual(tried, ['primary', 'fallback'])
+  assert.deepEqual(await s.row(), { status: 'sent', attempts: 1 })
+  assert.equal(s.resend.sent.length, 0)
+  assert.deepEqual((await s.log()).map((d) => [d.provider, d.outcome]), [['primary', 'failed'], ['fallback', 'sent']])
+  // None enabled any more: the next run uses the mail config again.
+  providers = []
+  await queue.enqueue(s.tenantId, { idempotencyKey: 'appt-1:after', channel: 'email', to: 'ana@example.com', subject: `${s.subject} after`, text: 'x', html: '<p>x</p>', notBefore: T0 })
+  await process()
+  assert.equal(s.resend.sent.length, 1)
+})
+
 test('D10: overlapping runs and batches that outlive their lease send every message once', async (t) => {
   const s = await setup(t)
   const subjects = [s.subject]

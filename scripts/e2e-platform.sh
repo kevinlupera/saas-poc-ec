@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02), suspension (SA-03),
-# modules (SA-14), templates (SA-13), default messages (SA-15), trials (SA-08), assisted business creation (SA-05).
+# modules (SA-14), templates (SA-13), default messages (SA-15), trials (SA-08), assisted business creation (SA-05), global providers (SA-17).
 # Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
 # There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
 # owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
@@ -258,5 +258,33 @@ R=$(call POST /api/platform/tenants "$SA" "$UNVERIFIED"); expect "business: an u
 EXISTING=$(biz "Consultorio $S" "biz3-$S" "OWNER$S@t.co" consultorio "$PLAN" 1)
 R=$(call POST /api/platform/tenants "$SA" "$EXISTING"); expect "business: an existing account becomes owner" "201 True" "$(echo "$R" | code) $(echo "$R" | field "d['ownerHasPassword']")"
 R=$(call GET "/api/platform/tenants/$(echo "$R" | field "d['tenantId']")" "$SUP"); expect "business: started on trial" "trial True owner$S@t.co" "$(echo "$R" | field "d['status']") $(echo "$R" | field "d['trial']['used']") $(echo "$R" | field "d['staff'][0]['email']")"
+
+# SA-17: global providers, credentials sealed, and a real test send (SMTP to Mailpit). Left disabled: no queue uses them.
+MAILPIT_PROVIDER="{\"kind\":\"smtp\",\"name\":\"Mailpit $S\",\"settings\":{\"host\":\"localhost\",\"port\":\"1025\",\"from\":\"pruebas@citas.test\"},\"secrets\":{},\"priority\":9,\"enabled\":false}"
+R=$(call POST /api/platform/providers "$SUP" "$MAILPIT_PROVIDER"); expect "providers: soporte cannot add one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST /api/platform/providers "$SA" "$MAILPIT_PROVIDER"); expect "providers: superadmin adds SMTP" "201 email" "$(echo "$R" | code) $(echo "$R" | field "d['channel']")"
+SMTP_ID=$(echo "$R" | field "d['id']")
+TEST_TO="{\"to\":\"provider$S@t.co\"}"
+R=$(call POST "/api/platform/providers/$SMTP_ID/test" "$SA" "$TEST_TO"); expect "providers: the test send goes through" "200 True" "$(echo "$R" | code) $(echo "$R" | field "d['ok']")"
+expect "providers: and arrives" 1 "$(mail_count_subject "provider$S@t.co" "Prueba de CitasSaaS")"
+R=$(call POST "/api/platform/providers/$SMTP_ID/test" "$SUP" "$TEST_TO"); expect "providers: soporte cannot test" 403 "$(echo "$R" | code)"
+SECRET="e2e-secret-$S-password"
+WITH_SECRET="{\"kind\":\"smtp\",\"name\":\"Auth $S\",\"settings\":{\"host\":\"localhost\",\"port\":\"1025\",\"from\":\"a@b.test\"},\"secrets\":{\"user\":\"mailer\",\"password\":\"$SECRET\"},\"priority\":9,\"enabled\":false}"
+R=$(call POST /api/platform/providers "$SA" "$WITH_SECRET"); expect "providers: credentials come back as a hint only" "201 …word False" "$(echo "$R" | code) $(echo "$R" | field "d['secretHints']['password']") $(echo "$R" | sed '$d' | python3 -c "import sys;print('$SECRET' in sys.stdin.read())")"
+AUTH_ID=$(echo "$R" | field "d['id']")
+expect "providers: stored sealed, never in clear" "0 1" "$($PSQL -c "SELECT count(*) FROM platform_provider WHERE secrets LIKE '%$SECRET%'") $($PSQL -c "SELECT count(*) FROM platform_provider WHERE id = '$AUTH_ID' AND secrets LIKE 'v1.%'")"
+R=$(call GET /api/platform/providers "$SUP"); expect "providers: soporte lists them, no credential in the answer" "200 False" "$(echo "$R" | code) $(echo "$R" | sed '$d' | python3 -c "import sys;print('$SECRET' in sys.stdin.read())")"
+KEEP="{\"kind\":\"smtp\",\"name\":\"Auth $S\",\"settings\":{\"host\":\"localhost\",\"port\":\"1025\",\"from\":\"a@b.test\"},\"priority\":8,\"enabled\":false}"
+R=$(call PUT "/api/platform/providers/$AUTH_ID" "$SA" "$KEEP"); expect "providers: a change without credentials keeps them" "200 8 …word" "$(echo "$R" | code) $(echo "$R" | field "d['priority']") $(echo "$R" | field "d['secretHints']['password']")"
+R=$(call GET "/api/platform/providers/$AUTH_ID/history" "$SUP"); expect "providers: every change recorded" "200 2 sa$S@t.co" "$(echo "$R" | code) $(echo "$R" | field "len(d)") $(echo "$R" | field "d[0]['actor']")"
+SMS="{\"kind\":\"twilio\",\"name\":\"SMS $S\",\"settings\":{\"accountSid\":\"AC123\",\"from\":\"+15005550006\"},\"secrets\":{\"authToken\":\"token-$S\"},\"priority\":9,\"enabled\":false}"
+SMS_ID=$(call POST /api/platform/providers "$SA" "$SMS" | field "d['id']")
+LOCAL_NUMBER='{"to":"0991234567"}'
+R=$(call POST "/api/platform/providers/$SMS_ID/test" "$SA" "$LOCAL_NUMBER"); expect "providers: an SMS test needs an international number" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'international' in d['message']")"
+S3="{\"kind\":\"s3\",\"name\":\"S3 $S\",\"settings\":{\"bucket\":\"b\",\"region\":\"us-east-1\"},\"secrets\":{\"accessKeyId\":\"AK\",\"secretAccessKey\":\"SK\"},\"priority\":9,\"enabled\":false}"
+S3_ID=$(call POST /api/platform/providers "$SA" "$S3" | field "d['id']")
+R=$(call POST "/api/platform/providers/$S3_ID/test" "$SA" "$TEST_TO"); expect "providers: storage has no test send yet" "409 not_testable" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+BAD="{\"kind\":\"resend\",\"name\":\"R\",\"settings\":{},\"secrets\":{\"apiKey\":\"re_x\"},\"priority\":1,\"enabled\":false}"
+R=$(call POST /api/platform/providers "$SA" "$BAD"); expect "providers: a missing field is named" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'settings.from' in d['message']")"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

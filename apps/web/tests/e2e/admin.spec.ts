@@ -697,3 +697,50 @@ test('superadmin emails the owner again from the detail', async ({ page }) => {
   await page.getByRole('button', { name: 'Enviar de nuevo el email al dueño' }).click()
   await expect(page.getByText('Enviamos a ana@example.test un nuevo enlace para crear su contraseña', { exact: false })).toBeVisible()
 })
+
+// SA-17: global providers.
+const provider = { id: 'p1', kind: 'smtp', channel: 'email', name: 'Mailpit', settings: { host: 'localhost', port: '1025', from: 'a@b.test' }, secretHints: { password: '…word' }, priority: 1, enabled: true, updatedAt: '2026-12-01T00:00:00.000Z', updatedBy: 'staff@example.test' }
+
+test('soporte sees the providers with hints of their credentials, and no buttons', async ({ page }) => {
+  await me(page, { kind: 'user', id: 'sup', platformRole: 'soporte' })
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/providers', route => json(route, [provider]))
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Proveedores' }).click()
+  await expect(page.getByRole('heading', { name: /Mailpit/ })).toBeVisible()
+  await expect(page.getByText('guardado …word')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Agregar proveedor' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Enviar prueba' })).toHaveCount(0)
+})
+
+test('superadmin adds a provider with its credentials, then tests one', async ({ page }) => {
+  let body: unknown
+  let testBody: unknown
+  await me(page, { kind: 'user', id: user.id, platformRole: 'superadmin' })
+  await page.route('http://localhost:3001/api/auth/admin/list-users**', route => json(route, { users: [], total: 0 }))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/providers', route => {
+    if (route.request().method() !== 'POST') return json(route, [provider])
+    body = route.request().postDataJSON()
+    return json(route, provider, 201)
+  })
+  await page.route('http://localhost:3001/api/platform/providers/p1/test', route => {
+    testBody = route.request().postDataJSON()
+    return json(route, { ok: false, error: 'Twilio rejected the message: HTTP 401' })
+  })
+  await page.goto('/admin')
+  await page.getByRole('tab', { name: 'Proveedores' }).click()
+  await page.getByRole('button', { name: 'Agregar proveedor' }).click()
+  await page.getByLabel('Tipo').selectOption('resend')
+  await page.getByLabel('Nombre').fill('Resend producción')
+  await page.getByLabel('Remitente').fill('no-reply@citas.test')
+  await page.getByLabel('API key').fill('re_live_1234567890')
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Proveedor agregado. Pruébalo antes de activarlo.')).toBeVisible()
+  expect(body).toEqual({ kind: 'resend', name: 'Resend producción', settings: { from: 'no-reply@citas.test' }, priority: 1, enabled: false, secrets: { apiKey: 're_live_1234567890' } })
+  await page.getByRole('button', { name: 'Enviar prueba' }).click()
+  await page.getByLabel('Email de destino').fill('ana@example.test')
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click()
+  await expect(page.getByText('Mailpit no aceptó la prueba: Twilio rejected the message: HTTP 401.')).toBeVisible()
+  expect(testBody).toEqual({ to: 'ana@example.test' })
+})
