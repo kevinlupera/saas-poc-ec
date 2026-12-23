@@ -85,3 +85,12 @@ export function moduleSourceLabel(m: { source: string; override: { enabled: bool
   }
   return labels[m.source] ?? m.source
 }
+
+/**
+ * SA-05: what to do about an owner's email the mail service did not confirm. Sending again is harmless for an owner
+ * with a password (a note to sign in); for one without, a new link voids the one that may still arrive.
+ */
+export const ownerEmailUncertainAdvice = (ownerHasPassword: boolean) =>
+  ownerHasPassword
+    ? 'Si no le llega, envíalo de nuevo: solo le indica cómo iniciar sesión.'
+    : 'Pregúntale antes de enviarlo de nuevo, porque un email nuevo anula el enlace anterior.'

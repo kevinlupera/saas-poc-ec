@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PlanView, TemplateView } from '@saas/shared'
-import { usePlatformAction } from '../../utils/platform'
+import { ownerEmailUncertainAdvice as uncertainAdvice, usePlatformAction } from '../../utils/platform'
 
 // SA-05: a superadmin creates a business for a customer they sold to: its template (business type), its plan (or that
 // plan as its trial) and its owner, who gets an email to set a password. The API checks every field again.
@@ -61,7 +61,7 @@ async function submit() {
       created.email === 'failed'
         ? `Creaste ${name}, pero no pudimos enviar el email a ${created.ownerEmail}. Envíalo de nuevo con "Enviar de nuevo el email al dueño".`
         : created.email === 'uncertain'
-          ? `Creaste ${name}, pero el servicio de correo no confirmó el email a ${created.ownerEmail}: puede llegar igual. Pregúntale antes de enviarlo de nuevo, porque un email nuevo anula el enlace anterior.`
+          ? `Creaste ${name}, pero el servicio de correo no confirmó el email a ${created.ownerEmail}: puede llegar igual. ${uncertainAdvice(created.ownerHasPassword)}`
           : created.ownerHasPassword
             ? `Creaste ${name}. ${created.ownerEmail} ya tenía cuenta: le enviamos un email para que inicie sesión.`
             : `Creaste ${name}. Enviamos a ${created.ownerEmail} un enlace para crear su contraseña (vence en 7 días).`

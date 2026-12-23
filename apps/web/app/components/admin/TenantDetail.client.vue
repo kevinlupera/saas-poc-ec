@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PlanView, TenantDetailView } from '@saas/shared'
 import { LoaderCircle } from 'lucide-vue-next'
-import { limitText, memberRoleLabel, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
+import { limitText, memberRoleLabel, ownerEmailUncertainAdvice, TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 
 // SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route) and
 // suspend or reactivate it (SA-03), and start its one trial (SA-08); the API enforces the same rule.
@@ -45,13 +45,13 @@ async function resendInvitation() {
   error.value = ''
   statusAction.error.value = ''
   trialAction.error.value = ''
-  // A note from the creation about this email is outdated now.
-  emit('invited')
   await inviteAction.run(async () => {
     const sent = await $api(`/api/platform/tenants/${props.tenantId}/owner-invitation`, { method: 'POST' })
+    // A note from the creation about the first email is outdated once this one has an answer.
+    emit('invited')
     if (sent.email === 'failed') return void (inviteAction.error.value = `No pudimos enviar el email a ${sent.ownerEmail}. Inténtalo de nuevo en un momento.`)
     if (sent.email === 'uncertain')
-      return void (inviteAction.error.value = `El servicio de correo no confirmó el email a ${sent.ownerEmail}: puede llegar igual. Pregúntale antes de enviarlo de nuevo, porque un email nuevo anula el enlace anterior.`)
+      return void (inviteAction.error.value = `El servicio de correo no confirmó el email a ${sent.ownerEmail}: puede llegar igual. ${ownerEmailUncertainAdvice(sent.ownerHasPassword)}`)
     notice.value = sent.ownerHasPassword
       ? `Enviamos a ${sent.ownerEmail} un email para iniciar sesión: ya tiene contraseña.`
       : `Enviamos a ${sent.ownerEmail} un nuevo enlace para crear su contraseña (vence en 7 días).`

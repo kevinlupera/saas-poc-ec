@@ -714,7 +714,7 @@ test('an owner email that could not be sent is said, on create and on sending it
   await expect(createdNote).toHaveCount(0)
   await expect(page.getByText('No pudimos enviar el email a ana@example.test. Inténtalo de nuevo en un momento.')).toBeVisible()
   await resend.click()
-  await expect(page.getByText('El servicio de correo no confirmó el email a ana@example.test', { exact: false })).toBeVisible()
+  await expect(page.getByText('El servicio de correo no confirmó el email a ana@example.test', { exact: false })).toContainText('un email nuevo anula el enlace anterior')
   await resend.click()
   await expect(page.getByText('Enviamos a ana@example.test un nuevo enlace para crear su contraseña', { exact: false })).toBeVisible()
 })
