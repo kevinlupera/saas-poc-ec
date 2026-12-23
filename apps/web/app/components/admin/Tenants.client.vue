@@ -8,12 +8,14 @@ import { TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 const props = defineProps<{ canManage: boolean }>()
 const selected = ref<string | null>(null)
 
-// Back from the detail: focus returns to the tenant that was opened.
+// Back from the detail: focus returns to the tenant that was opened, or to the search field when a refresh after a
+// change dropped it from the filtered list.
 async function close() {
   const id = selected.value
   selected.value = null
   await nextTick()
-  document.querySelector<HTMLButtonElement>(`[data-tenant-id="${CSS.escape(id ?? '')}"]`)?.focus()
+  const row = document.querySelector<HTMLButtonElement>(`[data-tenant-id="${CSS.escape(id ?? '')}"]`)
+  ;(row ?? document.getElementById('tenants-query'))?.focus()
 }
 const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction()
