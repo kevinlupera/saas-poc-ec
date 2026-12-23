@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Platform (super admin) features over HTTP, SA-07 onward: plans and their versions, tenant plans, plan limits.
+# Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01).
 # Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
 # There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
 # owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
@@ -21,7 +21,7 @@ expect "soporte session" soporte "$(call GET /api/me "$SUP" | field "d.get('plat
 NO2FA=$(verified_signup "no2fa$S@t.co"); pnpm --silent --filter @saas/db db:superadmin "no2fa$S@t.co" > /dev/null
 NO2FA=$(staff_post sign-in/email "{\"email\":\"no2fa$S@t.co\",\"password\":\"$STAFF_PW\"}" | cookies)
 OWNER=$(verified_signup "owner$S@t.co")
-ORG=$(curl -s -m 30 -X POST "$B/api/auth/organization/create" -H "$J" -H "$O" -H "cookie: $OWNER" -d "{\"name\":\"platform\",\"slug\":\"platform$S\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+ORG=$(curl -s -m 30 -X POST "$B/api/auth/organization/create" -H "$J" -H "$O" -H "cookie: $OWNER" -d "{\"name\":\"platform\",\"slug\":\"p$S-platform\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
 curl -s -m 30 -o /dev/null -X POST "$B/api/auth/organization/set-active" -H "$J" -H "$O" -H "cookie: $OWNER" -d "{\"organizationId\":\"$ORG\"}"
 
 # --- SA-07: plans ---
@@ -75,5 +75,17 @@ R=$(book 16); expect "versions: still over the old limit" "402 plan_limit_reache
 R=$(call POST /api/platform/plans/00000000-0000-4000-8000-000000000000/migrations "$SA" '{"reason":"r"}'); expect "versions: unknown plan" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 R=$(call POST "/api/platform/plans/$PLAN/migrations" "$SA" '{"reason":"price change"}'); expect "versions: migrate subscribers" "1 2" "$(echo "$R" | field "d['migrated']") $(echo "$R" | field "d['version']")"
 R=$(book 16); expect "versions: new limit applies after the migration" 201 "$(echo "$R" | code)"
+
+# --- SA-01: tenant list ---
+R=$(call GET "/api/platform/tenants?query=p$S-platform" "$SUP"); expect "tenants: soporte searches by slug" "200 1" "$(echo "$R" | code) $(echo "$R" | field "d['total']")"
+expect "tenants: shows the plan" "e2e-$S 2" "$(echo "$R" | field "d['items'][0]['plan']['code']") $(echo "$R" | field "d['items'][0]['plan']['version']")"
+expect "tenants: shows the owner" "owner$S@t.co" "$(echo "$R" | field "d['items'][0]['ownerEmail']")"
+R=$(call GET "/api/platform/tenants?query=OWNER$S@T.CO" "$SUP"); expect "tenants: search by owner email, any case" 1 "$(echo "$R" | field "d['total']")"
+R=$(call GET "/api/platform/tenants?plan=$PLAN&status=active" "$SA"); expect "tenants: plan and status filters" True "$(echo "$R" | field "any(t['id'] == '$ORG' for t in d['items'])")"
+R=$(call GET "/api/platform/tenants?query=p$S-platform&status=trial" "$SA"); expect "tenants: another status excludes it" 0 "$(echo "$R" | field "d['total']")"
+R=$(call GET "/api/platform/tenants?status=moroso" "$SA"); expect "tenants: unknown status" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'status' in d['message']")"
+R=$(call GET "/api/platform/tenants?pageSize=101" "$SA"); expect "tenants: page size over 100" 400 "$(echo "$R" | code)"
+R=$(call GET /api/platform/tenants "$OWNER"); expect "tenants: tenant owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call GET /api/platform/tenants); expect "tenants: no session" "401 Unauthorized" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }

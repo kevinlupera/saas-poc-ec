@@ -10,6 +10,7 @@ import {
   type PlanTerms,
   type PlanUseCases,
   type Principal,
+  type TenantUseCases,
   type SlotTakenError,
   type SlotUnavailableError,
 } from '@saas/core'
@@ -24,6 +25,7 @@ import type {
   PlanTermsInput,
   PlanView,
   PublishPlanVersionRequest,
+  TenantPageView,
 } from '@saas/shared'
 
 export const health = (): HealthResponse => ({ status: 'ok', service: 'saas-api' })
@@ -105,4 +107,10 @@ export const migratePlanSubscribers = (plans: PlanUseCases, principal: Principal
 export async function assignTenantPlan(plans: PlanUseCases, principal: Principal, tenantId: string, body: AssignPlanRequest) {
   await plans.assignPlan(principal, tenantId, body)
   return { tenantId, planId: body.planId }
+}
+
+/** GET /api/platform/tenants: one page of tenants with plan, status, vertical and owner (SA-01). Any staff member. */
+export async function listTenants(tenants: TenantUseCases, principal: Principal, query: Record<string, unknown>): Promise<TenantPageView> {
+  const page = await tenants.list(principal, query)
+  return { ...page, items: page.items.map((t) => ({ ...t, createdAt: t.createdAt.toISOString() })) }
 }

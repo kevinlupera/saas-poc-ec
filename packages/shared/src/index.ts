@@ -3,3 +3,4 @@
 export * from './health.ts'
 export * from './booking.ts'
 export * from './plans.ts'
+export * from './tenants.ts'

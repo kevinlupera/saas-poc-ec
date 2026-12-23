@@ -48,3 +48,4 @@ export {
 export { makeAppointmentRepository, type AppointmentRepositoryAdapter, type AppointmentStatusChangeRow } from './appointment-repository.ts'
 export { createNotificationQueue, createTenantDirectory } from './notification-queue.ts'
 export { makePlanCatalog, type PlanCatalogAdapter, type PlanRow, type PlanTermsRow } from './plan-catalog.ts'
+export { makeTenantAdmin, type TenantAdminAdapter, type TenantListFilterRow, type TenantSummaryRow } from './tenant-admin.ts'

@@ -22,5 +22,9 @@
   {
     "route": "PUT /api/platform/tenants/{tenantId}/plan",
     "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
+  },
+  {
+    "route": "GET /api/platform/tenants",
+    "reason": "Platform staff route: needs a session with a verified second factor, and agent principals never carry a platform role (mcpPrincipal), so a tool could only answer Forbidden. Expose it to agents only with a staff-agent design."
   }
 ]

@@ -78,10 +78,33 @@ export const tenantSubscription = pgTable(
     planVersionId: uuid('plan_version_id')
       .notNull()
       .references(() => planVersion.id),
+    /** Mirrors SUBSCRIPTION_STATUSES in @saas/core: trial, active, or past_due (moroso). */
+    status: text('status').$type<'trial' | 'active' | 'past_due'>().notNull().default('active'),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('tenant_subscription_plan_version_idx').on(t.planVersionId)],
+  (t) => [
+    index('tenant_subscription_plan_version_idx').on(t.planVersionId),
+    check('tenant_subscription_status_check', sql`${t.status} in ('trial', 'active', 'past_due')`),
+  ],
+)
+
+/**
+ * The platform's record of a tenant (SA-01): business type and suspension. No row means defaults (no business type,
+ * not suspended). Suspension (SA-03) keeps every business row: only access changes.
+ */
+export const tenantAccount = pgTable(
+  'tenant_account',
+  {
+    organizationId: text('organization_id')
+      .primaryKey()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    /** Business type key (e.g. `barberia`), set at sign-up or by staff. */
+    vertical: text('vertical'),
+    suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('tenant_account_vertical_idx').on(t.vertical), check('tenant_account_vertical_check', sql`${t.vertical} ~ '^[a-z0-9][a-z0-9-]{1,39}$'`)],
 )
 
 /** History of a tenant's subscription: who moved it to which plan version, when and why. Append-only (trigger). */
