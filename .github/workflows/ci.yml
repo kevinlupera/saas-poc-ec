@@ -68,6 +68,10 @@ jobs:
       - run: pnpm e2e:booking
         env:
           PSQL: psql postgres://saas:saas@localhost:5433/saas -v ON_ERROR_STOP=1 -qtA
+      # Seeds a professional as the owner, like e2e:booking.
+      - run: pnpm e2e:onboarding
+        env:
+          PSQL: psql postgres://saas:saas@localhost:5433/saas -v ON_ERROR_STOP=1 -qtA
       # Platform staff with TOTP (db:superadmin as the owner) and a catalog seeded as the owner, like e2e:booking.
       - run: pnpm e2e:platform
         env:

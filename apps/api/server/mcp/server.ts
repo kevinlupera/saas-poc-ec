@@ -1,10 +1,28 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker'
-import { ForbiddenError, UnauthenticatedError, type BookAppointment, type ModuleUseCases, type Principal } from '@saas/core'
+import {
+  AlreadyOwnerError,
+  BusinessSlugTakenError,
+  ForbiddenError,
+  InvalidBusinessError,
+  TemplateLockedError,
+  TemplateNotFoundError,
+  TenantNotFoundError,
+  TenantSuspendedError,
+  UnauthenticatedError,
+  type BookAppointment,
+  type ModuleUseCases,
+  type OnboardingUseCases,
+  type Principal,
+} from '@saas/core'
 import * as apiStatus from './tools/api-status.ts'
 import * as bookAppointment from './tools/book-appointment.ts'
+import * as businessProfile from './tools/business-profile.ts'
+import * as businessTypes from './tools/business-types.ts'
+import * as changeBusinessTemplate from './tools/change-business-template.ts'
 import * as me from './tools/me.ts'
+import * as registerBusiness from './tools/register-business.ts'
 import * as tenantMe from './tools/tenant-me.ts'
 import * as tenantModules from './tools/tenant-modules.ts'
 
@@ -20,6 +38,8 @@ export interface ToolContext {
   bookAppointment: BookAppointment
   /** SA-14 module use cases from the composition root (a fake in tests). */
   modules: Pick<ModuleUseCases, 'enabledKeys'>
+  /** NA-01 onboarding use cases from the composition root (a fake in tests). */
+  onboarding: OnboardingUseCases
 }
 
 /** Successful result: the value as text and as structured content. */
@@ -45,6 +65,15 @@ export async function guarded(run: () => Promise<CallToolResult>): Promise<CallT
   }
 }
 
+/** The onboarding refusals (NA-01) an agent can act on, as the HTTP body would say them; anything else goes on to `guarded`. */
+export function onboardingRefusal(e: unknown): CallToolResult {
+  const refusal = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] })
+  if (e instanceof InvalidBusinessError) return refusal(e.message)
+  if (e instanceof TemplateNotFoundError || e instanceof TenantNotFoundError) return refusal('Not found')
+  if (e instanceof BusinessSlugTakenError || e instanceof AlreadyOwnerError || e instanceof TemplateLockedError || e instanceof TenantSuspendedError) return refusal(JSON.stringify({ code: e.code, message: e.message }))
+  throw e
+}
+
 /** One MCP server per request (stateless transport). Every tool in ./tools is registered here. */
 export function createMcpServer(ctx: ToolContext) {
   // Portable, `eval`-free JSON Schema validator.
@@ -54,5 +83,9 @@ export function createMcpServer(ctx: ToolContext) {
   tenantMe.register(server, ctx)
   tenantModules.register(server, ctx)
   bookAppointment.register(server, ctx)
+  businessTypes.register(server, ctx)
+  registerBusiness.register(server, ctx)
+  businessProfile.register(server, ctx)
+  changeBusinessTemplate.register(server, ctx)
   return server
 }

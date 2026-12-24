@@ -7,6 +7,7 @@ import {
   type BookAppointment,
   type DefaultMessageUseCases,
   type BusinessUseCases,
+  type OnboardingUseCases,
   type Provider,
   type ProviderUseCases,
   type StoredTrialPolicy,
@@ -32,6 +33,10 @@ import {
 } from '@saas/core'
 import type {
   AssignPlanRequest,
+  BusinessProfileView,
+  BusinessTypeView,
+  ChangeTemplateRequest,
+  RegisterBusinessRequest,
   BookAppointmentRequest,
   BookedAppointment,
   BookingConflict,
@@ -295,6 +300,16 @@ export const createBusiness = (businesses: BusinessUseCases, principal: Principa
 
 export const resendOwnerInvitation = (businesses: BusinessUseCases, principal: Principal, tenantId: string): Promise<OwnerInvitationView> =>
   businesses.resendInvitation(principal, tenantId)
+
+// NA-01: owners register their business and choose its type.
+export const businessTypes = async (onboarding: Pick<OnboardingUseCases, 'types'>, principal: Principal): Promise<{ types: BusinessTypeView[] }> => ({ types: await onboarding.types(principal) })
+
+export const registerBusiness = (onboarding: Pick<OnboardingUseCases, 'register'>, principal: Principal, body: RegisterBusinessRequest): Promise<{ tenantId: string }> => onboarding.register(principal, body)
+
+export const businessProfile = (onboarding: Pick<OnboardingUseCases, 'profile'>, principal: Principal, tenantId: string): Promise<BusinessProfileView> => onboarding.profile(principal, tenantId)
+
+export const changeBusinessTemplate = (onboarding: Pick<OnboardingUseCases, 'changeTemplate'>, principal: Principal, tenantId: string, body: ChangeTemplateRequest): Promise<BusinessProfileView> =>
+  onboarding.changeTemplate(principal, tenantId, body)
 
 // SA-17: global providers. Never a secret: hints only.
 const providerView = (p: Provider): ProviderView => ({ ...p, updatedAt: p.updatedAt.toISOString() })

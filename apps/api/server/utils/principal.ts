@@ -26,6 +26,8 @@ import {
   BusinessSlugTakenError,
   OwnerNotFoundError,
   OwnerUnverifiedError,
+  AlreadyOwnerError,
+  TemplateLockedError,
   InvalidProviderError,
   ProviderNotFoundError,
   ProviderNotTestableError,
@@ -63,7 +65,7 @@ function toHttp(e: unknown): never {
   if (e instanceof ProviderNotTestableError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof PaymentReferenceTakenError || e instanceof PaymentAlreadyVoidedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof OwnerUnverifiedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
-  if (e instanceof BusinessSlugTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
+  if (e instanceof BusinessSlugTakenError || e instanceof AlreadyOwnerError || e instanceof TemplateLockedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof OwnerNotFoundError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: 'no_owner' } })
   // A suspended business is 409 here, not 423: staff are not the tenant writing, the trial is refused for its state.
   if (e instanceof TrialNotAllowedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
