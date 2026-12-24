@@ -37,6 +37,22 @@ export class OwnerUnverifiedError extends Error {
     super('The owner email has an account that was never verified')
   }
 }
+/** Whoever registers a business already owns one (NA-01): self-registration gives one business per account. */
+export class AlreadyOwnerError extends Error {
+  override readonly name = 'AlreadyOwnerError'
+  readonly code = 'already_owner' as const
+  constructor() {
+    super('This account already owns a business')
+  }
+}
+/** The business type can only change before the first booking (NA-01). */
+export class TemplateLockedError extends Error {
+  override readonly name = 'TemplateLockedError'
+  readonly code = 'has_appointments' as const
+  constructor() {
+    super('The business already has appointments: its type can no longer change')
+  }
+}
 /** The business has no owner to invite. */
 export class OwnerNotFoundError extends Error {
   override readonly name = 'OwnerNotFoundError'
@@ -54,19 +70,28 @@ const text = (value: unknown, field: string, max: number) => {
   return v
 }
 
-/** Checks and normalizes a new business (slug and email lowercased). Throws `InvalidBusinessError`. */
-export function validateNewBusiness(input: Record<string, unknown>): NewBusiness {
+/** What an owner gives to register their own business (NA-01). */
+export type BusinessRegistration = Pick<NewBusiness, 'name' | 'slug' | 'templateKey'>
+
+export const validateTemplateKey = (value: unknown) => text(value, 'templateKey', 40)
+
+/** Checks and normalizes a registration (slug lowercased). Throws `InvalidBusinessError`. */
+export function validateRegistration(input: Record<string, unknown>): BusinessRegistration {
   const slug = typeof input.slug === 'string' ? input.slug.trim().toLowerCase() : ''
   if (!SLUG.test(slug)) throw new InvalidBusinessError('slug must have 3 to 50 lowercase letters, digits or hyphens, not starting or ending with a hyphen')
+  return { name: text(input.name, 'name', 100), slug, templateKey: validateTemplateKey(input.templateKey) }
+}
+
+/** Checks and normalizes a new business (slug and email lowercased). Throws `InvalidBusinessError`. */
+export function validateNewBusiness(input: Record<string, unknown>): NewBusiness {
+  const registration = validateRegistration(input)
   const ownerEmail = typeof input.ownerEmail === 'string' ? input.ownerEmail.trim().toLowerCase() : ''
   if (ownerEmail.length > 254 || !EMAIL.test(ownerEmail)) throw new InvalidBusinessError('ownerEmail must be an email address')
   if (input.trial !== undefined && typeof input.trial !== 'boolean') throw new InvalidBusinessError('trial must be true or false')
   return {
-    name: text(input.name, 'name', 100),
-    slug,
+    ...registration,
     ownerEmail,
     ownerName: text(input.ownerName, 'ownerName', 100),
-    templateKey: text(input.templateKey, 'templateKey', 40),
     planId: text(input.planId, 'planId', 64),
     trial: input.trial === true,
     reason: text(input.reason, 'reason', MAX_REASON),

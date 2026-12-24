@@ -77,15 +77,18 @@ test('a business: its owner (a new verified account), type, template version, pl
   const services = await q('SELECT name, duration_min FROM service WHERE tenant_id = $1 ORDER BY name')
   assert.deepEqual(services, content.services.map((s: { name: string; durationMin: number }) => ({ name: s.name, duration_min: s.durationMin })).sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)))
   assert.ok(services.length > 0)
+  assert.deepEqual(await q('SELECT terminology, fields, policies FROM business_profile WHERE tenant_id = $1'), [{ terminology: content.terminology, fields: content.fields, policies: content.policies }])
 })
 
 test('a taken slug, an unknown plan or template: nothing is created', async () => {
-  const before = (await owner.query('SELECT count(*)::int AS n FROM "user"')).rows[0].n
+  // Only this run's users: other test files add theirs at the same time.
+  const users = async () => (await owner.query('SELECT count(*)::int AS n FROM "user" WHERE email LIKE $1', [`%-${run}@example.test`])).rows[0].n
+  const before = await users()
   assert.equal(await businesses.create(input({ ownerEmail: `other-${run}@example.test` })), 'slug_taken')
   assert.equal(await businesses.create(input({ slug: `biz2-${run}`, planId: randomUUID() })), 'plan_not_found')
   assert.equal(await businesses.create(input({ slug: `biz2-${run}`, planId: 'nope' })), 'plan_not_found')
   assert.equal(await businesses.create(input({ slug: `biz2-${run}`, templateKey: 'nope' })), 'template_not_found')
-  assert.equal((await owner.query('SELECT count(*)::int AS n FROM "user"')).rows[0].n, before)
+  assert.equal(await users(), before)
 })
 
 test('an existing account, matched without case, becomes the owner; its password is seen; a trial starts', async () => {

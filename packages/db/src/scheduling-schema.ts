@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, foreignKey, integer, pgTable, smallint, text, time, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import { check, foreignKey, integer, jsonb, pgTable, smallint, text, time, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
 import { user } from './auth-schema.ts'
 
 // Business tables (tenant-isolated with `tenantRlsSql` in their migration). Instants are `timestamptz`
@@ -101,5 +101,23 @@ export const service = pgTable(
     check('service_name_check', sql`length(btrim(${t.name})) > 0`),
     check('service_duration_check', sql`${t.durationMin} > 0`),
     check('service_buffers_check', sql`${t.bufferBeforeMin} >= 0 and ${t.bufferAfterMin} >= 0`),
+  ],
+)
+
+/**
+ * A business's own configuration (NA-01): copied from its template's version when it is created or changes type, then
+ * the business's (a new template version never changes it). Shapes are `TemplateContent`'s in @saas/core, checked there.
+ */
+export const businessProfile = pgTable(
+  'business_profile',
+  {
+    tenantId: text('tenant_id').primaryKey(),
+    terminology: jsonb('terminology').notNull(),
+    fields: jsonb('fields').notNull(),
+    policies: jsonb('policies').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('business_profile_shape_check', sql`jsonb_typeof(${t.terminology}) = 'object' and jsonb_typeof(${t.fields}) = 'array' and jsonb_typeof(${t.policies}) = 'object'`),
   ],
 )

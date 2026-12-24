@@ -51,6 +51,7 @@ export { makeProviderRegistry, type ProviderInputRow, type ProviderRegistryAdapt
 export { makeSubscriptionPayments, type NewPaymentRow, type StoredPaymentRow, type SubscriptionPaymentsAdapter } from './subscription-payments.ts'
 export { revokePasswordResetTokens } from './verification.ts'
 export { makeBusinessProvisioning, type BusinessOwnerRow, type BusinessProvisioningAdapter, type NewBusinessRow } from './business-provisioning.ts'
+export { makeBusinessOnboarding, type BusinessOnboardingAdapter, type BusinessProfileRow, type PreloadedContent } from './business-onboarding.ts'
 export { makeTrialStore, TRIAL_JOB_ACTOR, type TrialPolicyRow, type TrialStoreAdapter } from './trial-store.ts'
 export { makeDefaultMessages, type DefaultMessageRow, type DefaultMessagesAdapter } from './default-messages.ts'
 export { makeTemplateCatalog, type TemplateCatalogAdapter, type TemplateContentRow, type TemplateDetailRow, type TemplateRow } from './template-catalog.ts'
