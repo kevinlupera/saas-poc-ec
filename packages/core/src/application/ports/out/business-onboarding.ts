@@ -32,10 +32,11 @@ export interface BusinessOnboarding {
   types(): Promise<BusinessType[]>
   /**
    * One transaction: the organization with `userId` as its owner, its configuration copied from the template's current
-   * version, and the free plan (no plan would mean no limits). It becomes the active business of the user's sessions
-   * that have none. One per user, also under simultaneous requests (`'already_owner'`).
+   * version, and the free plan (no plan would mean no limits). It becomes the active business of the calling
+   * session (`sessionId`) and of the user's sessions that have none, or one they no longer belong to. One per user, also
+   * under simultaneous requests (`'already_owner'`: the business they own then goes to those sessions with none).
    */
-  register(input: BusinessRegistration & { userId: string }): Promise<{ tenantId: string } | 'already_owner' | 'slug_taken' | 'template_not_found'>
+  register(input: BusinessRegistration & { userId: string; sessionId?: string }): Promise<{ tenantId: string } | 'already_owner' | 'slug_taken' | 'template_not_found'>
   profile(tenantId: string): Promise<BusinessProfile | null>
   /**
    * Replaces the terminology, fields and policies with the template's current version, and the sample services still as

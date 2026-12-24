@@ -56,6 +56,17 @@ test('a taken address says so and keeps the form', async ({ page }) => {
   await expect(page.getByLabel('Nombre del negocio')).toHaveValue('Ana')
 })
 
+test('an owner who already has a business, created meanwhile, is shown it', async ({ page }) => {
+  const state = await api(page)
+  await page.route('http://localhost:3001/api/tenants', route => { state.registered = true; return json(route, { statusCode: 409, data: { code: 'already_owner' } }, 409) })
+  await page.goto('/negocio')
+  await page.getByLabel('Nombre del negocio').fill('Ana')
+  await page.getByRole('radio', { name: 'Barbería / peluquería' }).check()
+  await page.getByRole('button', { name: 'Crear mi negocio' }).click()
+  await expect(page.getByRole('region', { name: 'Tu configuración' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('the owner changes the type before the first booking', async ({ page }) => {
   await api(page, { registered: true })
   let body: unknown

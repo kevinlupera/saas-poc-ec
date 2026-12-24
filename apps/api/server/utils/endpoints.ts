@@ -82,8 +82,12 @@ import type {
 
 export const health = (): HealthResponse => ({ status: 'ok', service: 'saas-api' })
 
-/** GET /api/me: the caller as the platform sees it. */
-export const whoAmI = (principal: Principal): Principal => principal
+/** GET /api/me: the caller as the platform sees it, without the session's id. */
+export const whoAmI = (principal: Principal): Omit<Principal, 'sessionId'> => {
+  const caller = { ...principal }
+  delete caller.sessionId
+  return caller
+}
 
 /** GET /api/tenants/{tenantId}/me: the caller inside one tenant. Requires `agenda:own` there. */
 export function tenantMe(principal: Principal, tenantId: string) {

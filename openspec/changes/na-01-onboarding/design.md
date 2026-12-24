@@ -23,7 +23,8 @@ The specs were written from issue #18 and `docs/historias-de-usuario-2.md` befor
 
 - [A service the owner creates identical to a sample is deleted on a type change] → Accepted: the values are the same, and no endpoint creates services yet.
 - [NA-06 adds price, photo and visibility to `service`; a sample edited only there would still look untouched and be deleted] → NA-06 must extend the comparison or add a marker.
-- [A booking that read a sample service just before the change removed it fails its foreign key (`23503`), which the booking repository does not map, so the API answers 500] → No bad data; mapping it to "service not found" is pending.
+- [A booking that read a sample service just before the change removed it fails its foreign key] → The booking repository answers "service not found" (404).
+- [An employee of another business who registers their own starts later sign-ins in the older one] → Accepted until there is a business picker.
 - [`POST /api/auth/organization/create` still skips type, plan and the one-per-owner rule] → Documented in `AGENTS.md`; close before production.
 
 ## Migration Plan

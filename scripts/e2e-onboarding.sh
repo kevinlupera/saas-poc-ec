@@ -55,4 +55,14 @@ BOOK="{\"professionalId\":\"$PRO\",\"serviceId\":\"$SVC\",\"startsAt\":\"${DAY}T
 expect "first booking, on a preloaded service" 201 "$(call POST "/api/tenants/$ORG/appointments" "$OWNER" "$BOOK" | code)"
 R=$(call PUT "/api/tenants/$ORG/template" "$OWNER" '{"templateKey":"barberia"}'); expect "change type: refused after the first booking" "409 has_appointments" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 R=$(call GET "/api/tenants/$ORG/profile" "$OWNER"); expect "the type stays, and says it can no longer change" "consultorio False" "$(echo "$R" | field "d['templateKey']") $(echo "$R" | field "d['canChangeTemplate']")"
+
+# A session left in a business the user was removed from moves to the one they register.
+$PSQL -c "UPDATE session SET active_organization_id = 'left-$S' WHERE user_id = (SELECT id FROM \"user\" WHERE email = 'onb2$S@t.co')"
+MINE="{\"name\":\"Onb2\",\"slug\":\"onb2-$S\",\"templateKey\":\"barberia\"}"
+R=$(call POST /api/tenants "$OTHER" "$MINE"); ORG2=$(echo "$R" | field "d['tenantId']")
+R=$(call GET /api/me "$OTHER"); expect "a session left in a former business moves to the new one" "$ORG2 False" "$(echo "$R" | field "d['tenantId']") $(echo "$R" | field "'sessionId' in d")"
+# Staff created the business while its owner was signed in: registering is refused, and the session gets it.
+$PSQL -c "UPDATE session SET active_organization_id = NULL WHERE user_id = (SELECT id FROM \"user\" WHERE email = 'onb2$S@t.co')"
+expect "an owner without an active business: refused" 409 "$(call POST /api/tenants "$OTHER" "$MINE" | code)"
+expect "and the session is in the business they own" "$ORG2" "$(call GET /api/me "$OTHER" | field "d['tenantId']")"
 exit $FAIL

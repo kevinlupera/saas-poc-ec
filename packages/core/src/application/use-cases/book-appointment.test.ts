@@ -33,7 +33,7 @@ function context(over: { appointments?: ExistingAppointment[]; userId?: string |
 }
 
 /** In-memory repository: `contexts` are returned in order (last one repeats), `taken` answers the insert. */
-function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', opts: { taken?: boolean; planLimit?: boolean; suspended?: boolean } = {}) {
+function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', opts: { taken?: boolean; planLimit?: boolean; suspended?: boolean; serviceGone?: boolean } = {}) {
   const inserted: NewAppointment[] = []
   let loads = 0
   const bookings: BookingRepository = {
@@ -45,6 +45,7 @@ function setup(contexts: BookingContext[] | 'no-professional' | 'no-service', op
     insert: async (row) => {
       inserted.push(row)
       if (opts.suspended) return 'suspended'
+      if (opts.serviceGone) return 'service_not_found'
       if (opts.planLimit) return 'plan_limit'
       return opts.taken ? 'taken' : { id: 'apt-1', status: 'confirmed', startsAt: row.startsAt, endsAt: row.endsAt }
     },
@@ -166,6 +167,11 @@ test('nothing nearby: still taken, with an empty list', async () => {
 test('an unknown professional or service is not found', async () => {
   await assert.rejects(setup('no-professional').book(input('10:00')), (e: unknown) => e instanceof BookingTargetNotFoundError && e.target === 'professional')
   await assert.rejects(setup('no-service').book(input('10:00')), (e: unknown) => e instanceof BookingTargetNotFoundError && e.target === 'service')
+})
+
+test('a service removed between the read and the insert is not found', async () => {
+  const { book } = setup([context()], { serviceGone: true })
+  await assert.rejects(book(input('10:00')), (e) => e instanceof BookingTargetNotFoundError && e.target === 'service')
 })
 
 test('own agenda only: the professional must be linked to the caller', async () => {

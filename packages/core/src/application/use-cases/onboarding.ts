@@ -29,7 +29,7 @@ export function makeOnboardingUseCases(store: BusinessOnboarding) {
 
     async register(principal: Principal, input: Record<string, unknown>): Promise<{ tenantId: string }> {
       requirePerson(principal)
-      const created = await store.register({ ...validateRegistration(input), userId: principal.id })
+      const created = await store.register({ ...validateRegistration(input), userId: principal.id, ...(principal.sessionId ? { sessionId: principal.sessionId } : {}) })
       if (created === 'already_owner') throw new AlreadyOwnerError()
       if (created === 'slug_taken') throw new BusinessSlugTakenError()
       if (created === 'template_not_found') throw new TemplateNotFoundError('Unknown template')

@@ -26,6 +26,12 @@ const run = randomUUID().slice(0, 8)
 const tenants: string[] = []
 let n = 0
 
+const addSession = async (userId: string, active: string | null) => {
+  const id = randomUUID()
+  await owner.query("INSERT INTO session (id, token, user_id, active_organization_id, expires_at, created_at, updated_at) VALUES ($1, $1, $2, $3, now() + interval '1 day', now(), now())", [id, userId, active])
+  return id
+}
+const activeOf = async (sessionId: string) => (await owner.query('SELECT active_organization_id AS a FROM session WHERE id = $1', [sessionId])).rows[0].a
 const newUser = async () => {
   const id = `u-${run}-${++n}`
   await owner.query('INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES ($1, $1, $2, true, now(), now())', [id, `${id}@example.test`])
@@ -61,10 +67,7 @@ after(async () => {
 
 test('register: the owner, the free plan, the template copied, and the sessions with no business get it', async () => {
   const userId = await newUser()
-  const addSession = (active: string | null) =>
-    owner.query("INSERT INTO session (id, token, user_id, active_organization_id, expires_at, created_at, updated_at) VALUES ($1, $1, $2, $3, now() + interval '1 day', now(), now())", [randomUUID(), userId, active])
-  await addSession(null)
-  await addSession('another-business')
+  const session = await addSession(userId, null)
   const tenantId = await register({ userId })
   const q = async (text: string) => (await owner.query(text, [tenantId])).rows
   assert.deepEqual(await q('SELECT user_id, role FROM member WHERE organization_id = $1'), [{ user_id: userId, role: 'owner' }])
@@ -73,13 +76,31 @@ test('register: the owner, the free plan, the template copied, and the sessions 
     [{ status: 'active', price_cents: 0, free: true }],
   )
   assert.deepEqual(await q('SELECT actor_id FROM subscription_event WHERE organization_id = $1'), [{ actor_id: userId }])
-  assert.deepEqual((await owner.query('SELECT active_organization_id AS a FROM session WHERE user_id = $1 ORDER BY a', [userId])).rows.map((r) => r.a).sort(), ['another-business', tenantId].sort())
+  assert.equal(await activeOf(session), tenantId)
 
   const content = await contentOf('barberia')
   const profile = await onboarding.profile(tenantId)
   assert.deepEqual([profile?.templateKey, profile?.terminology, profile?.fields, profile?.policies, profile?.canChangeTemplate], ['barberia', content.terminology, content.fields, content.policies, true])
   assert.deepEqual(names(profile!.services), names(content.services))
   assert.equal(await onboarding.profile(`org-${randomUUID()}`), null)
+})
+
+test('register: the calling session moves to the new business, and so do those left in one the user no longer belongs to', async () => {
+  const employer = await register()
+  const userId = await newUser()
+  await owner.query("INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'recepcion', now())", [randomUUID(), employer, userId])
+  const [calling, working, removed] = [await addSession(userId, employer), await addSession(userId, employer), await addSession(userId, 'left-business')]
+  const someoneElse = await addSession(await newUser(), null)
+  const tenantId = await register({ userId, sessionId: calling })
+  assert.deepEqual([await activeOf(calling), await activeOf(working), await activeOf(removed), await activeOf(someoneElse)], [tenantId, employer, tenantId, null])
+})
+
+test('register: an owner whose session has no business (staff created it meanwhile) gets the one they own', async () => {
+  const userId = await newUser()
+  const tenantId = await register({ userId })
+  const session = await addSession(userId, null)
+  assert.equal(await onboarding.register({ name: 'Otro', slug: `own-${run}-again`, templateKey: 'barberia', userId, sessionId: session }), 'already_owner')
+  assert.equal(await activeOf(session), tenantId)
 })
 
 test('register: a taken slug or an unknown type creates nothing', async () => {

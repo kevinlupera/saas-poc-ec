@@ -10,12 +10,13 @@ Checked tasks were already implemented; each was verified on 2026-12-23 with the
 - [x] 1.4 Type change that keeps added and edited services and waits for a booking in flight; verified by `business-onboarding.test.ts`
 - [x] 1.5 Assisted creation copies the same configuration; verified by `businesses.test.ts`
 - [ ] 1.6 Add a test that publishing a new template version leaves an existing `business_profile` unchanged, and verify it passes in `pnpm test:db`
-- [ ] 1.7 Map `23503` on the service in the booking repository to "service not found", and verify with a test that removes the service between load and insert
+- [x] 1.7 Map `23503` on the service in the booking repository to "service not found"; verified by `booking.test.ts` and `book-appointment.test.ts`
+- [x] 1.8 Activate the business in the calling session, and in sessions with none or a former one, also on `already_owner`; verified by `business-onboarding.test.ts`
 
 ## 2. API and agents
 
 - [x] 2.1 Four endpoints with OpenAPI docs and MCP tools; verified by `pnpm check` and `mcp-tools.test.ts`
-- [x] 2.2 The flow over HTTP up to the lock after the first booking; verified by `pnpm e2e:onboarding` (18 checks)
+- [x] 2.2 The flow over HTTP up to the lock after the first booking; verified by `pnpm e2e:onboarding` (21 checks)
 - [x] 2.3 Update the onboarding notes in `AGENTS.md`; verified by reading them
 
 ## 3. Web

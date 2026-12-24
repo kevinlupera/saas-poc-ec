@@ -30,7 +30,11 @@ The system SHALL let a user with a verified email create a business by giving it
 
 #### Scenario: Created business is active
 - **WHEN** the business has just been created
-- **THEN** the user's session acts on that business without signing in again
+- **THEN** the user's session acts on that business without signing in again, even if it was acting on another one
+
+#### Scenario: Business created by staff meanwhile
+- **WHEN** a signed-in user without an active business submits a creation and already owns a business
+- **THEN** the creation is refused and the session acts on the business they own
 
 ### Requirement: One self-registered business per owner
 The system SHALL refuse self-service creation to a user who already owns a business, with an error that states the reason. The rule SHALL NOT limit the locations of a business, and platform staff SHALL still be able to create further businesses for that owner.

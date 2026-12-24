@@ -1,11 +1,11 @@
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, notExists, or, sql } from 'drizzle-orm'
 import { appointment } from './appointment-schema.ts'
 import { member, organization, session, user } from './auth-schema.ts'
 import { copyTemplate, currentTemplate, insertOrganization, sampleServices, setUpBusiness } from './business-setup.ts'
 import type { Db } from './index.ts'
 import { plan, tenantAccount, trialPolicy, verticalTemplate, verticalTemplateVersion } from './platform-schema.ts'
 import { businessProfile, service } from './scheduling-schema.ts'
-import { withTenant } from './tenant.ts'
+import { withTenant, type Tx } from './tenant.ts'
 import { freeVersionOf } from './trial-store.ts'
 
 /** The parts of a template's content a business starts with. The caller names core's types: core checked what is stored. */
@@ -28,6 +28,21 @@ export interface BusinessProfileRow<C extends PreloadedContent> {
   canChangeTemplate: boolean
 }
 
+/**
+ * Makes `tenantId` the active business of the user's sessions that have none, or one the user no longer belongs to
+ * (removing a member leaves their sessions in it), and of `sessionId`. Sessions at work in another business stay there.
+ */
+async function activate(tx: Tx, tenantId: string, userId: string, sessionId?: string): Promise<void> {
+  const membership = tx
+    .select({ id: member.id })
+    .from(member)
+    .where(and(eq(member.userId, userId), sql`${member.organizationId} = "session"."active_organization_id"`))
+  await tx
+    .update(session)
+    .set({ activeOrganizationId: tenantId })
+    .where(and(eq(session.userId, userId), or(isNull(session.activeOrganizationId), notExists(membership), sessionId ? eq(session.id, sessionId) : undefined)))
+}
+
 /** Driven adapter for the core `BusinessOnboarding` port (NA-01). */
 export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
   return {
@@ -43,7 +58,7 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
       })
     },
 
-    async register(input: { name: string; slug: string; templateKey: string; userId: string }): Promise<{ tenantId: string } | 'already_owner' | 'slug_taken' | 'template_not_found'> {
+    async register(input: { name: string; slug: string; templateKey: string; userId: string; sessionId?: string }): Promise<{ tenantId: string } | 'already_owner' | 'slug_taken' | 'template_not_found'> {
       return db.transaction(async (tx) => {
         // The free plan, locked first like every plan assignment: the same order, so no deadlock with them.
         const [free] = await tx
@@ -58,21 +73,23 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
         // One registration per user at a time, so two simultaneous ones cannot both find no business.
         await tx.select({ id: user.id }).from(user).where(eq(user.id, input.userId)).for('update')
         const [owned] = await tx
-          .select({ id: member.id })
+          .select({ tenantId: member.organizationId })
           .from(member)
           .where(and(eq(member.userId, input.userId), eq(member.role, 'owner')))
+          .orderBy(asc(member.createdAt), asc(member.id))
           .limit(1)
-        if (owned) return 'already_owner' as const
+        if (owned) {
+          // Staff may have created it (SA-05) while the owner was signed in: without this they would be stuck here.
+          await activate(tx, owned.tenantId, input.userId)
+          return 'already_owner' as const
+        }
         const template = await currentTemplate(tx, input.templateKey)
         if (!template) return 'template_not_found' as const
         const tenantId = await insertOrganization(tx, input)
         if (!tenantId) return 'slug_taken' as const
         await setUpBusiness(tx, { tenantId, ownerId: input.userId, template, planVersionId, trialEndsAt: null, actorId: input.userId, reason: 'Registro del negocio por su dueño' })
         // Sessions start in the user's first business (session hook in @saas/auth); those opened before it existed get it now.
-        await tx
-          .update(session)
-          .set({ activeOrganizationId: tenantId })
-          .where(and(eq(session.userId, input.userId), isNull(session.activeOrganizationId)))
+        await activate(tx, tenantId, input.userId, input.sessionId)
         return { tenantId }
       })
     },

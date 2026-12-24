@@ -162,6 +162,7 @@ export const makeBookAppointment =
       now,
     })
     if (stored === 'suspended') throw new TenantSuspendedError()
+    if (stored === 'service_not_found') throw new BookingTargetNotFoundError('service')
     if (stored === 'plan_limit') throw new PlanLimitReachedError('maxBookingsPerMonth')
     if (stored === 'taken') throw new SlotTakenError(nearestAlternatives(offeredSlots(await load(), startsAt, now, rules), startsAt))
 

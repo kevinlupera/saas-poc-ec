@@ -36,8 +36,9 @@ test('register: the caller becomes the owner, whatever the body says; fields are
   const { uc, calls } = setup()
   assert.deepEqual(await uc.register(person, { ...input, userId: 'someone-else', planId: 'pro' }), { tenantId: 't1' })
   await uc.register({ kind: 'agent', id: 'u2' }, input)
+  await uc.register({ ...person, sessionId: 's1' }, { ...input, sessionId: 'someone-elses' })
   const stored = { name: 'Barbería Ana', slug: 'barberia-ana', templateKey: 'barberia' }
-  assert.deepEqual(calls, [{ ...stored, userId: 'u1' }, { ...stored, userId: 'u2' }])
+  assert.deepEqual(calls, [{ ...stored, userId: 'u1' }, { ...stored, userId: 'u2' }, { ...stored, userId: 'u1', sessionId: 's1' }])
 })
 
 test('register: an API key cannot, and a bad field is named before anything is stored', async () => {

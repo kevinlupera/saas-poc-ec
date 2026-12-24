@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'registerBusiness',
     summary: 'Register my business',
     description:
-      "Any signed-in user, not an API key (NA-01). Creates a business owned by the caller, on the free plan, with the terminology, sample services, fields and policies of the chosen type (`templateKey`, from `GET /api/business-types`) copied into it. It becomes the active business of the caller's sessions that have none. One per account: staff create further ones. `name`: 1 to 100 characters. `slug`: 3 to 50 lowercase letters, digits or hyphens.",
+      "Any signed-in user, not an API key (NA-01). Creates a business owned by the caller, on the free plan, with the terminology, sample services, fields and policies of the chosen type (`templateKey`, from `GET /api/business-types`) copied into it. It becomes the active business of the calling session, and of the caller's sessions with none or with one they no longer belong to. One per account: staff create further ones. `name`: 1 to 100 characters. `slug`: 3 to 50 lowercase letters, digits or hyphens.",
     security: [{ sessionCookie: [] }],
     requestBody: {
       required: true,

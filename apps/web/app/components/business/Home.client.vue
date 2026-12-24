@@ -29,6 +29,7 @@ const formElement = ref<HTMLFormElement | null>(null)
 const typeName = computed(() => types.value.find((t) => t.key === profile.value?.templateKey)?.name ?? profile.value?.templateKey)
 
 const MESSAGES: Record<string, string> = {
+  already_owner: 'Ya tienes un negocio. Cierra sesión y vuelve a entrar para verlo.',
   slug_taken: 'Esa dirección ya está en uso. Elige otra.',
   has_appointments: 'Tu negocio ya tiene una reserva, así que su tipo ya no se puede cambiar.',
   tenant_suspended: 'Tu negocio está suspendido: solo puedes ver sus datos. Contáctanos para reactivarlo.',
