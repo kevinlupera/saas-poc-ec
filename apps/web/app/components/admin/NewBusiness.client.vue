@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PlanView, TemplateView } from '@saas/shared'
 import { ownerEmailUncertainAdvice as uncertainAdvice, usePlatformAction } from '../../utils/platform'
+import { SLUG_HINT, slugOf, validSlug } from '../../utils/slug'
 
 // SA-05: a superadmin creates a business for a customer they sold to: its template (business type), its plan (or that
 // plan as its trial) and its owner, who gets an email to set a password. The API checks every field again.
@@ -20,15 +21,6 @@ const form = reactive({ name: '', slug: '', ownerName: '', ownerEmail: '', templ
 const slugEdited = ref(false)
 const invalid = ref('')
 
-const slugOf = (name: string) =>
-  name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 50)
-    .replace(/-+$/, '')
 watch(
   () => form.name,
   (name) => {
@@ -43,8 +35,8 @@ async function submit() {
     invalid.value = 'Completa todos los campos: nombre, slug, dueño, email, tipo de negocio, plan y motivo.'
     return
   }
-  if (!/^[a-z0-9](?:[a-z0-9-]{1,48})[a-z0-9]$/.test(form.slug)) {
-    invalid.value = 'El slug lleva de 3 a 50 letras minúsculas, números o guiones, sin guion al inicio ni al final.'
+  if (!validSlug(form.slug)) {
+    invalid.value = `El slug lleva ${SLUG_HINT}`
     return
   }
   await run(async () => {

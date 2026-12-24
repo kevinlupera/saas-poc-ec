@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { ForbiddenError, PlanLimitReachedError, SlotTakenError, TenantSuspendedError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
+import { AlreadyOwnerError, ForbiddenError, PlanLimitReachedError, SlotTakenError, TemplateLockedError, TenantSuspendedError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
 import { createMcpServer, type ToolContext } from '../server/mcp/server.ts'
 import { bookAppointment, enabledModules, tenantMe } from '../server/utils/endpoints.ts'
 
@@ -16,9 +16,15 @@ const unusedModules: ToolContext['modules'] = {
   },
 }
 
+const unusedOnboarding = new Proxy({} as ToolContext['onboarding'], {
+  get: () => async () => {
+    throw new Error('onboarding not expected in this test')
+  },
+})
+
 async function connect(ctx: Partial<ToolContext> & { principal: ToolContext['principal'] }) {
   const tenants: string[] = []
-  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, modules: unusedModules, ...ctx })
+  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, modules: unusedModules, onboarding: unusedOnboarding, ...ctx })
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'test', version: '0' })
   await Promise.all([server.connect(serverSide), client.connect(clientSide)])
@@ -27,14 +33,14 @@ async function connect(ctx: Partial<ToolContext> & { principal: ToolContext['pri
 
 const text = (r: unknown) => ((r as { content: { text: string }[] }).content[0]?.text ?? '')
 
-test('every tool is listed; only book_appointment writes, and it destroys nothing', async () => {
+test('every tool is listed; those that write say so, and only the type change is destructive', async () => {
   const { client } = await connect({ principal: async () => member })
   const { tools } = await client.listTools()
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['api_status', 'book_appointment', 'me', 'tenant_me', 'tenant_modules'])
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['api_status', 'book_appointment', 'business_profile', 'business_types', 'change_business_template', 'me', 'register_business', 'tenant_me', 'tenant_modules'])
   for (const t of tools) {
-    const writes = t.name === 'book_appointment'
+    const writes = ['book_appointment', 'change_business_template', 'register_business'].includes(t.name)
     assert.equal(t.annotations?.readOnlyHint, !writes, t.name)
-    if (writes) assert.equal(t.annotations?.destructiveHint, false)
+    if (writes) assert.equal(t.annotations?.destructiveHint, t.name === 'change_business_template')
   }
 })
 
@@ -197,4 +203,36 @@ test('tenant_modules: same keys and authorization as the route', async () => {
   const other = await client.callTool({ name: 'tenant_modules', arguments: { tenantId: 't2' } })
   assert.equal(other.isError, true)
   assert.equal(text(other), 'Forbidden')
+})
+
+test('onboarding tools: refusals carry their code, denials read Forbidden, and the type change needs confirmation', async () => {
+  const calls: unknown[] = []
+  const onboarding: ToolContext['onboarding'] = {
+    types: async () => [],
+    register: async (p, input) => {
+      if (p.id === 'owner') throw new AlreadyOwnerError()
+      calls.push([p.id, input])
+      return { tenantId: 't9' }
+    },
+    profile: async () => {
+      throw new ForbiddenError()
+    },
+    changeTemplate: async () => {
+      calls.push('change')
+      throw new TemplateLockedError()
+    },
+  }
+  const body = { name: 'Ana', slug: 'ana', templateKey: 'barberia' }
+  const fresh = await connect({ onboarding, tokenTenantId: undefined, principal: async () => ({ kind: 'agent', id: 'new' }) })
+  assert.deepEqual((await fresh.client.callTool({ name: 'register_business', arguments: body })).structuredContent, { tenantId: 't9' })
+  assert.deepEqual([calls, fresh.tenants], [[['new', body]], ['t9']])
+  assert.deepEqual((await fresh.client.callTool({ name: 'business_types', arguments: {} })).structuredContent, { types: [] })
+  assert.equal(text(await fresh.client.callTool({ name: 'business_profile', arguments: {} })), 'Forbidden')
+
+  const owner = await connect({ onboarding, principal: async () => ({ kind: 'agent', id: 'owner' }) })
+  assert.equal(JSON.parse(text(await owner.client.callTool({ name: 'register_business', arguments: body }))).code, 'already_owner')
+  const unconfirmed = await owner.client.callTool({ name: 'change_business_template', arguments: { templateKey: 'consultorio' } })
+  assert.equal(unconfirmed.isError, true)
+  assert.equal(calls.includes('change'), false)
+  assert.equal(JSON.parse(text(await owner.client.callTool({ name: 'change_business_template', arguments: { templateKey: 'consultorio', confirm: true } }))).code, 'has_appointments')
 })

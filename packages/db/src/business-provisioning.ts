@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
 import { account, member, organization, user } from './auth-schema.ts'
+import { currentTemplate, insertOrganization, setUpBusiness } from './business-setup.ts'
 import type { Db } from './index.ts'
-import { plan, subscriptionEvent, tenantAccount, tenantSubscription, verticalTemplate, verticalTemplateVersion } from './platform-schema.ts'
-import { service } from './scheduling-schema.ts'
-import { withTenant } from './tenant.ts'
+import { plan } from './platform-schema.ts'
 
 const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
 
@@ -27,16 +26,6 @@ export interface BusinessOwnerRow {
   email: string
   name: string
   hasPassword: boolean
-}
-
-/** The services of a template version's content, as far as the business catalog can hold them (no prices yet). */
-function sampleServices(content: unknown): { name: string; durationMin: number }[] {
-  const services = (content as { services?: unknown })?.services
-  if (!Array.isArray(services)) return []
-  return services.flatMap((s) => {
-    const { name, durationMin } = (s ?? {}) as { name?: unknown; durationMin?: unknown }
-    return typeof name === 'string' && typeof durationMin === 'number' && Number.isInteger(durationMin) && durationMin > 0 ? [{ name, durationMin }] : []
-  })
 }
 
 /** Thrown inside the transaction to roll it back; `create` answers `'owner_unverified'`. */
@@ -64,20 +53,10 @@ export function makeBusinessProvisioning(db: Db) {
       // Plan first, as plan changes lock it first: the same order, so no deadlock with them.
       const [target] = await tx.select({ current: plan.currentVersionId }).from(plan).where(eq(plan.id, input.planId)).for('share')
       if (!target?.current) return 'plan_not_found' as const
-      const [template] = await tx
-        .select({ versionId: verticalTemplateVersion.id, content: verticalTemplateVersion.content })
-        .from(verticalTemplate)
-        .innerJoin(verticalTemplateVersion, eq(verticalTemplateVersion.id, verticalTemplate.currentVersionId))
-        .where(eq(verticalTemplate.key, input.templateKey))
+      const template = await currentTemplate(tx, input.templateKey)
       if (!template) return 'template_not_found' as const
-
-      const tenantId = randomUUID()
-      const [org] = await tx
-        .insert(organization)
-        .values({ id: tenantId, name: input.name, slug: input.slug, createdAt: new Date() })
-        .onConflictDoNothing({ target: organization.slug })
-        .returning({ id: organization.id })
-      if (!org) return 'slug_taken' as const
+      const tenantId = await insertOrganization(tx, input)
+      if (!tenantId) return 'slug_taken' as const
 
       // The owner: the account with that email, or a new one. It is created verified, because its first password
       // comes from the link mailed to that address, which proves it. Unique email: a concurrent sign-up wins and is used.
@@ -93,27 +72,8 @@ export function makeBusinessProvisioning(db: Db) {
       // social login, tokens...) and would own the business once the customer clicks a verification email. Refused
       // whole (the transaction rolls back): the owner verifies it by signing in, or staff use another address.
       if (!ownerRow!.verified) throw new UnverifiedOwnerSignal()
-      await tx.insert(member).values({ id: randomUUID(), organizationId: tenantId, userId: ownerRow!.id, role: 'owner', createdAt: new Date() })
-
-      await tx.insert(tenantAccount).values({
-        organizationId: tenantId,
-        vertical: input.templateKey,
-        templateVersionId: template.versionId,
-        trialStartedAt: input.trialEndsAt ? sql`now()` : null,
-      })
-      await tx.insert(tenantSubscription).values({
-        organizationId: tenantId,
-        planVersionId: target.current,
-        status: input.trialEndsAt ? 'trial' : 'active',
-        trialEndsAt: input.trialEndsAt,
-      })
       const reason = input.trialEndsAt ? `Alta asistida, prueba hasta ${input.trialEndsAt.toISOString().slice(0, 10)}: ${input.reason}` : `Alta asistida: ${input.reason}`
-      await tx.insert(subscriptionEvent).values({ organizationId: tenantId, kind: 'assigned', fromPlanVersionId: null, toPlanVersionId: target.current, actorId: input.actorId, reason: reason.slice(0, 500) })
-
-      // The template's sample services, copied into the business's own catalog: the template is only a starting
-      // point (a new template version never changes them). Business rows: written as this tenant, under its RLS.
-      const services = sampleServices(template.content)
-      if (services.length) await withTenant(tx, tenantId, (t) => t.insert(service).values(services.map((s) => ({ tenantId, name: s.name, durationMin: s.durationMin }))))
+      await setUpBusiness(tx, { tenantId, ownerId: ownerRow!.id, template, planVersionId: target.current, trialEndsAt: input.trialEndsAt, actorId: input.actorId, reason })
       return { tenantId, owner: await ownerOf(tx, ownerRow!.id) }
     })
 

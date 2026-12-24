@@ -20,11 +20,12 @@ Para cambiar de ambiente en este sitio **estático**, configurar la variable dur
 | Ruta | Comportamiento |
 | --- | --- |
 | `/login` | Email/contraseña o Google; errores recuperables y acceso a recuperación |
-| `/registro` | Nombre/email/contraseña/confirmación o Google; no crea negocio ni tenant |
+| `/registro` | Nombre/email/contraseña/confirmación o Google; el negocio se crea después, en `/negocio` |
 | `/recuperar-contrasena` | Solicita instrucciones por email; mensaje genérico tras aceptación |
 | `/restablecer-contrasena` | Consume el token del enlace y establece la nueva contraseña |
 | `/verificar-email` | Instrucciones y reenvío; consulta la sesión para confirmar verificación si existe |
 | `/auth/complete` | Resuelve sesión y permite cerrarla; no es un dashboard |
+| `/negocio` | Registro del negocio eligiendo su tipo (NA-01); después muestra su configuración y permite cambiar el tipo hasta la primera reserva |
 | `/terms`, `/privacy` | Borradores explícitos, pendientes de contenido y revisión legal antes del lanzamiento |
 | `/support` | Ayuda básica con enlaces a los flujos de acceso; sin canales de contacto inventados |
 

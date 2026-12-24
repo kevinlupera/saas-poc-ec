@@ -122,6 +122,12 @@ test('loadContext: an unknown or foreign professional, or an unknown service, re
   assert.deepEqual(await repo.loadContext(A, own.professionalId, foreign.serviceId, window), { found: false, missing: 'service' })
 })
 
+test('insert: a service removed since it was read (a change of business type, NA-01) is service_not_found', async () => {
+  const agenda = await seedAgenda(app, A)
+  await withTenant(app, A, (tx) => tx.delete(schema.service).where(eq(schema.service.id, agenda.serviceId)))
+  assert.equal(await repo.insert(row(A, agenda, '10:00', '10:30')), 'service_not_found')
+})
+
 test('insert: a confirmed appointment is created with its occupied time and creator', async () => {
   const agenda = await seedAgenda(app, A)
   const created = await repo.insert(row(A, agenda, '10:00', '10:30', { occupiedTo: at('10:45') }))
