@@ -14,7 +14,7 @@ const barberia = type('barberia', 'Barbería / peluquería', 'Barbero', 'Corte')
 const consultorio = type('consultorio', 'Consultorio / clínica', 'Doctor', 'Consulta general')
 const profileOf = (t: typeof barberia, over = {}) => ({
   tenantId: 'org-1', name: 'Barbería Ána', slug: 'barberia-ana', templateKey: t.key, terminology: t.terminology, fields: t.fields, policies: t.policies,
-  services: t.services.map((s, i) => ({ id: `s${i}`, name: s.name, durationMin: s.durationMin })), canChangeTemplate: true, ...over,
+  services: t.services.map((s, i) => ({ id: `s${i}`, name: s.name, durationMin: s.durationMin, hidden: false })), canChangeTemplate: true, ...over,
 })
 
 async function api(page: Page, options: { registered?: boolean; role?: string; profile?: object } = {}) {

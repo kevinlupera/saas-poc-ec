@@ -6,7 +6,7 @@ import { minutesText, TERM_LABELS } from '../../utils/templates'
 const props = defineProps<{
   title: string
   terminology: BusinessTypeView['terminology'] | null
-  services: { name: string; durationMin: number }[]
+  services: { name: string; durationMin: number; hidden?: boolean }[]
   fields: BusinessTypeView['fields']
   policies: BusinessTypeView['policies'] | null
 }>()
@@ -23,7 +23,7 @@ const terms = computed(() => (props.terminology ? Object.entries(props.terminolo
       </div>
       <div>
         <dt class="text-muted-foreground">Servicios</dt>
-        <dd v-for="(s, i) in services" :key="i">{{ s.name }} ({{ minutesText(s.durationMin) }})</dd>
+        <dd v-for="(s, i) in services" :key="i">{{ s.name }} ({{ minutesText(s.durationMin) }}){{ s.hidden ? ' (oculto)' : '' }}</dd>
         <dd v-if="!services.length">Ninguno todavía</dd>
       </div>
       <div v-if="fields.length">

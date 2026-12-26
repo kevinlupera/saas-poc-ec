@@ -11,6 +11,7 @@ const types = ref<BusinessTypeView[]>([])
 const profile = ref<BusinessProfileView | null>(null)
 const canManage = ref(false)
 const changing = ref(false)
+const showServices = ref(false)
 const pending = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -102,6 +103,12 @@ async function change() {
   })
 }
 
+/** Back from the services (NA-06): the summary lists them, so it is read again. */
+async function closeServices() {
+  showServices.value = false
+  await load()
+}
+
 onMounted(load)
 </script>
 
@@ -141,7 +148,12 @@ onMounted(load)
           <Button type="button" variant="outline" :disabled="pending" @click="changing = false">Cancelar</Button>
         </div>
       </form>
+      <template v-else-if="showServices">
+        <BusinessServices :tenant-id="profile.tenantId" :can-manage="canManage" />
+        <Button class="w-full" variant="outline" @click="closeServices">Volver a tu negocio</Button>
+      </template>
       <template v-else>
+        <Button class="w-full" @click="showServices = true; notice = ''">Servicios</Button>
         <BusinessConfig title="Tu configuración" :terminology="profile.terminology" :services="profile.services" :fields="profile.fields" :policies="profile.policies" />
         <template v-if="canManage">
           <Button v-if="profile.canChangeTemplate" class="w-full" variant="outline" @click="startChange">Cambiar tipo de negocio</Button>
