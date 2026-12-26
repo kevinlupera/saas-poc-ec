@@ -21,7 +21,7 @@ export interface BusinessProfile {
   terminology: Terminology | null
   fields: CustomField[]
   policies: TemplatePolicies | null
-  services: { id: string; name: string; durationMin: number }[]
+  services: { id: string; name: string; durationMin: number; hidden: boolean }[]
   /** Whether the type can still change: no appointment yet, cancelled ones included. */
   canChangeTemplate: boolean
 }

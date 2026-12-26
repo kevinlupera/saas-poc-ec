@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, lt, lte, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
 import type { Db } from './index.ts'
 import { appointment, appointmentStatusChange, type AppointmentStatusValue } from './appointment-schema.ts'
 import { location, professional, professionalHours, scheduleRule, service } from './scheduling-schema.ts'
@@ -90,7 +90,8 @@ export function makeBookingRepository(db: Db) {
         const [svc] = await tx
           .select({ id: service.id, durationMin: service.durationMin, bufferBeforeMin: service.bufferBeforeMin, bufferAfterMin: service.bufferAfterMin })
           .from(service)
-          .where(eq(service.id, serviceId))
+          // An archived service (NA-06) is not bookable; a hidden one is, since every booking path today is the business's own.
+          .where(and(eq(service.id, serviceId), isNull(service.archivedAt)))
           .limit(1)
         if (!svc) return { found: false, missing: 'service' } as const
 

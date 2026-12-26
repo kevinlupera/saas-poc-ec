@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull, notExists, or, sql } from 'drizzle-orm'
 import { appointment } from './appointment-schema.ts'
 import { member, organization, session, user } from './auth-schema.ts'
-import { copyTemplate, currentTemplate, insertOrganization, sampleServices, setUpBusiness } from './business-setup.ts'
+import { copyTemplate, currentTemplate, insertOrganization, setUpBusiness } from './business-setup.ts'
 import type { Db } from './index.ts'
 import { plan, tenantAccount, trialPolicy, verticalTemplate, verticalTemplateVersion } from './platform-schema.ts'
 import { businessProfile, service } from './scheduling-schema.ts'
@@ -24,7 +24,7 @@ export interface BusinessProfileRow<C extends PreloadedContent> {
   terminology: C['terminology'] | null
   fields: C['fields']
   policies: C['policies'] | null
-  services: { id: string; name: string; durationMin: number }[]
+  services: { id: string; name: string; durationMin: number; hidden: boolean }[]
   canChangeTemplate: boolean
 }
 
@@ -104,9 +104,9 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
         if (!org) return null
         const [own] = await tx.select().from(businessProfile).where(eq(businessProfile.tenantId, tenantId))
         const services = await tx
-          .select({ id: service.id, name: service.name, durationMin: service.durationMin })
+          .select({ id: service.id, name: service.name, durationMin: service.durationMin, hidden: service.hidden })
           .from(service)
-          .where(eq(service.tenantId, tenantId))
+          .where(and(eq(service.tenantId, tenantId), isNull(service.archivedAt)))
           .orderBy(asc(service.name), asc(service.id))
         const [booked] = await tx.select({ id: appointment.id }).from(appointment).where(eq(appointment.tenantId, tenantId)).limit(1)
         return {
@@ -128,9 +128,8 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
         const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
         if (!org) return 'tenant_not_found' as const
         const [before] = await tx
-          .select({ suspendedAt: tenantAccount.suspendedAt, versionId: tenantAccount.templateVersionId, content: verticalTemplateVersion.content })
+          .select({ suspendedAt: tenantAccount.suspendedAt, versionId: tenantAccount.templateVersionId })
           .from(tenantAccount)
-          .leftJoin(verticalTemplateVersion, eq(verticalTemplateVersion.id, tenantAccount.templateVersionId))
           .where(eq(tenantAccount.organizationId, tenantId))
         if (before?.suspendedAt) return 'suspended' as const
         const [booked] = await tx.select({ id: appointment.id }).from(appointment).where(eq(appointment.tenantId, tenantId)).limit(1)
@@ -140,20 +139,8 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
         // Already on it (a repeated request): nothing to replace.
         if (before?.versionId === template.versionId) return 'ok' as const
 
-        // Only the services still exactly as the earlier template left them: one the business added or edited stays.
-        const samples = sampleServices(before?.content)
-        if (samples.length) {
-          await tx
-            .delete(service)
-            .where(
-              and(
-                eq(service.tenantId, tenantId),
-                eq(service.bufferBeforeMin, 0),
-                eq(service.bufferAfterMin, 0),
-                or(...samples.map((s) => and(eq(service.name, s.name), eq(service.durationMin, s.durationMin)))),
-              ),
-            )
-        }
+        // Only the samples nobody touched: any edit cleared the marker (trigger `service_touched`).
+        await tx.delete(service).where(and(eq(service.tenantId, tenantId), eq(service.fromTemplate, true)))
         await copyTemplate(tx, tenantId, template.content)
         const values = { vertical: template.key, templateVersionId: template.versionId }
         await tx

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
-import { createDb, HOLD_EXPIRY_ACTOR, HOLD_EXPIRY_REASON, makeBookingRepository, schema, withTenant, type NewAppointmentRow } from '../src/index.ts'
+import { createDb, HOLD_EXPIRY_ACTOR, HOLD_EXPIRY_REASON, makeBookingRepository, makeServiceRepository, schema, withTenant, type NewAppointmentRow } from '../src/index.ts'
 import { cleanupTenants, seedAgenda, type Agenda } from './fixtures.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
@@ -163,6 +163,18 @@ test('insert: a live hold makes the booking taken and stays held', async () => {
   assert.equal(await repo.insert(row(A, agenda, '10:00', '10:30')), 'taken')
   const [after] = await withTenant(app, A, (tx) => tx.select().from(schema.appointment).where(eq(schema.appointment.id, hold!.id)))
   assert.equal(after!.status, 'held')
+})
+
+test('loadContext: an archived service is not found, a hidden one is bookable (NA-06)', async () => {
+  const agenda = await seedAgenda(app, A)
+  const services = makeServiceRepository(app)
+  const load = () => repo.loadContext(A, agenda.professionalId, agenda.serviceId, window)
+  await services.update(A, agenda.serviceId, { hidden: true })
+  assert.equal((await load()).found, true)
+  await services.update(A, agenda.serviceId, { archived: true })
+  assert.deepEqual(await load(), { found: false, missing: 'service' })
+  await services.update(A, agenda.serviceId, { archived: false })
+  assert.equal((await load()).found, true)
 })
 
 // --- Concurrency (issue #4 criterion) ------------------------------------------------------------------

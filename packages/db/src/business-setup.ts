@@ -33,13 +33,14 @@ export async function insertOrganization(tx: Tx, input: { name: string; slug: st
   return org?.id
 }
 
-/** The services of a template version's content, as far as the business catalog can hold them (no prices yet). */
-export function sampleServices(content: unknown): { name: string; durationMin: number }[] {
+/** The sample services of a template version's content, as catalog rows: a sample's price is a fixed one, or not set. */
+function sampleServices(content: unknown) {
   const services = (content as { services?: unknown })?.services
   if (!Array.isArray(services)) return []
   return services.flatMap((s) => {
-    const { name, durationMin } = (s ?? {}) as { name?: unknown; durationMin?: unknown }
-    return typeof name === 'string' && typeof durationMin === 'number' && Number.isInteger(durationMin) && durationMin > 0 ? [{ name, durationMin }] : []
+    const { name, durationMin, priceCents } = (s ?? {}) as { name?: unknown; durationMin?: unknown; priceCents?: unknown }
+    if (typeof name !== 'string' || typeof durationMin !== 'number' || !Number.isInteger(durationMin) || durationMin <= 0) return []
+    return [{ name, durationMin, ...(typeof priceCents === 'number' ? { priceKind: 'fixed' as const, priceCents } : {}) }]
   })
 }
 
@@ -57,7 +58,7 @@ export async function copyTemplate(tx: Tx, tenantId: string, content: unknown): 
       .insert(businessProfile)
       .values({ tenantId, ...values })
       .onConflictDoUpdate({ target: businessProfile.tenantId, set: { ...values, updatedAt: sql`now()` } })
-    if (services.length) await t.insert(service).values(services.map((s) => ({ tenantId, ...s })))
+    if (services.length) await t.insert(service).values(services.map((s) => ({ tenantId, ...s, fromTemplate: true })))
   })
 }
 
