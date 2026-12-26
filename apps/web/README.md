@@ -25,7 +25,7 @@ Para cambiar de ambiente en este sitio **estático**, configurar la variable dur
 | `/restablecer-contrasena` | Consume el token del enlace y establece la nueva contraseña |
 | `/verificar-email` | Instrucciones y reenvío; consulta la sesión para confirmar verificación si existe |
 | `/auth/complete` | Resuelve sesión y permite cerrarla; no es un dashboard |
-| `/negocio` | Registro del negocio eligiendo su tipo (NA-01); después muestra su configuración y permite cambiar el tipo hasta la primera reserva, y administra los servicios (NA-06): crear, editar, ocultar, archivar y restaurar |
+| `/negocio` | Registro del negocio eligiendo su tipo (NA-01); después muestra su configuración y permite cambiar el tipo hasta la primera reserva, administra los servicios (NA-06): crear, editar, ocultar, archivar y restaurar, y el equipo (NA-13): invitar, cambiar roles y quitar. También avisa de las invitaciones recibidas, que se aceptan desde el enlace del correo (`/negocio#invitacion=…`) |
 | `/terms`, `/privacy` | Borradores explícitos, pendientes de contenido y revisión legal antes del lanzamiento |
 | `/support` | Ayuda básica con enlaces a los flujos de acceso; sin canales de contacto inventados |
 
