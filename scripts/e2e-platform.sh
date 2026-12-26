@@ -158,7 +158,7 @@ R=$(call PUT "/api/platform/tenants/$ORG/modules/nope-$S" "$SA" '{"enabled":true
 expect "modules: every change audited, a no-op is not" 3 "$($PSQL -c "SELECT count(*) FROM tenant_module_event WHERE organization_id = '$ORG'")"
 
 # SA-13: vertical templates, versioned; a business keeps the version it was created from.
-R=$(call GET /api/platform/templates "$SUP"); expect "templates: the MVP ships barbería and consultorio" "200 True" "$(echo "$R" | code) $(echo "$R" | field "{'barberia', 'consultorio'} <= {t['key'] for t in d}")"
+R=$(call GET /api/platform/templates "$SUP"); expect "templates: the MVP ships barbería and consultorio" "200 True" "$(echo "$R" | code) $(echo "$R" | field "set(['barberia', 'consultorio']) <= set(t['key'] for t in d)")"
 TPL_CONTENT='{"terminology":{"professional":{"singular":"Estilista","plural":"Estilistas"},"client":{"singular":"Clienta","plural":"Clientas"},"appointment":{"singular":"Cita","plural":"Citas"},"service":{"singular":"Servicio","plural":"Servicios"}},"services":[{"name":"Manicure","durationMin":45,"priceCents":1500}],"fields":[{"key":"alergias","label":"Alergias","entity":"client","type":"text","required":false}],"policies":{"minNoticeMin":60,"maxAdvanceDays":30,"slotIntervalMin":15,"manualApproval":false,"cancellationNoticeHours":24,"noShowAfterMin":15,"reminderHoursBefore":[2,24]},"modules":[],"messages":{}}'
 TPL_BODY="{\"key\":\"t$S\",\"name\":\"Uñas\",\"content\":$TPL_CONTENT}"
 R=$(call POST /api/platform/templates "$SUP" "$TPL_BODY"); expect "templates: soporte cannot create one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
