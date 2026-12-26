@@ -15,7 +15,7 @@ export interface PaymentInput {
   method: PaymentMethod
   /** The calendar date it was paid, `YYYY-MM-DD`. */
   paidOn: string
-  /** Bank or terminal reference; optional only for cash. Never a card number. */
+  /** Bank or terminal reference, normalized (`normalizeReference`); optional only for cash. Never a card number. */
   reference: string | null
   payerName: string | null
   note: string | null
@@ -92,8 +92,32 @@ const optionalText = (value: unknown, field: string, max: number): string | null
   if (typeof value !== 'string') throw new InvalidPaymentError(`${field} must be text`)
   const v = value.trim()
   if (v.length > max) throw new InvalidPaymentError(`${field} must have at most ${max} characters`)
+  if (containsCardNumber(v)) throw new InvalidPaymentError(`${field} looks like a card number: never record one (at most its last 4 digits or the authorization code)`)
   return v || null
 }
+
+/** Upper case, without spaces or dashes: `trx 0098-7654` and `TRX-00987654` are one transfer to the duplicate check. */
+export const normalizeReference = (reference: string) => reference.replace(/[\s-]/g, '').toUpperCase()
+
+const luhn = (digits: string) => {
+  let sum = 0
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i])
+    if (i % 2) d = d * 2 > 9 ? d * 2 - 9 : d * 2
+    sum += d
+  }
+  return sum % 10 === 0
+}
+
+/** A run of 13 to 19 digits (spaces or dashes between them allowed) that passes Luhn: a card number we must never store. */
+export const containsCardNumber = (text: string) =>
+  (text.match(/\d(?:[ -]?\d)*/g) ?? []).some((run) => {
+    const digits = run.replace(/\D/g, '')
+    return digits.length >= 13 && digits.length <= 19 && luhn(digits)
+  })
+
+/** Recorded payments start here: an earlier date is a typo in the year. */
+export const EARLIEST_PAID_ON = '2020-01-01'
 
 const isCalendarDate = (v: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
@@ -101,7 +125,10 @@ const isCalendarDate = (v: string) => {
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v)
 }
 
-/** Checks and normalizes a payment. "Today" is the UTC date, never behind the date in the Americas. Throws `InvalidPaymentError`. */
+/**
+ * Checks and normalizes a payment. Throws `InvalidPaymentError`.
+ * "Today" is the UTC date, never behind the date in the Americas; staff ahead of UTC cannot use their own date for part of the day.
+ */
 export function parsePayment(input: Record<string, unknown>, now: Date): PaymentInput {
   const { amountCents, paidOn } = input
   if (typeof amountCents !== 'number' || !Number.isInteger(amountCents) || amountCents < 1 || amountCents > PLAN_MAX_INT) {
@@ -113,7 +140,9 @@ export function parsePayment(input: Record<string, unknown>, now: Date): Payment
   if (!method) throw new InvalidPaymentError(`method must be one of ${PAYMENT_METHODS.join(', ')}`)
   if (typeof paidOn !== 'string' || !isCalendarDate(paidOn)) throw new InvalidPaymentError('paidOn must be a date such as 2026-12-31')
   if (paidOn > now.toISOString().slice(0, 10)) throw new InvalidPaymentError('paidOn cannot be in the future')
-  const reference = optionalText(input.reference, 'reference', 100)
+  if (paidOn < EARLIEST_PAID_ON) throw new InvalidPaymentError(`paidOn cannot be before ${EARLIEST_PAID_ON}`)
+  const text = optionalText(input.reference, 'reference', 100)
+  const reference = text && (normalizeReference(text) || null)
   if (!reference && method !== 'cash') throw new InvalidPaymentError('reference is required unless the payment is in cash')
   return { amountCents, currency, method, paidOn, reference, payerName: optionalText(input.payerName, 'payerName', 200), note: optionalText(input.note, 'note', 500) }
 }

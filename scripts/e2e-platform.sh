@@ -303,7 +303,8 @@ R=$(call POST "/api/platform/tenants/$ORG/payments" "$SUP" "$PAY"); expect "paym
 R=$(call POST "/api/platform/tenants/$ORG/payments" "$OWNER" "$PAY"); expect "payments: tenant owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 R=$(call POST "/api/platform/tenants/$ORG/payments" "$FIN" "$PAY"); expect "payments: finanzas records" "201 USD Payer $S" "$(echo "$R" | code) $(echo "$R" | field "d['currency']") $(echo "$R" | field "d['payerName']")"
 PAY_ID=$(echo "$R" | field "d['id']")
-R=$(call POST "/api/platform/tenants/$ORG/payments" "$SA" "$PAY"); expect "payments: the same transfer twice" "409 payment_reference_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call POST "/api/platform/tenants/$ORG/payments" "$SA" "${PAY/TRX-$S-7654/trx $S 7654}"); expect "payments: the same transfer twice, typed another way" "409 payment_reference_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call POST "/api/platform/tenants/$ORG/payments" "$FIN" "${PAY/TRX-$S-7654/4111 1111 1111 1111}"); expect "payments: a card number is refused" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'card number' in d['message']")"
 R=$(call POST "/api/platform/tenants/$ORG/payments" "$FIN" "${PAY/1900/0}"); expect "payments: invalid amount is named" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'amountCents' in d['message']")"
 R=$(call POST "/api/platform/tenants/nope-$S/payments" "$FIN" "$PAY"); expect "payments: unknown tenant" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
 VOID="{\"reason\":\"Payer $S typo\"}"
@@ -312,8 +313,8 @@ expect "payments: finanzas voids" 200 "$(call POST "/api/platform/tenants/$ORG/p
 R=$(call POST "/api/platform/tenants/$ORG/payments/$PAY_ID/void" "$FIN" "$VOID"); expect "payments: voided once" "409 payment_already_voided" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 R=$(call GET "/api/platform/tenants/$ORG/payments" "$SUP")
 expect "payments: soporte sees them masked" "200 masked 1900 7654" "$(echo "$R" | code) $(echo "$R" | field "d['visibility']") $(echo "$R" | field "d['items'][0]['amountCents']") $(echo "$R" | field "d['items'][0]['referenceLast4']")"
-expect "payments: no payer or full reference anywhere in soporte's answer" 0 "$(echo "$R" | grep -c "Payer $S\|TRX-$S")"
-R=$(call GET "/api/platform/tenants/$ORG/payments" "$FIN"); expect "payments: finanzas sees the full reference" "full TRX-$S-7654" "$(echo "$R" | field "d['visibility']") $(echo "$R" | field "d['items'][0]['reference']")"
+expect "payments: no payer or full reference anywhere in soporte's answer" 0 "$(echo "$R" | grep -c "Payer $S\|TRX$S")"
+R=$(call GET "/api/platform/tenants/$ORG/payments" "$FIN"); expect "payments: finanzas sees the full reference" "full TRX${S}7654" "$(echo "$R" | field "d['visibility']") $(echo "$R" | field "d['items'][0]['reference']")"
 R=$(call GET "/api/platform/tenants/$ORG/payments" "$OWNER"); expect "payments: the owner cannot list them" 403 "$(echo "$R" | code)"
 R=$(call GET "/api/platform/tenants/$ORG/payments"); expect "payments: no session" 401 "$(echo "$R" | code)"
 

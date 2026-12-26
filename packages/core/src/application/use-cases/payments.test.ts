@@ -11,7 +11,6 @@ import {
 import { TenantNotFoundError } from '../../domain/plan.ts'
 import { resolvePlatformAccess } from '../../domain/platform.ts'
 import type { Principal } from '../../domain/principal.ts'
-import { InvalidTenantChangeError } from '../../domain/tenant.ts'
 import { ForbiddenError, TwoFactorRequiredError } from '../errors.ts'
 import { makePaymentUseCases } from './payments.ts'
 
@@ -32,7 +31,7 @@ const stored: StoredPayment = {
   recordedBy: 'fin@example.test',
   voided: { at: NOW, by: 'fin@example.test', reason: 'Belongs to Ana Pérez, TRX-00987654' },
 }
-const valid = { amountCents: 1900, currency: 'usd', method: 'transfer', paidOn: '2026-12-20', reference: ' TRX-00987654 ', payerName: ' Ana Pérez ', note: '' }
+const valid = { amountCents: 1900, currency: 'usd', method: 'transfer', paidOn: '2026-12-20', reference: ' trx 0098-7654 ', payerName: ' Ana Pérez ', note: '' }
 
 function setup(row: StoredPayment = stored) {
   const calls: unknown[] = []
@@ -113,7 +112,7 @@ test('everyone else is refused before any read or write', async () => {
 test('record: finanzas and superadmin, normalized, with who recorded it', async () => {
   const { payments, calls } = setup()
   for (const role of ['finanzas', 'superadmin']) await payments.record(staff(role), 't1', valid)
-  const input = { amountCents: 1900, currency: 'USD', method: 'transfer', paidOn: '2026-12-20', reference: 'TRX-00987654', payerName: 'Ana Pérez', note: null }
+  const input = { amountCents: 1900, currency: 'USD', method: 'transfer', paidOn: '2026-12-20', reference: 'TRX00987654', payerName: 'Ana Pérez', note: null }
   assert.deepEqual(calls, [
     ['record', 't1', { ...input, actorId: 'finanzas' }],
     ['record', 't1', { ...input, actorId: 'superadmin' }],
@@ -133,8 +132,10 @@ test('record: a malformed payment is refused before it is written', async () => 
     { paidOn: '2026-02-30' },
     { paidOn: '20/12/2026' },
     { paidOn: '2026-12-24' },
+    { paidOn: '2019-12-31' },
     { reference: undefined },
     { reference: ' ' },
+    { reference: ' - ' },
     { reference: 'x'.repeat(101) },
     { payerName: 'x'.repeat(201) },
     { note: 'x'.repeat(501) },
@@ -155,5 +156,18 @@ test('record and void: each refusal of the store is its own error', async () => 
   await assert.rejects(payments.record(fin, 'dup', valid), PaymentReferenceTakenError)
   await assert.rejects(payments.void(fin, 't1', 'gone', { reason: 'r' }), PaymentNotFoundError)
   await assert.rejects(payments.void(fin, 't1', 'twice', { reason: 'r' }), PaymentAlreadyVoidedError)
-  await assert.rejects(payments.void(fin, 't1', 'p1', { reason: ' ' }), InvalidTenantChangeError)
+  await assert.rejects(payments.void(fin, 't1', 'p1', { reason: ' ' }), InvalidPaymentError)
+})
+
+test('record: a card number is refused in every field, however it is typed', async () => {
+  const { payments, calls } = setup()
+  for (const pan of ['4111111111111111', '4111 1111 1111 1111', '4111-1111-1111-1111', '378282246310005', '6011000990139424'])
+    for (const field of ['reference', 'payerName', 'note'])
+      await assert.rejects(payments.record(staff('finanzas'), 't1', { ...valid, [field]: `Pago ${pan} ok` }), /looks like a card number/, `${field}: ${pan}`)
+  assert.deepEqual(calls, [])
+  // Bank references, authorization codes and the last 4 digits are fine, and so is a long number that fails Luhn.
+  for (const reference of ['TRX-00987654', 'AUTH 123456', '**** 1111', '4111111111111112', '12345678901234567890']) {
+    await payments.record(staff('finanzas'), 't1', { ...valid, reference })
+  }
+  assert.equal(calls.length, 5)
 })

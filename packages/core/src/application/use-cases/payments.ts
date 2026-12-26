@@ -1,4 +1,5 @@
 import {
+  InvalidPaymentError,
   parsePayment,
   PaymentAlreadyVoidedError,
   PaymentNotFoundError,
@@ -35,7 +36,7 @@ export function makePaymentUseCases(payments: SubscriptionPayments, now: () => D
 
     async void(principal: Principal, tenantId: string, paymentId: string, input: { reason: unknown }): Promise<PresentedPayment> {
       authorizePlatformAction(principal, 'platform:payments:manage')
-      const result = await payments.void(tenantId, paymentId, { actorId: principal.id, reason: parseReason(input.reason) })
+      const result = await payments.void(tenantId, paymentId, { actorId: principal.id, reason: parseReason(input.reason, InvalidPaymentError) })
       if (result === 'not_found') throw new PaymentNotFoundError('Unknown payment')
       if (result === 'already_voided') throw new PaymentAlreadyVoidedError('The payment is already voided')
       return presentPayment(result, paymentVisibility(principal))
