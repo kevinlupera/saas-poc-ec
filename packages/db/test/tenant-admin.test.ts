@@ -170,6 +170,9 @@ test('detail: usage against the plan limits, staff, last access and plan history
   await catalog.assignPlan(t, limited.id, { actorId: staffId, reason: 'upgrade' })
   const agenda = await seedAgenda(app, t)
   await seedAgenda(app, t)
+  // Someone who left the agenda (NA-13) takes no place.
+  await owner.query("INSERT INTO professional (tenant_id, location_id, name) VALUES ($1, $2, 'Left')", [t, agenda.locationId])
+  await owner.query("UPDATE professional SET archived_at = now() WHERE tenant_id = $1 AND name = 'Left'", [t])
   const at = new Date(Date.UTC(2027, 0, 4, 15))
   await owner.query(
     `INSERT INTO appointment (tenant_id, location_id, professional_id, service_id, status, starts_at, ends_at, occupied_from, occupied_to, created_by, created_at)

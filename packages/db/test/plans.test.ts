@@ -224,6 +224,21 @@ test('professional and location limits are enforced by Postgres, per tenant', as
   await withTenant(app, t, (tx) => tx.insert(schema.location).values({ tenantId: t, name: 'Second' }))
 })
 
+test('an archived professional frees their place, and coming back needs one (NA-13)', async () => {
+  const p = await newPlan('leave', terms({ maxProfessionals: 1 }))
+  const t = await tenant()
+  await catalog.assignPlan(t, p.id, { actorId: 's', reason: 'r' })
+  const agenda = await seedAgenda(app, t)
+  const archive = (id: string, archivedAt: Date | null) => withTenant(app, t, (tx) => tx.update(schema.professional).set({ archivedAt }).where(eq(schema.professional.id, id)))
+  await archive(agenda.professionalId, new Date())
+  await archive(agenda.professionalId, null)
+  await archive(agenda.professionalId, new Date())
+  const [two] = await withTenant(app, t, (tx) => tx.insert(schema.professional).values({ tenantId: t, locationId: agenda.locationId, name: 'Two' }).returning())
+  await assert.rejects(archive(agenda.professionalId, null), pgError('23514', 'plan_limit_professionals'))
+  await archive(two!.id, new Date())
+  await archive(agenda.professionalId, null)
+})
+
 test('a tenant without a plan has no limits', async () => {
   const t = await tenant()
   const agenda = await seedAgenda(app, t)

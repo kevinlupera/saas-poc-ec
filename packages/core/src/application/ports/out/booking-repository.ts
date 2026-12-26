@@ -50,7 +50,7 @@ export interface BookingRepository {
    * appointment, confirmed. `'taken'` when another occupying appointment already holds any of that time.
    * `'plan_limit'` when the tenant's plan allows no more appointments this month (SA-07). `'suspended'` when staff
    * suspended the tenant (SA-03): its data is read-only. `'service_not_found'` when the service was
-   * removed since `loadContext` read it.
+   * removed since `loadContext` read it, `'professional_not_found'` when the professional left the agenda since then.
    */
-  insert(appointment: NewAppointment): Promise<StoredAppointment | 'taken' | 'plan_limit' | 'suspended' | 'service_not_found'>
+  insert(appointment: NewAppointment): Promise<StoredAppointment | 'taken' | 'plan_limit' | 'suspended' | 'service_not_found' | 'professional_not_found'>
 }

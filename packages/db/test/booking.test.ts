@@ -177,6 +177,19 @@ test('loadContext: an archived service is not found, a hidden one is bookable (N
   assert.equal((await load()).found, true)
 })
 
+const archive = (professionalId: string) => withTenant(app, A, (tx) => tx.update(schema.professional).set({ archivedAt: new Date() }).where(eq(schema.professional.id, professionalId)))
+
+test('a professional who left the agenda is not found, also when they left after the context was read (NA-13)', async () => {
+  const agenda = await seedAgenda(app, A)
+  await insert(A, agenda, '10:00', '10:30', { status: 'held', holdExpiresAt: at('07:00') })
+  await archive(agenda.professionalId)
+  assert.deepEqual(await repo.loadContext(A, agenda.professionalId, agenda.serviceId, window), { found: false, missing: 'professional' })
+  assert.equal(await repo.insert(row(A, agenda, '10:00', '10:30')), 'professional_not_found')
+  // Nothing was written: the expired hold is still there.
+  const [hold] = await withTenant(app, A, (tx) => tx.select().from(schema.appointment).where(eq(schema.appointment.professionalId, agenda.professionalId)))
+  assert.equal(hold!.status, 'held')
+})
+
 // --- Concurrency (issue #4 criterion) ------------------------------------------------------------------
 
 /** One pool of one connection per request, so the bookings really run at the same time in Postgres. */

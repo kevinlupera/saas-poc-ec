@@ -12,7 +12,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/a
 import { admin, jwt, openAPI, organization, twoFactor } from 'better-auth/plugins'
 import { agentPrincipal } from './adapters/agent-principal.ts'
 import { registrationProblem, stripUnknownMetadata } from './adapters/client-registration.ts'
-import type { EmailMessage, SendEmail } from './adapters/email.ts'
+import { escapeHtml, type EmailMessage, type SendEmail } from './adapters/email.ts'
 import {
   adminEndpointAllowed,
   enrolledUser,
@@ -65,8 +65,6 @@ const RELAXED_RATE_LIMITS = Object.fromEntries(
   ['/sign-in/*', '/sign-up/*', '/change-password', '/change-email', '/request-password-reset', '/send-verification-email'].map((path) => [path, RELAXED]),
 )
 
-const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
 /** Verification link pointing back to the web. Sign-in sends no callbackURL, and Better Auth then uses "/" on the API origin. */
 export function verificationLink(url: string, webOrigin: string) {
   const link = new URL(url)
@@ -115,6 +113,11 @@ const roles = {
   recepcion: ac.newRole({ member: [], invitation: [] }),
   profesional: ac.newRole({ member: [], invitation: [] }),
 }
+
+// The team of a business changes and is read only through NA-13's use cases: Better Auth's own endpoints for members and
+// invitations skip the owner rules, the plan and the agenda, and let any member list the team. An allowlist, so an
+// upgrade opens nothing new. None of these answers with another member.
+const OPEN_ORGANIZATION_PATHS = new Set(['create', 'set-active', 'get-active-member', 'list', 'check-slug', 'update', 'delete'].map((path) => `/organization/${path}`))
 
 export const API_KEY_CONFIG = 'org-keys'
 
@@ -208,6 +211,7 @@ export function createAuth(config: AuthConfig) {
       // A hook's return value replaces the endpoint's response: these must resolve to undefined.
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/oauth2/register') rejectInvalidRegistration(ctx.body)
+        if (ctx.path.startsWith('/organization/') && !OPEN_ORGANIZATION_PATHS.has(ctx.path)) throw new APIError('NOT_FOUND')
         // A suspended business gets no new API key (SA-03), nor one whose plan lacks the `api-access` module
         // (SA-14): the same rules as POST /api/tenants/{id}/api-keys. Postgres refuses a suspended tenant's insert
         // anyway (`apikey_tenant_writable_check`); this answers 423 instead of a 500. Only for a member of that

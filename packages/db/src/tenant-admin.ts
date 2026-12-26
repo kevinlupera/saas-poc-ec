@@ -275,7 +275,7 @@ export function makeTenantAdmin(db: Db) {
           tz = 'UTC'
           monthStart = await startOfMonth(tz)
         }
-        const [pros] = await tx.select({ n: count() }).from(professional)
+        const [pros] = await tx.select({ n: count() }).from(professional).where(isNull(professional.archivedAt))
         const [locs] = await tx.select({ n: count() }).from(location)
         const [bookings] = await tx.select({ n: count() }).from(appointment).where(gte(appointment.createdAt, monthStart))
         return { professionals: pros?.n ?? 0, locations: locs?.n ?? 0, bookings: bookings?.n ?? 0, monthStart, timeZone: tz }
