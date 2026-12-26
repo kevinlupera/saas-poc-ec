@@ -28,7 +28,7 @@ const payment = (over: Partial<NewPaymentRow> = {}): NewPaymentRow => ({
   currency: 'USD',
   method: 'transfer',
   paidOn: '2026-12-20',
-  reference: 'TRX-00987654',
+  reference: 'TRX00987654',
   payerName: 'Ana',
   note: null,
   actorId: fin,
@@ -113,4 +113,16 @@ test('Postgres requires a reference unless the payment is in cash', async () => 
   const t = await org()
   await assert.rejects(payments.record(t, payment({ reference: null })))
   await assert.rejects(payments.record(t, payment({ method: 'cash', reference: ' ' })))
+})
+
+test('Postgres stores references in one spelling, so the duplicate check cannot be typed around', async () => {
+  const t = await org()
+  await recorded(t)
+  for (const reference of ['trx00987654', 'TRX 00987654', 'TRX-00987654']) {
+    await assert.rejects(
+      owner.query("INSERT INTO subscription_payment (organization_id, amount_cents, currency, method, paid_on, reference, recorded_by) VALUES ($1, 1900, 'USD', 'transfer', '2026-12-20', $2, 'x')", [t, reference]),
+      { constraint: 'subscription_payment_reference_normalized_check' },
+      reference,
+    )
+  }
 })

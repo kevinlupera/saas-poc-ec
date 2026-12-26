@@ -5,7 +5,7 @@ Checked tasks were already implemented; each was verified on 2026-12-23 with the
 ## 1. Core and database
 
 - [x] 1.1 Registration, profile and type-change use cases with authorization; verified by `onboarding.test.ts` (`pnpm test`)
-- [x] 1.2 `business_profile` with RLS, suspension trigger and backfill (migration `0016`); verified by `rls.test.ts` and `suspension.test.ts` (`pnpm test:db`)
+- [x] 1.2 `business_profile` with RLS, suspension trigger and backfill (migration `0017`); verified by `rls.test.ts` and `suspension.test.ts` (`pnpm test:db`)
 - [x] 1.3 Atomic registration, one per owner under a race; verified by `business-onboarding.test.ts`
 - [x] 1.4 Type change that keeps added and edited services and waits for a booking in flight; verified by `business-onboarding.test.ts`
 - [x] 1.5 Assisted creation copies the same configuration; verified by `businesses.test.ts`

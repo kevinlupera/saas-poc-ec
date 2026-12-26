@@ -410,6 +410,7 @@ export const subscriptionPayment = pgTable(
     method: text('method').$type<'transfer' | 'cash' | 'card'>().notNull(),
     /** Calendar date it was paid. */
     paidOn: date('paid_on', { mode: 'string' }).notNull(),
+    /** Normalized by `normalizeReference` in @saas/core (upper case, no spaces or dashes), so the unique index sees one spelling. */
     reference: text('reference'),
     payerName: text('payer_name'),
     note: text('note'),
@@ -427,6 +428,8 @@ export const subscriptionPayment = pgTable(
     check('subscription_payment_currency_check', sql`${t.currency} ~ '^[A-Z]{3}$'`),
     check('subscription_payment_method_check', sql`${t.method} in ('transfer', 'cash', 'card')`),
     check('subscription_payment_reference_check', sql`(${t.reference} is not null or ${t.method} = 'cash') and (${t.reference} is null or length(btrim(${t.reference})) between 1 and 100)`),
+    // The duplicate check compares references as stored: one typed another way (`trx 0098-7654`) must not slip past it.
+    check('subscription_payment_reference_normalized_check', sql`${t.reference} !~ '[a-z[:space:]-]'`),
     check('subscription_payment_recorded_by_check', sql`length(${t.recordedBy}) > 0`),
     check(
       'subscription_payment_void_check',

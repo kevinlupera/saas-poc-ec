@@ -119,7 +119,7 @@ onMounted(() => run(load))
             <option v-for="(label, method) in PAYMENT_METHOD_LABELS" :key="method" :value="method">{{ label }}</option>
           </select>
         </div>
-        <AuthField id="payment-date" v-model="form.paidOn" label="Fecha del pago" type="date" :max="today()" :disabled="pending" />
+        <AuthField id="payment-date" v-model="form.paidOn" label="Fecha del pago" type="date" min="2020-01-01" :max="today()" :disabled="pending" />
         <AuthField id="payment-reference" v-model="form.reference" label="Referencia" hint="Nunca el número de una tarjeta." maxlength="100" autocomplete="off" :disabled="pending" />
         <AuthField id="payment-payer" v-model="form.payerName" label="Quién pagó (opcional)" maxlength="200" autocomplete="off" :disabled="pending" />
         <div class="sm:col-span-2"><AuthField id="payment-note" v-model="form.note" label="Nota (opcional)" maxlength="500" autocomplete="off" :disabled="pending" /></div>

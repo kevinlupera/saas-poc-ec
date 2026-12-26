@@ -12,7 +12,7 @@ The specs were written from issue #18 and `docs/historias-de-usuario-2.md` befor
 
 ## Decisions
 
-- **Copy, do not reference.** Terminology, fields and policies are copied into `business_profile` (one row per tenant, RLS, suspension trigger) and services into `service`. Reading the template version instead would need no table, but the business could never edit its values (NA-05, NA-16). Migration `0016` backfills businesses created by SA-05.
+- **Copy, do not reference.** Terminology, fields and policies are copied into `business_profile` (one row per tenant, RLS, suspension trigger) and services into `service`. Reading the template version instead would need no table, but the business could never edit its values (NA-05, NA-16). Migration `0017` backfills businesses created by SA-05.
 - **Shared setup.** `business-setup.ts` serves both self-service and assisted creation, so both start the same.
 - **Free plan at registration.** A business without a plan has no limits, so registration assigns the free plan. The issue does not mention plans.
 - **One self-registered business per owner.** The user row is locked, so simultaneous requests create one. The issue does not state this rule; it was confirmed on 2026-12-23. It stops an owner from collecting free businesses to avoid plan limits, and does not limit locations: branches are `location` rows inside one business.
@@ -29,4 +29,4 @@ The specs were written from issue #18 and `docs/historias-de-usuario-2.md` befor
 
 ## Migration Plan
 
-Apply `0016` before deploying the API. Rollback: deploy the previous API; the new table is ignored by it.
+Apply `0017` before deploying the API. Rollback: deploy the previous API; the new table is ignored by it.
