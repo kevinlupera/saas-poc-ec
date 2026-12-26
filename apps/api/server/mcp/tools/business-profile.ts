@@ -13,7 +13,7 @@ export function register(server: McpServer, ctx: ToolContext) {
     'business_profile',
     {
       title: "This business's configuration",
-      description: "Returns the business's terminology (what it calls professionals, clients, appointments and services), extra fields, booking policies and services. Use its words when you talk to the user.",
+      description: "Returns the business's terminology (what it calls professionals, clients, appointments and services), extra fields, booking policies and services. Use its words when you talk to the user. A service with `hidden: true` is internal: never offer or mention it to a client.",
       inputSchema: {
         tenantId: z.string().optional().describe('Tenant (organization) id. Defaults to the tenant the user authorized.'),
       },

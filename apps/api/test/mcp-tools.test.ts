@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { AlreadyOwnerError, ForbiddenError, PlanLimitReachedError, SlotTakenError, TemplateLockedError, TenantSuspendedError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
+import { AlreadyOwnerError, ForbiddenError, makeServiceUseCases, PlanLimitReachedError, SlotTakenError, type Service, type ServiceCatalog, TemplateLockedError, TenantSuspendedError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
 import { createMcpServer, type ToolContext } from '../server/mcp/server.ts'
 import { bookAppointment, enabledModules, tenantMe } from '../server/utils/endpoints.ts'
 
@@ -22,9 +22,15 @@ const unusedOnboarding = new Proxy({} as ToolContext['onboarding'], {
   },
 })
 
+const unusedServices = new Proxy({} as ToolContext['services'], {
+  get: () => async () => {
+    throw new Error('services not expected in this test')
+  },
+})
+
 async function connect(ctx: Partial<ToolContext> & { principal: ToolContext['principal'] }) {
   const tenants: string[] = []
-  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, modules: unusedModules, onboarding: unusedOnboarding, ...ctx })
+  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, modules: unusedModules, onboarding: unusedOnboarding, services: unusedServices, ...ctx })
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'test', version: '0' })
   await Promise.all([server.connect(serverSide), client.connect(clientSide)])
@@ -36,9 +42,9 @@ const text = (r: unknown) => ((r as { content: { text: string }[] }).content[0]?
 test('every tool is listed; those that write say so, and only the type change is destructive', async () => {
   const { client } = await connect({ principal: async () => member })
   const { tools } = await client.listTools()
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['api_status', 'book_appointment', 'business_profile', 'business_types', 'change_business_template', 'me', 'register_business', 'tenant_me', 'tenant_modules'])
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['api_status', 'book_appointment', 'business_profile', 'business_types', 'change_business_template', 'create_service', 'list_services', 'me', 'register_business', 'tenant_me', 'tenant_modules', 'update_service'])
   for (const t of tools) {
-    const writes = ['book_appointment', 'change_business_template', 'register_business'].includes(t.name)
+    const writes = ['book_appointment', 'change_business_template', 'create_service', 'register_business', 'update_service'].includes(t.name)
     assert.equal(t.annotations?.readOnlyHint, !writes, t.name)
     if (writes) assert.equal(t.annotations?.destructiveHint, t.name === 'change_business_template')
   }
@@ -235,4 +241,32 @@ test('onboarding tools: refusals carry their code, denials read Forbidden, and t
   assert.equal(unconfirmed.isError, true)
   assert.equal(calls.includes('change'), false)
   assert.equal(JSON.parse(text(await owner.client.callTool({ name: 'change_business_template', arguments: { templateKey: 'consultorio', confirm: true } }))).code, 'has_appointments')
+})
+
+test('service tools: same rules as the routes; refusals name the problem, denials read Forbidden', async () => {
+  const id = args.serviceId
+  const stored: Service = { id, name: 'Corte', description: null, category: null, durationMin: 30, bufferBeforeMin: 0, bufferAfterMin: 10, price: { kind: 'fixed', amountCents: 800 }, hidden: false, archivedAt: null }
+  const calls: unknown[] = []
+  const catalog: ServiceCatalog = {
+    list: async (tenantId, includeArchived) => (calls.push(['list', tenantId, includeArchived]), [stored]),
+    create: async (tenantId, s) => (calls.push(['create', tenantId, s.name]), { ...stored, ...s }),
+    update: async (tenantId, serviceId, change) => (calls.push(['update', tenantId, serviceId, change]), change.archived ? { ...stored, archivedAt: new Date('2026-12-14T15:00:00Z') } : 'suspended'),
+  }
+  const services = makeServiceUseCases(catalog)
+  const admin = await connect({ services, principal: async () => ({ kind: 'agent', id: 'u-adm', tenantId: 't1', role: 'admin' }) })
+  const call = (name: string, input: Record<string, unknown>) => admin.client.callTool({ name, arguments: input })
+  assert.deepEqual((await call('list_services', {})).structuredContent, { services: [stored] })
+  assert.equal(((await call('create_service', { name: ' Barba ', durationMin: 20 })).structuredContent as { name: string }).name, 'Barba')
+  assert.equal(((await call('update_service', { serviceId: id, archived: true })).structuredContent as { archivedAt: string }).archivedAt, '2026-12-14T15:00:00.000Z')
+  assert.deepEqual(calls, [['list', 't1', false], ['create', 't1', 'Barba'], ['update', 't1', id, { archived: true }]])
+
+  assert.match(text(await call('create_service', { name: 'Barba', durationMin: 2 })), /^durationMin/)
+  assert.equal(text(await call('update_service', { serviceId: 'nope', hidden: true })), 'Not found')
+  assert.equal(JSON.parse(text(await call('update_service', { serviceId: id, hidden: true }))).code, 'tenant_suspended')
+
+  const front = await connect({ services, principal: async () => receptionist })
+  assert.deepEqual((await front.client.callTool({ name: 'list_services', arguments: { includeArchived: true } })).structuredContent, { services: [stored] })
+  for (const [name, input] of [['create_service', { name: 'X', durationMin: 30 }], ['update_service', { serviceId: id, hidden: true }], ['list_services', { tenantId: 't2' }]] as const) {
+    assert.equal(text(await front.client.callTool({ name, arguments: input })), 'Forbidden')
+  }
 })

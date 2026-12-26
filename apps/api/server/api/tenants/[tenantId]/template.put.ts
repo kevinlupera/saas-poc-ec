@@ -69,7 +69,7 @@ defineRouteMeta({
                 },
                 services: {
                   type: 'array',
-                  items: { type: 'object', required: ['id', 'name', 'durationMin'], properties: { id: { type: 'string' }, name: { type: 'string' }, durationMin: { type: 'integer' } } },
+                  items: { type: 'object', required: ['id', 'name', 'durationMin', 'hidden'], properties: { id: { type: 'string' }, name: { type: 'string' }, durationMin: { type: 'integer' }, hidden: { type: 'boolean', description: 'Never offered to clients (NA-06)' } } },
                 },
                 canChangeTemplate: { type: 'boolean', description: 'False once the business has any appointment, cancelled ones included' },
               },

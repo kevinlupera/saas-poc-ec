@@ -27,6 +27,8 @@ import {
   type PaymentUseCases,
   type PresentedPayment,
   type Principal,
+  type Service,
+  type ServiceUseCases,
   type TenantUseCases,
   type SlotTakenError,
   type SlotUnavailableError,
@@ -67,6 +69,10 @@ import type {
   TenantModuleView,
   UpdateModuleRequest,
   CreatePlanRequest,
+  CreateServiceRequest,
+  ServiceListView,
+  ServiceView,
+  UpdateServiceRequest,
   HealthResponse,
   PaymentListView,
   PaymentView,
@@ -314,6 +320,19 @@ export const businessProfile = (onboarding: Pick<OnboardingUseCases, 'profile'>,
 
 export const changeBusinessTemplate = (onboarding: Pick<OnboardingUseCases, 'changeTemplate'>, principal: Principal, tenantId: string, body: ChangeTemplateRequest): Promise<BusinessProfileView> =>
   onboarding.changeTemplate(principal, tenantId, body)
+
+// NA-06: the business's service catalog, for the business itself (clients only ever get core's `clientServices`).
+const serviceView = (s: Service): ServiceView => ({ ...s, archivedAt: s.archivedAt?.toISOString() ?? null })
+
+export const listServices = async (services: Pick<ServiceUseCases, 'list'>, principal: Principal, tenantId: string, includeArchived: boolean): Promise<ServiceListView> => ({
+  services: (await services.list(principal, tenantId, { includeArchived })).map(serviceView),
+})
+
+export const createService = async (services: Pick<ServiceUseCases, 'create'>, principal: Principal, tenantId: string, body: CreateServiceRequest): Promise<ServiceView> =>
+  serviceView(await services.create(principal, tenantId, body))
+
+export const updateService = async (services: Pick<ServiceUseCases, 'update'>, principal: Principal, tenantId: string, serviceId: string, body: UpdateServiceRequest): Promise<ServiceView> =>
+  serviceView(await services.update(principal, tenantId, serviceId, body))
 
 // SA-17: global providers. Never a secret: hints only.
 const providerView = (p: Provider): ProviderView => ({ ...p, updatedAt: p.updatedAt.toISOString() })

@@ -6,6 +6,8 @@ import {
   BusinessSlugTakenError,
   ForbiddenError,
   InvalidBusinessError,
+  InvalidServiceError,
+  ServiceNotFoundError,
   TemplateLockedError,
   TemplateNotFoundError,
   TenantNotFoundError,
@@ -15,16 +17,20 @@ import {
   type ModuleUseCases,
   type OnboardingUseCases,
   type Principal,
+  type ServiceUseCases,
 } from '@saas/core'
 import * as apiStatus from './tools/api-status.ts'
 import * as bookAppointment from './tools/book-appointment.ts'
 import * as businessProfile from './tools/business-profile.ts'
 import * as businessTypes from './tools/business-types.ts'
 import * as changeBusinessTemplate from './tools/change-business-template.ts'
+import * as createService from './tools/create-service.ts'
+import * as listServices from './tools/list-services.ts'
 import * as me from './tools/me.ts'
 import * as registerBusiness from './tools/register-business.ts'
 import * as tenantMe from './tools/tenant-me.ts'
 import * as tenantModules from './tools/tenant-modules.ts'
+import * as updateService from './tools/update-service.ts'
 
 /** What a tool knows about the current MCP request. Built by routes/mcp.ts from the verified token. */
 export interface ToolContext {
@@ -40,6 +46,8 @@ export interface ToolContext {
   modules: Pick<ModuleUseCases, 'enabledKeys'>
   /** NA-01 onboarding use cases from the composition root (a fake in tests). */
   onboarding: OnboardingUseCases
+  /** NA-06 service catalog use cases from the composition root (a fake in tests). */
+  services: ServiceUseCases
 }
 
 /** Successful result: the value as text and as structured content. */
@@ -74,6 +82,15 @@ export function onboardingRefusal(e: unknown): CallToolResult {
   throw e
 }
 
+/** The service catalog refusals (NA-06) an agent can act on, as the HTTP body would say them; anything else goes on to `guarded`. */
+export function serviceRefusal(e: unknown): CallToolResult {
+  const refusal = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] })
+  if (e instanceof InvalidServiceError) return refusal(e.message)
+  if (e instanceof ServiceNotFoundError) return refusal('Not found')
+  if (e instanceof TenantSuspendedError) return refusal(JSON.stringify({ code: e.code, message: e.message }))
+  throw e
+}
+
 /** One MCP server per request (stateless transport). Every tool in ./tools is registered here. */
 export function createMcpServer(ctx: ToolContext) {
   // Portable, `eval`-free JSON Schema validator.
@@ -87,5 +104,8 @@ export function createMcpServer(ctx: ToolContext) {
   registerBusiness.register(server, ctx)
   businessProfile.register(server, ctx)
   changeBusinessTemplate.register(server, ctx)
+  listServices.register(server, ctx)
+  createService.register(server, ctx)
+  updateService.register(server, ctx)
   return server
 }
