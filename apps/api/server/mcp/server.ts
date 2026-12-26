@@ -2,23 +2,31 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker'
 import {
+  AlreadyMemberError,
   AlreadyOwnerError,
   BusinessSlugTakenError,
   ForbiddenError,
   InvalidBusinessError,
+  InvalidInvitationError,
   InvalidServiceError,
+  LastOwnerError,
+  PlanLimitReachedError,
   ServiceNotFoundError,
+  TeamTargetNotFoundError,
   TemplateLockedError,
   TemplateNotFoundError,
   TenantNotFoundError,
   TenantSuspendedError,
+  TooManyInvitationsError,
   UnauthenticatedError,
   type BookAppointment,
   type ModuleUseCases,
   type OnboardingUseCases,
   type Principal,
   type ServiceUseCases,
+  type TeamUseCases,
 } from '@saas/core'
+import { planLimitReached } from '../utils/endpoints.ts'
 import * as apiStatus from './tools/api-status.ts'
 import * as bookAppointment from './tools/book-appointment.ts'
 import * as businessProfile from './tools/business-profile.ts'
@@ -31,6 +39,13 @@ import * as registerBusiness from './tools/register-business.ts'
 import * as tenantMe from './tools/tenant-me.ts'
 import * as tenantModules from './tools/tenant-modules.ts'
 import * as updateService from './tools/update-service.ts'
+import * as acceptInvitation from './tools/accept-invitation.ts'
+import * as cancelInvitation from './tools/cancel-invitation.ts'
+import * as changeMemberRole from './tools/change-member-role.ts'
+import * as inviteMember from './tools/invite-member.ts'
+import * as listTeam from './tools/list-team.ts'
+import * as myInvitations from './tools/my-invitations.ts'
+import * as removeMember from './tools/remove-member.ts'
 
 /** What a tool knows about the current MCP request. Built by routes/mcp.ts from the verified token. */
 export interface ToolContext {
@@ -48,6 +63,8 @@ export interface ToolContext {
   onboarding: OnboardingUseCases
   /** NA-06 service catalog use cases from the composition root (a fake in tests). */
   services: ServiceUseCases
+  /** NA-13 team use cases from the composition root (a fake in tests). */
+  team: TeamUseCases
 }
 
 /** Successful result: the value as text and as structured content. */
@@ -91,6 +108,16 @@ export function serviceRefusal(e: unknown): CallToolResult {
   throw e
 }
 
+/** The team refusals (NA-13) an agent can act on, as the HTTP body would say them; anything else goes on to `guarded`. */
+export function teamRefusal(e: unknown): CallToolResult {
+  const refusal = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] })
+  if (e instanceof InvalidInvitationError) return refusal(e.message)
+  if (e instanceof TeamTargetNotFoundError) return refusal('Not found')
+  if (e instanceof PlanLimitReachedError) return refusal(JSON.stringify(planLimitReached(e)))
+  if (e instanceof AlreadyMemberError || e instanceof LastOwnerError || e instanceof TooManyInvitationsError || e instanceof TenantSuspendedError) return refusal(JSON.stringify({ code: e.code, message: e.message }))
+  throw e
+}
+
 /** One MCP server per request (stateless transport). Every tool in ./tools is registered here. */
 export function createMcpServer(ctx: ToolContext) {
   // Portable, `eval`-free JSON Schema validator.
@@ -107,5 +134,12 @@ export function createMcpServer(ctx: ToolContext) {
   listServices.register(server, ctx)
   createService.register(server, ctx)
   updateService.register(server, ctx)
+  listTeam.register(server, ctx)
+  inviteMember.register(server, ctx)
+  cancelInvitation.register(server, ctx)
+  changeMemberRole.register(server, ctx)
+  removeMember.register(server, ctx)
+  myInvitations.register(server, ctx)
+  acceptInvitation.register(server, ctx)
   return server
 }

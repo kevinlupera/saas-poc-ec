@@ -29,11 +29,14 @@ import {
   type Principal,
   type Service,
   type ServiceUseCases,
+  type TeamUseCases,
   type TenantUseCases,
   type SlotTakenError,
   type SlotUnavailableError,
 } from '@saas/core'
 import type {
+  AcceptedInvitationView,
+  AcceptInvitationRequest,
   AssignPlanRequest,
   BusinessProfileView,
   BusinessTypeView,
@@ -42,6 +45,13 @@ import type {
   BookAppointmentRequest,
   BookedAppointment,
   BookingConflict,
+  CancelledInvitationView,
+  ChangeMemberRoleRequest,
+  InvitedMemberView,
+  InviteMemberRequest,
+  MemberChangeView,
+  ReceivedInvitationsView,
+  TeamView,
   CreateModuleRequest,
   DefaultMessageChangeView,
   CreateBusinessRequest,
@@ -333,6 +343,37 @@ export const createService = async (services: Pick<ServiceUseCases, 'create'>, p
 
 export const updateService = async (services: Pick<ServiceUseCases, 'update'>, principal: Principal, tenantId: string, serviceId: string, body: UpdateServiceRequest): Promise<ServiceView> =>
   serviceView(await services.update(principal, tenantId, serviceId, body))
+
+// NA-13: the team of a business.
+export async function listTeam(team: Pick<TeamUseCases, 'team'>, principal: Principal, tenantId: string): Promise<TeamView> {
+  const t = await team.team(principal, tenantId)
+  return {
+    ...t,
+    members: t.members.map((m) => ({ ...m, joinedAt: m.joinedAt.toISOString() })),
+    invitations: t.invitations.map((i) => ({ ...i, expiresAt: i.expiresAt.toISOString() })),
+  }
+}
+
+export async function inviteMember(team: Pick<TeamUseCases, 'invite'>, principal: Principal, tenantId: string, body: InviteMemberRequest): Promise<InvitedMemberView> {
+  const invited = await team.invite(principal, tenantId, body)
+  return { ...invited, expiresAt: invited.expiresAt.toISOString() }
+}
+
+export async function cancelInvitation(team: Pick<TeamUseCases, 'cancel'>, principal: Principal, tenantId: string, invitationId: string): Promise<CancelledInvitationView> {
+  await team.cancel(principal, tenantId, invitationId)
+  return { id: invitationId, status: 'cancelled' }
+}
+
+export const changeMemberRole = (team: Pick<TeamUseCases, 'changeRole'>, principal: Principal, tenantId: string, memberId: string, body: ChangeMemberRoleRequest): Promise<MemberChangeView> =>
+  team.changeRole(principal, tenantId, memberId, body)
+
+export const removeMember = (team: Pick<TeamUseCases, 'remove'>, principal: Principal, tenantId: string, memberId: string): Promise<MemberChangeView> => team.remove(principal, tenantId, memberId)
+
+export const receivedInvitations = async (team: Pick<TeamUseCases, 'received'>, principal: Principal): Promise<ReceivedInvitationsView> => ({
+  invitations: (await team.received(principal)).map((i) => ({ ...i, expiresAt: i.expiresAt.toISOString() })),
+})
+
+export const acceptInvitation = (team: Pick<TeamUseCases, 'accept'>, principal: Principal, body: AcceptInvitationRequest): Promise<AcceptedInvitationView> => team.accept(principal, body.invitationId)
 
 // SA-17: global providers. Never a secret: hints only.
 const providerView = (p: Provider): ProviderView => ({ ...p, updatedAt: p.updatedAt.toISOString() })
