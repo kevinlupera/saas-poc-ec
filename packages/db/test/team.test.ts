@@ -54,7 +54,8 @@ const business = async (limits?: { maxProfessionals?: number; maxLocations?: num
     plans.push(plan.id)
     await catalog.assignPlan(id, plan.id, { actorId: 's', reason: 'r' })
   }
-  return { id, owner: await addMember(id, 'owner') }
+  // Well before `now`: pg writes these dates in the machine's zone, so "just now" would sort differently in each.
+  return { id, owner: await addMember(id, 'owner', undefined, new Date(now.getTime() - 2 * DAY)) }
 }
 const invite = (tenantId: string, actorId: string, email: string, role: TeamRole, at = now) => team.invite({ tenantId, actorId, email, role, now: at })
 const invited = async (tenantId: string, actorId: string, userId: string, role: TeamRole, at = now) => {
