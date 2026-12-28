@@ -164,10 +164,14 @@ test('record: a card number is refused in every field, however it is typed', asy
   for (const pan of ['4111111111111111', '4111 1111 1111 1111', '4111-1111-1111-1111', '378282246310005', '6011000990139424'])
     for (const field of ['reference', 'payerName', 'note'])
       await assert.rejects(payments.record(staff('finanzas'), 't1', { ...valid, [field]: `Pago ${pan} ok` }), /looks like a card number/, `${field}: ${pan}`)
+  // Other separators, and another number next to the card, do not hide it.
+  for (const text of ['4111  1111  1111  1111', '4111.1111.1111.1111', '4111\t1111\t1111\t1111', '4111 - 1111 - 1111 - 1111', '4111/1111/1111/1111', '4111–1111–1111–1111', 'Cuota 12 4111 1111 1111 1111', '2026-12-20 4111111111111111', '4111 1111 1111 1111 12/28 123'])
+    for (const field of ['reference', 'payerName', 'note'])
+      await assert.rejects(payments.record(staff('finanzas'), 't1', { ...valid, [field]: text }), /looks like a card number/, `${field}: ${text}`)
   assert.deepEqual(calls, [])
   // Bank references, authorization codes and the last 4 digits are fine, and so is a long number that fails Luhn.
-  for (const reference of ['TRX-00987654', 'AUTH 123456', '**** 1111', '4111111111111112', '12345678901234567890']) {
+  for (const reference of ['TRX-00987654', 'AUTH 123456', '**** 1111', '4111111111111112', '12345678901234567890', '2026-12-20 00987654']) {
     await payments.record(staff('finanzas'), 't1', { ...valid, reference })
   }
-  assert.equal(calls.length, 5)
+  assert.equal(calls.length, 6)
 })
