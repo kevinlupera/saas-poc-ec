@@ -18,10 +18,10 @@ export interface TeamRules {
   maxInvitationsPerDay: number
 }
 
-type PlanLimitHit = { planLimit: 'maxProfessionals' | 'maxLocations' }
+export type PlanLimitHit = { planLimit: 'maxProfessionals' | 'maxLocations' }
 
 const DAY = 86_400_000
-/** The first location of a business that has none when its first professional joins. */
+/** The first location of a business that has none when its first professional joins or its hours are set. */
 const FIRST_LOCATION = 'Principal'
 
 /** The plan limit a pg error names (`plan_limit_check`), also when Drizzle wraps it. */
@@ -35,7 +35,7 @@ function planLimitOf(e: unknown): PlanLimitHit | undefined {
 }
 
 /** Runs a write that may take a place in the plan. The limit aborts the whole transaction: nothing of it stays. */
-async function withinPlan<T>(write: () => Promise<T>): Promise<T | PlanLimitHit> {
+export async function withinPlan<T>(write: () => Promise<T>): Promise<T | PlanLimitHit> {
   try {
     return await write()
   } catch (e) {
@@ -65,11 +65,11 @@ async function withIds<T>(run: () => Promise<T>): Promise<T | 'not_found'> {
 }
 
 /**
- * One team change per business at a time, and none while a suspension, a type change or a booking is being decided:
+ * One team or schedule (NA-14) change per business at a time, and none while a suspension, a type change or a booking is being decided:
  * the lock they take on the organization row, before any other. No trigger guards `member` or `invitation`, so whether
  * the business is suspended is read here.
  */
-async function lockBusiness(tx: Tx, tenantId: string): Promise<{ name: string; suspended: boolean } | undefined> {
+export async function lockBusiness(tx: Tx, tenantId: string): Promise<{ name: string; suspended: boolean } | undefined> {
   const [org] = await tx.select({ name: organization.name }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
   if (!org) return undefined
   // A statement of its own, after the lock: one that waited for it would still read the account as it was before.
@@ -92,6 +92,22 @@ async function professionalUsage(tx: Tx, tenantId: string): Promise<{ used: numb
   return { used: active?.n ?? 0, limit: plan?.limit ?? null }
 }
 
+/** The business's first location; the MVP has one per business. */
+export async function firstLocation(tx: Tx, tenantId: string): Promise<{ id: string; timeZone: string } | undefined> {
+  const [first] = await tx
+    .select({ id: location.id, timeZone: location.timeZone })
+    .from(location)
+    .where(eq(location.tenantId, tenantId))
+    .orderBy(asc(location.createdAt), asc(location.id))
+    .limit(1)
+  return first
+}
+
+/** `firstLocation`, created when there is none (which may hit the plan's limit). Call it under `lockBusiness`. */
+export async function ensureLocation(tx: Tx, tenantId: string): Promise<{ id: string; timeZone: string }> {
+  return (await firstLocation(tx, tenantId)) ?? (await tx.insert(location).values({ tenantId, name: FIRST_LOCATION }).returning({ id: location.id, timeZone: location.timeZone }))[0]!
+}
+
 /** Gives the user an active professional record: theirs, back from an earlier time, or a new one in the first location. */
 async function joinAgenda(tx: Tx, tenantId: string, userId: string): Promise<void> {
   const [own] = await tx
@@ -105,8 +121,7 @@ async function joinAgenda(tx: Tx, tenantId: string, userId: string): Promise<voi
     if (own.archivedAt) await tx.update(professional).set({ archivedAt: null }).where(and(eq(professional.tenantId, tenantId), eq(professional.id, own.id)))
     return
   }
-  const [first] = await tx.select({ id: location.id }).from(location).where(eq(location.tenantId, tenantId)).orderBy(asc(location.createdAt), asc(location.id)).limit(1)
-  const locationId = first?.id ?? (await tx.insert(location).values({ tenantId, name: FIRST_LOCATION }).returning({ id: location.id }))[0]!.id
+  const { id: locationId } = await ensureLocation(tx, tenantId)
   const [person] = await tx.select({ name: user.name, email: user.email }).from(user).where(eq(user.id, userId))
   // Sign-up takes an empty name, the agenda does not.
   await tx.insert(professional).values({ tenantId, locationId, userId, name: person!.name.trim() || person!.email.split('@')[0]! })
