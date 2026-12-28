@@ -30,6 +30,10 @@ import {
   TemplateLockedError,
   InvalidProviderError,
   InvalidServiceError,
+  InvalidScheduleError,
+  OutsideOpeningHoursError,
+  ProfessionalNotFoundError,
+  ProfessionalsOutsideError,
   AlreadyMemberError,
   InvalidInvitationError,
   LastOwnerError,
@@ -50,7 +54,7 @@ import {
 } from '@saas/core'
 import { createError, setResponseStatus, type H3Event } from 'h3'
 import { getContainer } from './container'
-import { moduleDisabled, planLimitReached, tenantSuspended } from './endpoints'
+import { moduleDisabled, planLimitReached, scheduleConflict, tenantSuspended } from './endpoints'
 
 /** Maps core errors to HTTP. Anything else is a real failure and keeps bubbling up. */
 function toHttp(e: unknown): never {
@@ -60,9 +64,9 @@ function toHttp(e: unknown): never {
   if (e instanceof BookingTargetNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof InvalidBookingRequestError) throw createError({ statusCode: 400, statusMessage: 'Bad request' })
   // Platform (staff) errors: only staff reach them, after authorization, so naming the problem leaks nothing.
-  if (e instanceof InvalidPlanError || e instanceof InvalidTenantFilterError || e instanceof InvalidTenantChangeError || e instanceof InvalidModuleError || e instanceof InvalidTemplateError || e instanceof InvalidMessageError || e instanceof InvalidTrialPolicyError || e instanceof InvalidBusinessError || e instanceof InvalidProviderError || e instanceof InvalidPaymentError || e instanceof InvalidServiceError || e instanceof InvalidInvitationError)
+  if (e instanceof InvalidPlanError || e instanceof InvalidTenantFilterError || e instanceof InvalidTenantChangeError || e instanceof InvalidModuleError || e instanceof InvalidTemplateError || e instanceof InvalidMessageError || e instanceof InvalidTrialPolicyError || e instanceof InvalidBusinessError || e instanceof InvalidProviderError || e instanceof InvalidPaymentError || e instanceof InvalidServiceError || e instanceof InvalidInvitationError || e instanceof InvalidScheduleError)
     throw createError({ statusCode: 400, statusMessage: 'Bad request', message: e.message })
-  if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError || e instanceof ModuleNotFoundError || e instanceof TemplateNotFoundError || e instanceof ProviderNotFoundError || e instanceof PaymentNotFoundError || e instanceof ServiceNotFoundError || e instanceof TeamTargetNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+  if (e instanceof PlanNotFoundError || e instanceof TenantNotFoundError || e instanceof ModuleNotFoundError || e instanceof TemplateNotFoundError || e instanceof ProviderNotFoundError || e instanceof PaymentNotFoundError || e instanceof ServiceNotFoundError || e instanceof TeamTargetNotFoundError || e instanceof ProfessionalNotFoundError) throw createError({ statusCode: 404, statusMessage: 'Not found' })
   if (e instanceof PlanCodeTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'plan_code_taken' } })
   if (e instanceof TemplateKeyTakenError) throw createError({ statusCode: 409, statusMessage: 'Conflict', data: { code: 'template_key_taken' } })
   if (e instanceof TemplateVersionConflictError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
@@ -76,6 +80,7 @@ function toHttp(e: unknown): never {
   if (e instanceof OwnerUnverifiedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof BusinessSlugTakenError || e instanceof AlreadyOwnerError || e instanceof TemplateLockedError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
   if (e instanceof AlreadyMemberError || e instanceof LastOwnerError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: e.code } })
+  if (e instanceof OutsideOpeningHoursError || e instanceof ProfessionalsOutsideError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: scheduleConflict(e) })
   if (e instanceof TooManyInvitationsError) throw createError({ statusCode: 429, statusMessage: 'Too many requests', message: e.message, data: { code: e.code } })
   if (e instanceof OwnerNotFoundError) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: e.message, data: { code: 'no_owner' } })
   // A suspended business is 409 here, not 423: staff are not the tenant writing, the trial is refused for its state.

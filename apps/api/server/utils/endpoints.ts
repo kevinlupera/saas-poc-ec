@@ -27,6 +27,10 @@ import {
   type PaymentUseCases,
   type PresentedPayment,
   type Principal,
+  type OutsideOpeningHoursError,
+  type ProfessionalsOutsideError,
+  type Schedule,
+  type ScheduleUseCases,
   type Service,
   type ServiceUseCases,
   type TeamUseCases,
@@ -51,6 +55,9 @@ import type {
   InviteMemberRequest,
   MemberChangeView,
   ReceivedInvitationsView,
+  ScheduleConflict,
+  ScheduleView,
+  SetScheduleRequest,
   TeamView,
   CreateModuleRequest,
   DefaultMessageChangeView,
@@ -374,6 +381,25 @@ export const receivedInvitations = async (team: Pick<TeamUseCases, 'received'>, 
 })
 
 export const acceptInvitation = (team: Pick<TeamUseCases, 'accept'>, principal: Principal, body: AcceptInvitationRequest): Promise<AcceptedInvitationView> => team.accept(principal, body.invitationId)
+
+// NA-14: weekly hours of the business and its professionals.
+const scheduleView = (s: Schedule): ScheduleView => ({ ...s, professionals: s.professionals.map(({ id, name, blocks }) => ({ id, name, blocks })) })
+
+export const getSchedule = async (schedules: Pick<ScheduleUseCases, 'get'>, principal: Principal, tenantId: string): Promise<ScheduleView> => scheduleView(await schedules.get(principal, tenantId))
+
+export const setOpeningHours = async (schedules: Pick<ScheduleUseCases, 'setOpening'>, principal: Principal, tenantId: string, body: SetScheduleRequest): Promise<ScheduleView> =>
+  scheduleView(await schedules.setOpening(principal, tenantId, body))
+
+export const setProfessionalHours = async (schedules: Pick<ScheduleUseCases, 'setProfessional'>, principal: Principal, tenantId: string, professionalId: string, body: SetScheduleRequest): Promise<ScheduleView> =>
+  scheduleView(await schedules.setProfessional(principal, tenantId, professionalId, body))
+
+/** The 409 body (and the MCP tool error) for hours outside the opening hours. */
+export const scheduleConflict = (e: OutsideOpeningHoursError | ProfessionalsOutsideError): ScheduleConflict => ({
+  code: e.code,
+  message: e.message,
+  weekdays: e.code === 'outside_opening_hours' ? e.weekdays : [],
+  professionals: e.code === 'professionals_outside' ? e.professionals : [],
+})
 
 // SA-17: global providers. Never a secret: hints only.
 const providerView = (p: Provider): ProviderView => ({ ...p, updatedAt: p.updatedAt.toISOString() })

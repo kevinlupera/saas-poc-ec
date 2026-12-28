@@ -15,6 +15,7 @@
     "e2e:onboarding": "bash scripts/e2e-onboarding.sh",
     "e2e:services": "bash scripts/e2e-services.sh",
     "e2e:team": "bash scripts/e2e-team.sh",
+    "e2e:schedule": "bash scripts/e2e-schedule.sh",
     "e2e:platform": "bash scripts/e2e-platform.sh",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:api": "node scripts/check-api-contract.mjs",
