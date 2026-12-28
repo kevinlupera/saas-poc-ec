@@ -5,7 +5,7 @@ import { limitText, memberRoleLabel, ownerEmailUncertainAdvice, TENANT_STATUS_LA
 
 // SA-02: what support needs about one tenant. A superadmin (`canManage`) can also change its plan (SA-07 route) and
 // suspend or reactivate it (SA-03), and start its one trial (SA-08); the API enforces the same rule.
-const props = defineProps<{ tenantId: string; canManage: boolean }>()
+const props = defineProps<{ tenantId: string; canManage: boolean; canManagePayments: boolean }>()
 const emit = defineEmits<{ close: []; changed: []; invited: [] }>()
 const { $api } = useNuxtApp()
 const { pending, error, run } = usePlatformAction()
@@ -277,6 +277,8 @@ onMounted(async () => {
       </div>
 
       <AdminTenantModules :key="modulesVersion" :tenant-id="props.tenantId" :can-manage="props.canManage" />
+
+      <AdminTenantPayments :tenant-id="props.tenantId" :can-manage="props.canManagePayments" />
 
       <div class="space-y-2">
         <h4 class="font-medium">Historial de suscripción</h4>

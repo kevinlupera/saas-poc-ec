@@ -6,7 +6,7 @@ import { TENANT_STATUS_LABELS, usePlatformAction } from '../../utils/platform'
 // SA-01: every staff member lists tenants. Filters combine; the search covers name, slug and owner email.
 // SA-02: a tenant's name opens its detail; a superadmin (`canManage`) can change its plan there.
 // SA-05: a superadmin also creates a business here; the new business's detail opens once it exists.
-const props = defineProps<{ canManage: boolean }>()
+const props = defineProps<{ canManage: boolean; canManagePayments: boolean }>()
 const selected = ref<string | null>(null)
 const creating = ref(false)
 const createdNotice = ref('')
@@ -80,6 +80,7 @@ onMounted(() =>
     v-if="selected"
     :tenant-id="selected"
     :can-manage="props.canManage"
+    :can-manage-payments="props.canManagePayments"
     @close="createdNotice = ''; close()"
     @changed="goTo(current)"
     @invited="createdNotice = ''"

@@ -1,0 +1,1 @@
+ALTER TABLE "subscription_payment" ADD CONSTRAINT "subscription_payment_reference_normalized_check" CHECK ("subscription_payment"."reference" !~ '[a-z[:space:]-]');

@@ -10,10 +10,11 @@ async function me(page: Page, body: unknown, status = 200) {
 
 const trialPolicy = { days: 14, onExpiry: 'free', freePlanId: '22222222-2222-4222-8222-222222222222', freePlanName: 'Gratis', freePlanIsFree: true, updatedAt: '2026-12-01T00:00:00.000Z', updatedBy: 'migration' }
 
-// The tenant detail also loads its modules (SA-14), and the plans tab the trial policy (SA-08); tests that need them
+// The tenant detail also loads its modules (SA-14) and payments (SA-18), and the plans tab the trial policy (SA-08); tests that need them
 // register their own route, which wins.
 test.beforeEach(async ({ page }) => {
   await page.route('http://localhost:3001/api/platform/tenants/*/modules', route => json(route, []))
+  await page.route('http://localhost:3001/api/platform/tenants/*/payments', route => json(route, { visibility: 'masked', items: [] }))
   await page.route('http://localhost:3001/api/platform/trial-policy', route => json(route, trialPolicy))
 })
 
@@ -913,4 +914,73 @@ test('changing the kind of a provider asks for the new credentials', async ({ pa
   await page.getByLabel('Reemplazar las credenciales guardadas').check()
   await page.getByRole('button', { name: 'Guardar' }).click()
   await expect(page.getByText('Escribe las credenciales nuevas: sin ellas se borrarían las guardadas.', { exact: true })).toBeVisible()
+})
+
+const payment = {
+  id: 'pay-1', amountCents: 1950, currency: 'USD', method: 'transfer', paidOn: '2026-12-01', referenceLast4: '7654', reference: 'TRX-00987654', payerName: 'Ana Pérez', note: null,
+  recordedAt: '2026-12-02T15:00:00.000Z', recordedBy: 'fin@example.test', voided: null,
+}
+
+async function openTenant(page: Page, platformRole: string) {
+  await me(page, { kind: 'user', id: 'staff', platformRole })
+  await page.route('http://localhost:3001/api/platform/plans', route => json(route, [plan]))
+  await page.route('http://localhost:3001/api/platform/tenants?**', route => json(route, tenantPage([tenant])))
+  await page.route('http://localhost:3001/api/platform/tenants/org-1', route => json(route, detail))
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Ver detalle de Barbería Ana' }).click()
+}
+
+test('soporte sees payments masked, with no way to record or void one', async ({ page }) => {
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/payments', route => json(route, { visibility: 'masked', items: [{ ...payment, reference: null, payerName: null }] }))
+  await openTenant(page, 'soporte')
+  // The calendar date stays Dec 1 in any browser time zone.
+  await expect(page.locator('[data-payment=pay-1]')).toContainText(/19,50.*1 dic 2026/)
+  await expect(page.getByText('Transferencia · termina en 7654')).toBeVisible()
+  await expect(page.getByText('Tu rol no ve la referencia completa, quién pagó ni las notas.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Registrar pago' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Anular' })).toHaveCount(0)
+})
+
+test('finanzas records a payment, then voids it with a reason', async ({ page }) => {
+  let items: unknown[] = []
+  const bodies: unknown[] = []
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/payments', route => {
+    if (route.request().method() === 'GET') return json(route, { visibility: 'full', items })
+    bodies.push(route.request().postDataJSON())
+    items = [payment]
+    return json(route, payment, 201)
+  })
+  await page.route('http://localhost:3001/api/platform/tenants/org-1/payments/pay-1/void', route => {
+    bodies.push(route.request().postDataJSON())
+    const voided = { ...payment, voided: { at: '2026-12-03T15:00:00.000Z', by: 'fin@example.test', reason: 'Monto equivocado' } }
+    items = [voided]
+    return json(route, voided)
+  })
+  await openTenant(page, 'finanzas')
+  await expect(page.getByText('Sin pagos registrados.')).toBeVisible()
+  // Finanzas manages payments only: the rest of the detail stays read-only.
+  await expect(page.getByRole('button', { name: 'Cambiar plan' })).toHaveCount(0)
+  await page.getByLabel('Monto').fill('19,50')
+  await page.getByLabel('Fecha del pago').fill('2026-12-01')
+  await page.getByRole('button', { name: 'Registrar pago' }).click()
+  await expect(page.getByText('Escribe la referencia del pago. Solo el efectivo puede ir sin ella.')).toBeVisible()
+  await page.getByLabel('Referencia').fill('TRX-00987654')
+  await page.getByLabel('Quién pagó (opcional)').fill('Ana Pérez')
+  await page.getByRole('button', { name: 'Registrar pago' }).click()
+  await expect(page.getByText('Pago registrado.')).toBeVisible()
+  await expect(page.getByText('Transferencia · TRX-00987654 · Ana Pérez')).toBeVisible()
+  await expect(page.getByLabel('Monto')).toHaveValue('')
+
+  await page.getByRole('button', { name: 'Anular' }).click()
+  await page.getByRole('button', { name: 'Anular pago' }).click()
+  await expect(page.getByText('Escribe el motivo de la anulación.')).toBeVisible()
+  await page.getByLabel('Motivo de la anulación').fill('Monto equivocado')
+  await page.getByRole('button', { name: 'Anular pago' }).click()
+  await expect(page.getByText('Pago anulado.')).toBeVisible()
+  await expect(page.getByText('Anulado por fin@example.test: Monto equivocado')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Anular' })).toHaveCount(0)
+  expect(bodies).toEqual([
+    { amountCents: 1950, currency: 'USD', method: 'transfer', paidOn: '2026-12-01', reference: 'TRX-00987654', payerName: 'Ana Pérez', note: null },
+    { reason: 'Monto equivocado' },
+  ])
 })

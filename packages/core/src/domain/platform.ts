@@ -22,13 +22,15 @@ export const PLATFORM_ACTIONS = [
   'platform:payments:read',
   /** Full payment data. Soporte never gets it. */
   'platform:payments:read-full',
+  /** Record and void the payments businesses make to the platform (SA-18). */
+  'platform:payments:manage',
 ] as const
 export type PlatformAction = (typeof PLATFORM_ACTIONS)[number]
 
 export const PLATFORM_ROLE_ACTIONS: Record<PlatformRole, readonly PlatformAction[]> = {
   superadmin: PLATFORM_ACTIONS,
   soporte: ['platform:tenants:read', 'platform:payments:read'],
-  finanzas: ['platform:tenants:read', 'platform:payments:read', 'platform:payments:read-full'],
+  finanzas: ['platform:tenants:read', 'platform:payments:read', 'platform:payments:read-full', 'platform:payments:manage'],
 }
 
 export interface PlatformAccess {

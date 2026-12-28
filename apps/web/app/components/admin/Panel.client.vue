@@ -6,6 +6,8 @@ const { $api } = useNuxtApp()
 const me = ref<Me | null>(null)
 const state = ref<'loading' | 'ready' | 'signed-out' | 'error'>('loading')
 const superadmin = computed(() => me.value?.platformRole === 'superadmin')
+// Mirrors `platform:payments:manage` in core; the API enforces it.
+const managesPayments = computed(() => superadmin.value || me.value?.platformRole === 'finanzas')
 
 // The API decides access (`/api/me`): the platform role only appears with a verified second factor.
 async function load() {
@@ -44,7 +46,7 @@ onMounted(load)
       <TabsTrigger value="providers">Proveedores</TabsTrigger>
       <TabsTrigger v-if="superadmin" value="staff">Equipo</TabsTrigger>
     </TabsList>
-    <TabsContent value="tenants"><AdminTenants :can-manage="superadmin" /></TabsContent>
+    <TabsContent value="tenants"><AdminTenants :can-manage="superadmin" :can-manage-payments="managesPayments" /></TabsContent>
     <TabsContent v-if="superadmin" value="staff"><AdminStaff :self-id="me.id" /></TabsContent>
     <TabsContent value="plans"><AdminPlans :can-manage="superadmin" /></TabsContent>
     <TabsContent value="modules"><AdminModules :can-manage="superadmin" /></TabsContent>

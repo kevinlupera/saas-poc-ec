@@ -67,10 +67,10 @@ export class TenantSuspendedError extends Error {
   }
 }
 
-/** A reason for a change that staff record (audit): 1 to 500 characters once trimmed. */
-export function parseReason(reason: unknown): string {
+/** A reason for a change that staff record (audit): 1 to 500 characters once trimmed. Throws `Invalid` (default `InvalidTenantChangeError`). */
+export function parseReason(reason: unknown, Invalid: new (message: string) => Error = InvalidTenantChangeError): string {
   const r = typeof reason === 'string' ? reason.trim() : ''
-  if (!r || r.length > 500) throw new InvalidTenantChangeError('reason must have 1 to 500 characters')
+  if (!r || r.length > 500) throw new Invalid('reason must have 1 to 500 characters')
   return r
 }
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Platform (super admin) features over HTTP: plans, versions and limits (SA-07), the tenant list (SA-01) and detail (SA-02), suspension (SA-03),
-# modules (SA-14), templates (SA-13), default messages (SA-15), trials (SA-08), assisted business creation (SA-05), global providers (SA-17).
+# modules (SA-14), templates (SA-13), default messages (SA-15), trials (SA-08), assisted business creation (SA-05), global providers (SA-17),
+# subscription payments (SA-18).
 # Needs apps/api on :3001 or API_BASE, Postgres migrated with saas_app (owner DATABASE_URL for db:superadmin), Mailpit.
 # There are no endpoints to manage professionals or services yet, so a catalog is seeded directly in Postgres as the
 # owner: PSQL overrides the client (default: the docker compose service). Exits non-zero if any expectation fails.
@@ -157,7 +158,7 @@ R=$(call PUT "/api/platform/tenants/$ORG/modules/nope-$S" "$SA" '{"enabled":true
 expect "modules: every change audited, a no-op is not" 3 "$($PSQL -c "SELECT count(*) FROM tenant_module_event WHERE organization_id = '$ORG'")"
 
 # SA-13: vertical templates, versioned; a business keeps the version it was created from.
-R=$(call GET /api/platform/templates "$SUP"); expect "templates: the MVP ships barbería and consultorio" "200 True" "$(echo "$R" | code) $(echo "$R" | field "{'barberia', 'consultorio'} <= {t['key'] for t in d}")"
+R=$(call GET /api/platform/templates "$SUP"); expect "templates: the MVP ships barbería and consultorio" "200 True" "$(echo "$R" | code) $(echo "$R" | field "set(['barberia', 'consultorio']) <= set(t['key'] for t in d)")"
 TPL_CONTENT='{"terminology":{"professional":{"singular":"Estilista","plural":"Estilistas"},"client":{"singular":"Clienta","plural":"Clientas"},"appointment":{"singular":"Cita","plural":"Citas"},"service":{"singular":"Servicio","plural":"Servicios"}},"services":[{"name":"Manicure","durationMin":45,"priceCents":1500}],"fields":[{"key":"alergias","label":"Alergias","entity":"client","type":"text","required":false}],"policies":{"minNoticeMin":60,"maxAdvanceDays":30,"slotIntervalMin":15,"manualApproval":false,"cancellationNoticeHours":24,"noShowAfterMin":15,"reminderHoursBefore":[2,24]},"modules":[],"messages":{}}'
 TPL_BODY="{\"key\":\"t$S\",\"name\":\"Uñas\",\"content\":$TPL_CONTENT}"
 R=$(call POST /api/platform/templates "$SUP" "$TPL_BODY"); expect "templates: soporte cannot create one" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
@@ -294,5 +295,27 @@ S3_ID=$(call POST /api/platform/providers "$SA" "$S3" | field "d['id']")
 R=$(call POST "/api/platform/providers/$S3_ID/test" "$SA" "$TEST_TO"); expect "providers: storage has no test send yet" "409 not_testable" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
 BAD="{\"kind\":\"resend\",\"name\":\"R\",\"settings\":{},\"secrets\":{\"apiKey\":\"re_x\"},\"priority\":1,\"enabled\":false}"
 R=$(call POST /api/platform/providers "$SA" "$BAD"); expect "providers: a missing field is named" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'settings.from' in d['message']")"
+
+# --- SA-18: subscription payments, masked for soporte ---
+FIN=$(staff_session "fin$S@t.co" finanzas "$SA")
+PAY="{\"amountCents\":1900,\"currency\":\"usd\",\"method\":\"transfer\",\"paidOn\":\"2026-12-01\",\"reference\":\"TRX-$S-7654\",\"payerName\":\"Payer $S\",\"note\":\"from Payer $S\"}"
+R=$(call POST "/api/platform/tenants/$ORG/payments" "$SUP" "$PAY"); expect "payments: soporte cannot record" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST "/api/platform/tenants/$ORG/payments" "$OWNER" "$PAY"); expect "payments: tenant owner is not staff" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+R=$(call POST "/api/platform/tenants/$ORG/payments" "$FIN" "$PAY"); expect "payments: finanzas records" "201 USD Payer $S" "$(echo "$R" | code) $(echo "$R" | field "d['currency']") $(echo "$R" | field "d['payerName']")"
+PAY_ID=$(echo "$R" | field "d['id']")
+R=$(call POST "/api/platform/tenants/$ORG/payments" "$SA" "${PAY/TRX-$S-7654/trx $S 7654}"); expect "payments: the same transfer twice, typed another way" "409 payment_reference_taken" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call POST "/api/platform/tenants/$ORG/payments" "$FIN" "${PAY/TRX-$S-7654/4111 1111 1111 1111}"); expect "payments: a card number is refused" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'card number' in d['message']")"
+R=$(call POST "/api/platform/tenants/$ORG/payments" "$FIN" "${PAY/1900/0}"); expect "payments: invalid amount is named" "400 True" "$(echo "$R" | code) $(echo "$R" | field "'amountCents' in d['message']")"
+R=$(call POST "/api/platform/tenants/nope-$S/payments" "$FIN" "$PAY"); expect "payments: unknown tenant" "404 Not found" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+VOID="{\"reason\":\"Payer $S typo\"}"
+R=$(call POST "/api/platform/tenants/$ORG/payments/$PAY_ID/void" "$SUP" "$VOID"); expect "payments: soporte cannot void" "403 Forbidden" "$(echo "$R" | code) $(echo "$R" | field "d['statusMessage']")"
+expect "payments: finanzas voids" 200 "$(call POST "/api/platform/tenants/$ORG/payments/$PAY_ID/void" "$FIN" "$VOID" | code)"
+R=$(call POST "/api/platform/tenants/$ORG/payments/$PAY_ID/void" "$FIN" "$VOID"); expect "payments: voided once" "409 payment_already_voided" "$(echo "$R" | code) $(echo "$R" | field "d['data']['code']")"
+R=$(call GET "/api/platform/tenants/$ORG/payments" "$SUP")
+expect "payments: soporte sees them masked" "200 masked 1900 7654" "$(echo "$R" | code) $(echo "$R" | field "d['visibility']") $(echo "$R" | field "d['items'][0]['amountCents']") $(echo "$R" | field "d['items'][0]['referenceLast4']")"
+expect "payments: no payer or full reference anywhere in soporte's answer" 0 "$(echo "$R" | grep -c "Payer $S\|TRX$S")"
+R=$(call GET "/api/platform/tenants/$ORG/payments" "$FIN"); expect "payments: finanzas sees the full reference" "full TRX${S}7654" "$(echo "$R" | field "d['visibility']") $(echo "$R" | field "d['items'][0]['reference']")"
+R=$(call GET "/api/platform/tenants/$ORG/payments" "$OWNER"); expect "payments: the owner cannot list them" 403 "$(echo "$R" | code)"
+R=$(call GET "/api/platform/tenants/$ORG/payments"); expect "payments: no session" 401 "$(echo "$R" | code)"
 
 [ "$FAIL" = 0 ] && echo "e2e-platform: all passed" || { echo "e2e-platform: FAILED"; exit 1; }
