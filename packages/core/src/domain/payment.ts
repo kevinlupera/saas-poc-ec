@@ -109,11 +109,24 @@ const luhn = (digits: string) => {
   return sum % 10 === 0
 }
 
-/** A run of 13 to 19 digits (spaces or dashes between them allowed) that passes Luhn: a card number we must never store. */
+/** Numbers in a row with only spaces, dashes, dots, slashes or underscores between them. */
+const NUMBER_RUN = /\d+(?:[\s\p{Pd}./_]+\d+)*/gu
+
+/**
+ * 13 to 19 digits that pass Luhn: a card number we must never store. Every stretch of whole numbers in a run is
+ * tried, so neither the separators nor a date or an installment next to the card hides it.
+ */
 export const containsCardNumber = (text: string) =>
-  (text.match(/\d(?:[ -]?\d)*/g) ?? []).some((run) => {
-    const digits = run.replace(/\D/g, '')
-    return digits.length >= 13 && digits.length <= 19 && luhn(digits)
+  (text.match(NUMBER_RUN) ?? []).some((run) => {
+    const numbers = run.split(/\D+/)
+    return numbers.some((_, start) => {
+      let digits = ''
+      for (let i = start; i < numbers.length && digits.length < 19; i++) {
+        digits += numbers[i]
+        if (digits.length >= 13 && digits.length <= 19 && luhn(digits)) return true
+      }
+      return false
+    })
   })
 
 /** Recorded payments start here: an earlier date is a typo in the year. */
