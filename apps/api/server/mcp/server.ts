@@ -8,9 +8,13 @@ import {
   ForbiddenError,
   InvalidBusinessError,
   InvalidInvitationError,
+  InvalidScheduleError,
   InvalidServiceError,
   LastOwnerError,
+  OutsideOpeningHoursError,
   PlanLimitReachedError,
+  ProfessionalNotFoundError,
+  ProfessionalsOutsideError,
   ServiceNotFoundError,
   TeamTargetNotFoundError,
   TemplateLockedError,
@@ -23,10 +27,11 @@ import {
   type ModuleUseCases,
   type OnboardingUseCases,
   type Principal,
+  type ScheduleUseCases,
   type ServiceUseCases,
   type TeamUseCases,
 } from '@saas/core'
-import { planLimitReached } from '../utils/endpoints.ts'
+import { planLimitReached, scheduleConflict } from '../utils/endpoints.ts'
 import * as apiStatus from './tools/api-status.ts'
 import * as bookAppointment from './tools/book-appointment.ts'
 import * as businessProfile from './tools/business-profile.ts'
@@ -42,10 +47,13 @@ import * as updateService from './tools/update-service.ts'
 import * as acceptInvitation from './tools/accept-invitation.ts'
 import * as cancelInvitation from './tools/cancel-invitation.ts'
 import * as changeMemberRole from './tools/change-member-role.ts'
+import * as getSchedule from './tools/get-schedule.ts'
 import * as inviteMember from './tools/invite-member.ts'
 import * as listTeam from './tools/list-team.ts'
 import * as myInvitations from './tools/my-invitations.ts'
 import * as removeMember from './tools/remove-member.ts'
+import * as setOpeningHours from './tools/set-opening-hours.ts'
+import * as setProfessionalHours from './tools/set-professional-hours.ts'
 
 /** What a tool knows about the current MCP request. Built by routes/mcp.ts from the verified token. */
 export interface ToolContext {
@@ -65,6 +73,8 @@ export interface ToolContext {
   services: ServiceUseCases
   /** NA-13 team use cases from the composition root (a fake in tests). */
   team: TeamUseCases
+  /** NA-14 schedule use cases from the composition root (a fake in tests). */
+  schedules: ScheduleUseCases
 }
 
 /** Successful result: the value as text and as structured content. */
@@ -118,6 +128,17 @@ export function teamRefusal(e: unknown): CallToolResult {
   throw e
 }
 
+/** The schedule refusals (NA-14) an agent can act on, as the HTTP body would say them; anything else goes on to `guarded`. */
+export function scheduleRefusal(e: unknown): CallToolResult {
+  const refusal = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] })
+  if (e instanceof InvalidScheduleError) return refusal(e.message)
+  if (e instanceof ProfessionalNotFoundError) return refusal('Not found')
+  if (e instanceof OutsideOpeningHoursError || e instanceof ProfessionalsOutsideError) return refusal(JSON.stringify(scheduleConflict(e)))
+  if (e instanceof PlanLimitReachedError) return refusal(JSON.stringify(planLimitReached(e)))
+  if (e instanceof TenantSuspendedError) return refusal(JSON.stringify({ code: e.code, message: e.message }))
+  throw e
+}
+
 /** One MCP server per request (stateless transport). Every tool in ./tools is registered here. */
 export function createMcpServer(ctx: ToolContext) {
   // Portable, `eval`-free JSON Schema validator.
@@ -141,5 +162,8 @@ export function createMcpServer(ctx: ToolContext) {
   removeMember.register(server, ctx)
   myInvitations.register(server, ctx)
   acceptInvitation.register(server, ctx)
+  getSchedule.register(server, ctx)
+  setOpeningHours.register(server, ctx)
+  setProfessionalHours.register(server, ctx)
   return server
 }

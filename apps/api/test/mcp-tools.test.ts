@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { AlreadyOwnerError, ForbiddenError, makeServiceUseCases, makeTeamUseCases, type TeamStore, PlanLimitReachedError, SlotTakenError, type Service, type ServiceCatalog, TemplateLockedError, TenantSuspendedError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
+import { AlreadyOwnerError, ForbiddenError, makeScheduleUseCases, makeServiceUseCases, makeTeamUseCases, type ScheduleStore, type TeamStore, PlanLimitReachedError, SlotTakenError, type Service, type ServiceCatalog, TemplateLockedError, TenantSuspendedError, UnauthenticatedError, type BookAppointment, type BookAppointmentInput, type Principal } from '@saas/core'
 import { createMcpServer, type ToolContext } from '../server/mcp/server.ts'
 import { bookAppointment, enabledModules, tenantMe } from '../server/utils/endpoints.ts'
 
@@ -34,9 +34,15 @@ const unusedTeam = new Proxy({} as ToolContext['team'], {
   },
 })
 
+const unusedSchedules = new Proxy({} as ToolContext['schedules'], {
+  get: () => async () => {
+    throw new Error('schedules not expected in this test')
+  },
+})
+
 async function connect(ctx: Partial<ToolContext> & { principal: ToolContext['principal'] }) {
   const tenants: string[] = []
-  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, modules: unusedModules, onboarding: unusedOnboarding, services: unusedServices, team: unusedTeam, ...ctx })
+  const server = createMcpServer({ tokenTenantId: 't1', setTenant: (t) => tenants.push(t), bookAppointment: unusedBooking, modules: unusedModules, onboarding: unusedOnboarding, services: unusedServices, team: unusedTeam, schedules: unusedSchedules, ...ctx })
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'test', version: '0' })
   await Promise.all([server.connect(serverSide), client.connect(clientSide)])
@@ -48,9 +54,9 @@ const text = (r: unknown) => ((r as { content: { text: string }[] }).content[0]?
 test('every tool is listed; those that write say so, and only the type change and a removal are destructive', async () => {
   const { client } = await connect({ principal: async () => member })
   const { tools } = await client.listTools()
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['accept_invitation', 'api_status', 'book_appointment', 'business_profile', 'business_types', 'cancel_invitation', 'change_business_template', 'change_member_role', 'create_service', 'invite_member', 'list_services', 'list_team', 'me', 'my_invitations', 'register_business', 'remove_member', 'tenant_me', 'tenant_modules', 'update_service'])
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['accept_invitation', 'api_status', 'book_appointment', 'business_profile', 'business_types', 'cancel_invitation', 'change_business_template', 'change_member_role', 'create_service', 'get_schedule', 'invite_member', 'list_services', 'list_team', 'me', 'my_invitations', 'register_business', 'remove_member', 'set_opening_hours', 'set_professional_hours', 'tenant_me', 'tenant_modules', 'update_service'])
   for (const t of tools) {
-    const writes = ['accept_invitation', 'book_appointment', 'cancel_invitation', 'change_business_template', 'change_member_role', 'create_service', 'invite_member', 'register_business', 'remove_member', 'update_service'].includes(t.name)
+    const writes = ['accept_invitation', 'book_appointment', 'cancel_invitation', 'change_business_template', 'change_member_role', 'create_service', 'invite_member', 'register_business', 'remove_member', 'set_opening_hours', 'set_professional_hours', 'update_service'].includes(t.name)
     assert.equal(t.annotations?.readOnlyHint, !writes, t.name)
     if (writes) assert.equal(t.annotations?.destructiveHint, ['change_business_template', 'remove_member'].includes(t.name))
   }
@@ -346,4 +352,33 @@ test('my_invitations gives no id; accept_invitation joins as the user; refusals 
   assert.match(await refused({ invite: async () => 'too_many' }, 'invite_member', { email: 'a@x.co', role: 'admin' }), /"too_many_invitations"/)
   assert.match(await refused({ invite: async () => 'suspended' }, 'invite_member', { email: 'a@x.co', role: 'admin' }), /"tenant_suspended"/)
   assert.match(await refused({}, 'invite_member', { email: 'nope', role: 'admin' }), /^email /)
+})
+
+// --- NA-14: weekly hours -----------------------------------------------------------------------------------
+
+test('schedule tools: a professional reads only their own; writes send the week and name each refusal', async () => {
+  const blocks = [{ weekday: 1, start: '09:00', end: '13:00' }]
+  const id = args.professionalId
+  const stored = { timeZone: 'America/Guayaquil', blocks, professionals: [{ id, name: 'Ana', userId: 'u-pro', blocks }, { id: 'p2', name: 'Luis', userId: 'u2', blocks: [] }] }
+  const calls: unknown[] = []
+  const as = async (principal: Principal, over: Partial<ScheduleStore> = {}) => {
+    const store: ScheduleStore = { get: async () => stored, setOpening: async (...a) => (calls.push(a), stored), setProfessional: async (...a) => (calls.push(a), stored), ...over }
+    const { client } = await connect({ principal: async () => principal, schedules: makeScheduleUseCases(store) })
+    return (name: string, input: Record<string, unknown> = {}) => client.callTool({ name, arguments: input })
+  }
+  const boss: Principal = { kind: 'agent', id: 'u-boss', tenantId: 't1', role: 'admin' }
+  // The member behind a professional never leaves the API.
+  assert.deepEqual((await (await as(pro))('get_schedule')).structuredContent, { ...stored, professionals: [{ id, name: 'Ana', blocks }] })
+  assert.equal(text(await (await as(pro))('set_professional_hours', { professionalId: id, blocks })), 'Forbidden')
+  const call = await as(boss)
+  assert.equal(((await call('set_opening_hours', { blocks })).structuredContent as typeof stored).professionals.length, 2)
+  await call('set_professional_hours', { professionalId: id, blocks })
+  assert.deepEqual(calls, [['t1', blocks], ['t1', id, blocks]])
+  assert.match(text(await call('set_opening_hours', { blocks: [{ weekday: 1, start: '9', end: '10:00' }] })), /^blocks\[0\]\.start/)
+  assert.equal(text(await call('set_professional_hours', { professionalId: 'nope', blocks })), 'Not found')
+  const refused = await as(boss, { setOpening: async () => ({ outside: [{ id, name: 'Ana', weekdays: [6] }] }), setProfessional: async () => ({ outsideWeekdays: [0] }) })
+  const conflict = (r: unknown) => JSON.parse(text(r)) as Record<string, unknown>
+  assert.deepEqual({ ...conflict(await refused('set_opening_hours', { blocks })), message: '' }, { code: 'professionals_outside', message: '', weekdays: [], professionals: [{ id, name: 'Ana', weekdays: [6] }] })
+  assert.deepEqual({ ...conflict(await refused('set_professional_hours', { professionalId: id, blocks })), message: '' }, { code: 'outside_opening_hours', message: '', weekdays: [0], professionals: [] })
+  assert.match(text(await (await as(boss, { setOpening: async () => 'suspended' }))('set_opening_hours', { blocks })), /"tenant_suspended"/)
 })

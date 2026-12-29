@@ -2,8 +2,8 @@
 // Config arrives as `unknown` (Nitro runtimeConfig) and is validated here, so this file
 // has no Nitro auto-imports and typechecks the same from api and web.
 import { betterAuthIdentity, createAuth, createNotifications, makeOwnerInvitations, makeTeamInvitationMailer, makeSecretBox, mcpPrincipal, providerEmailSender, providerTester, resendSender, secretsKey, smtpSender } from '@saas/auth'
-import { authorizeAction, INVITATION_DAYS, makeTeamUseCases, MAX_INVITATIONS_PER_DAY, mayManageRole, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, makePaymentUseCases, makeBusinessUseCases, makeOnboardingUseCases, makeProviderUseCases, makeServiceUseCases, type ProviderKind, type TemplateContent } from '@saas/core'
-import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeSubscriptionPayments, makeBusinessProvisioning, makeBusinessOnboarding, makeProviderRegistry, makeServiceRepository, makeTeamRepository, revokePasswordResetTokens } from '@saas/db'
+import { authorizeAction, INVITATION_DAYS, makeTeamUseCases, MAX_INVITATIONS_PER_DAY, mayManageRole, makeAuthenticateRequest, makeBookAppointment, makeModuleUseCases, makePlanUseCases, makeDefaultMessageUseCases, makeTemplateUseCases, makeTenantUseCases, makeTrialUseCases, makePaymentUseCases, makeBusinessUseCases, makeOnboardingUseCases, makeProviderUseCases, makeScheduleUseCases, makeServiceUseCases, weekdaysOutside, type ProviderKind, type TemplateContent } from '@saas/core'
+import { createDb, findMemberRole, isTenantSuspended, makeBookingRepository, makeDefaultMessages, makeModuleCatalog, makePlanCatalog, makeTemplateCatalog, makeTenantAdmin, makeTrialStore, makeSubscriptionPayments, makeBusinessProvisioning, makeBusinessOnboarding, makeProviderRegistry, makeScheduleRepository, makeServiceRepository, makeTeamRepository, revokePasswordResetTokens } from '@saas/db'
 import { z } from 'zod'
 
 const ConfigSchema = z.object({
@@ -144,6 +144,8 @@ function build(rawConfig: unknown) {
       makeTeamRepository(db, { mayManageRole, invitationDays: INVITATION_DAYS, maxInvitationsPerDay: MAX_INVITATIONS_PER_DAY }),
       makeTeamInvitationMailer({ sendEmail, webOrigin: cfg.webOrigin }),
     ),
+    /** NA-14: opening hours and each professional's week. */
+    schedules: makeScheduleUseCases(makeScheduleRepository(db, { weekdaysOutside })),
     /** SA-17: global providers, credentials sealed with NITRO_PROVIDER_SECRETS_KEY. */
     providers: makeProviderUseCases(providerRegistry, providerTester),
     /** The notification queue: `process` is one worker run (to be scheduled). */

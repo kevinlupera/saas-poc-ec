@@ -12,7 +12,7 @@ const profile = ref<BusinessProfileView | null>(null)
 const me = ref<{ id: string; role?: string } | null>(null)
 const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
 const changing = ref(false)
-const section = ref<'services' | 'team' | null>(null)
+const section = ref<'services' | 'schedule' | 'team' | null>(null)
 const pending = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -165,11 +165,13 @@ onMounted(load)
       </form>
       <template v-else-if="section">
         <BusinessServices v-if="section === 'services'" :tenant-id="profile.tenantId" :can-manage="canManage" />
+        <BusinessSchedule v-else-if="section === 'schedule'" :tenant-id="profile.tenantId" :can-manage="canManage" />
         <BusinessTeam v-else-if="me" :tenant-id="profile.tenantId" :user-id="me.id" :is-owner="me.role === 'owner'" />
         <Button class="w-full" variant="outline" @click="closeSection">Volver a tu negocio</Button>
       </template>
       <template v-else>
         <Button class="w-full" @click="section = 'services'; notice = ''">Servicios</Button>
+        <Button class="w-full" @click="section = 'schedule'; notice = ''">Horarios</Button>
         <Button v-if="canManage" class="w-full" @click="section = 'team'; notice = ''">Equipo</Button>
         <!-- Reception and professionals do not see the settings (NA-13). -->
         <BusinessConfig v-if="canManage" title="Tu configuración" :terminology="profile.terminology" :services="profile.services" :fields="profile.fields" :policies="profile.policies" />
