@@ -106,6 +106,10 @@ The system SHALL let the owner change the business type while the business has n
 - **WHEN** the business has a service the owner created or edited
 - **THEN** changing the type keeps that service
 
+#### Scenario: Same type
+- **WHEN** the owner submits the type the business already has, even after staff published a newer version of it
+- **THEN** nothing changes
+
 #### Scenario: Unknown type
 - **WHEN** the new type does not exist
 - **THEN** the change is refused and the configuration stays as it was
