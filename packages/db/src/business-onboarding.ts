@@ -128,7 +128,7 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
         const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
         if (!org) return 'tenant_not_found' as const
         const [before] = await tx
-          .select({ suspendedAt: tenantAccount.suspendedAt, versionId: tenantAccount.templateVersionId })
+          .select({ suspendedAt: tenantAccount.suspendedAt, key: tenantAccount.vertical, versionId: tenantAccount.templateVersionId })
           .from(tenantAccount)
           .where(eq(tenantAccount.organizationId, tenantId))
         if (before?.suspendedAt) return 'suspended' as const
@@ -136,8 +136,8 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
         if (booked) return 'has_appointments' as const
         const template = await currentTemplate(tx, templateKey)
         if (!template) return 'template_not_found' as const
-        // Already on it (a repeated request): nothing to replace.
-        if (before?.versionId === template.versionId) return 'ok' as const
+        // Already of this type: nothing to replace, even if staff published a newer version since. A business keeps its own.
+        if (before?.versionId && before.key === template.key) return 'ok' as const
 
         // Only the samples nobody touched: any edit cleared the marker (trigger `service_touched`).
         await tx.delete(service).where(and(eq(service.tenantId, tenantId), eq(service.fromTemplate, true)))
