@@ -52,7 +52,7 @@ for (const path of ['/terms', '/privacy', '/support']) {
   })
 }
 
-for (const path of ['/login', '/registro', '/recuperar-contrasena', '/restablecer-contrasena', '/verificar-email', '/auth/complete', '/consent']) {
+for (const path of ['/login', '/registro', '/recuperar-contrasena', '/restablecer-contrasena', '/verificar-email', '/auth/complete', '/negocio', '/consent']) {
   test(`direct static route and reload: ${path}`, async ({ page }) => {
     await api(page)
     const response = await page.goto(path)
@@ -397,7 +397,7 @@ test('landing links, keyboard focus, mobile widths and theme stay usable', async
   await page.keyboard.press('Tab')
   await expect(page.getByLabel('Contraseña', { exact: true })).toBeFocused()
   await page.setViewportSize({ width: 320, height: 740 })
-  for (const path of ['/login', '/registro', '/recuperar-contrasena', '/restablecer-contrasena', '/verificar-email', '/auth/complete', '/consent']) {
+  for (const path of ['/login', '/registro', '/recuperar-contrasena', '/restablecer-contrasena', '/verificar-email', '/auth/complete', '/negocio', '/consent']) {
     await page.goto(path)
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)

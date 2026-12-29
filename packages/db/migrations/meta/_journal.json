@@ -120,6 +120,27 @@
       "when": 1798293145262,
       "tag": "0016_payment_reference_normalized",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798294190226,
+      "tag": "0017_business_profile",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798305649843,
+      "tag": "0018_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798312275766,
+      "tag": "0019_team",
+      "breakpoints": true
     }
   ]
 }

@@ -43,7 +43,7 @@ test('admin endpoints need a staff role with a verified second factor', () => {
 const fakeAuth = (user: Record<string, unknown>) =>
   ({
     api: {
-      getSession: async () => ({ session: { activeOrganizationId: null }, user: { id: 'u1', ...user } }),
+      getSession: async () => ({ session: { id: 's1', activeOrganizationId: null }, user: { id: 'u1', ...user } }),
       getActiveMember: async () => null,
       verifyApiKey: async () => ({ valid: false }),
     },
@@ -51,9 +51,9 @@ const fakeAuth = (user: Record<string, unknown>) =>
 
 test('session principal carries the platform role only with 2FA', async () => {
   const resolve = (user: Record<string, unknown>) => betterAuthIdentity(fakeAuth(user)).resolve(new Headers())
-  assert.deepEqual(await resolve(staff), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined, platformRole: 'superadmin' })
-  assert.deepEqual(await resolve(staffWithout2fa), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined, twoFactorRequired: true })
-  assert.deepEqual(await resolve(member), { kind: 'user', id: 'u1', tenantId: undefined, role: undefined })
+  assert.deepEqual(await resolve(staff), { kind: 'user', id: 'u1', sessionId: 's1', tenantId: undefined, role: undefined, platformRole: 'superadmin' })
+  assert.deepEqual(await resolve(staffWithout2fa), { kind: 'user', id: 'u1', sessionId: 's1', tenantId: undefined, role: undefined, twoFactorRequired: true })
+  assert.deepEqual(await resolve(member), { kind: 'user', id: 'u1', sessionId: 's1', tenantId: undefined, role: undefined })
 })
 
 test('a role change signs out only the user it actually changed', () => {

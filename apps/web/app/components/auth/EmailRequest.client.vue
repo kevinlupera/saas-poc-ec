@@ -34,7 +34,10 @@ async function submit() {
 <template>
   <div class="space-y-5">
     <AuthMessage v-if="invalidLink" error>El enlace no es válido o ha vencido. Solicita uno nuevo.</AuthMessage>
-    <AuthMessage v-else-if="verified">Tu email está verificado.</AuthMessage>
+    <template v-else-if="verified">
+      <AuthMessage>Tu email está verificado.</AuthMessage>
+      <Button as-child class="w-full"><NuxtLink to="/negocio">Continuar con mi negocio</NuxtLink></Button>
+    </template>
     <p v-if="verify && (!verified || invalidLink)" class="text-sm text-muted-foreground">Abre el enlace de tu correo para verificar tu email. Si ya lo hiciste, puedes intentar iniciar sesión. También puedes solicitar otro enlace aquí.</p>
     <form v-if="!verified || invalidLink" ref="form" novalidate class="space-y-4" :aria-busy="pending" @submit.prevent="submit">
       <AuthField id="email" v-model="email" label="Email" type="email" autocomplete="email" :error="fieldError" :disabled="pending" required />

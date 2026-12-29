@@ -21,6 +21,15 @@ const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 /** Who does the scheduled job's changes, in the histories. */
 export const TRIAL_JOB_ACTOR = 'system:trials'
 
+/**
+ * Scalar subquery: the version of plan `planId` a business lands on for free. Its current version if that costs 0, else
+ * its latest version that did; never a paid one (null if it never cost 0).
+ */
+export const freeVersionOf = (planId: string) => sql`(
+  select v.id from ${planVersion} v join ${plan} p on p.id = v.plan_id
+  where v.plan_id = ${planId} and v.price_cents = 0
+  order by (v.id = p.current_version_id) desc, v.version desc limit 1)`
+
 /** Driven adapter for the core `TrialStore` port (SA-08). Platform tables, plus the owner's email from Better Auth. */
 export function makeTrialStore(db: Db) {
   return {
@@ -162,12 +171,8 @@ export function makeTrialStore(db: Db) {
         // at the plan's current version if that costs 0 (staff may have migrated its subscribers meanwhile), else at its
         // latest version that did. Never the trial's plan, never a paid one.
         const [preTrialPlan] = sub.preTrial ? await tx.select({ planId: planVersion.planId }).from(planVersion).where(eq(planVersion.id, sub.preTrial)) : []
-        const landing = (planId: string) => sql`(
-          select v.id from ${planVersion} v join ${plan} p on p.id = v.plan_id
-          where v.plan_id = ${planId} and v.price_cents = 0
-          order by (v.id = p.current_version_id) desc, v.version desc limit 1)`
         const { rows } = await tx.execute<{ id: string | null }>(
-          preTrialPlan ? sql`select coalesce(${landing(preTrialPlan.planId)}, ${landing(action.freePlanId)}) as id` : sql`select ${landing(action.freePlanId)} as id`,
+          preTrialPlan ? sql`select coalesce(${freeVersionOf(preTrialPlan.planId)}, ${freeVersionOf(action.freePlanId)}) as id` : sql`select ${freeVersionOf(action.freePlanId)} as id`,
         )
         const next = rows[0]?.id ?? null
         if (next) {

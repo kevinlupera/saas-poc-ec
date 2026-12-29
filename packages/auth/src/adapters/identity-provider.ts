@@ -22,7 +22,7 @@ export function betterAuthIdentity(auth: Auth): IdentityProvider {
         const role = asRole(member?.role)
         // The role only counts if it belongs to the same tenant the session points at.
         // Platform staff role: only with a verified second factor (`resolvePlatformAccess`).
-        return { kind: 'user', id: session.user.id, tenantId: role ? tenantId : undefined, role, ...resolvePlatformAccess(session.user) }
+        return { kind: 'user', id: session.user.id, sessionId: session.session.id, tenantId: role ? tenantId : undefined, role, ...resolvePlatformAccess(session.user) }
       }
       const key = headers.get('x-api-key')
       if (key) {

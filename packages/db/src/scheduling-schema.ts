@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, foreignKey, integer, pgTable, smallint, text, time, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import { boolean, check, foreignKey, integer, jsonb, pgTable, smallint, text, time, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
 import { user } from './auth-schema.ts'
 
 // Business tables (tenant-isolated with `tenantRlsSql` in their migration). Instants are `timestamptz`
@@ -43,7 +43,10 @@ export const scheduleRule = pgTable(
   ],
 )
 
-/** A professional who takes appointments at one location. `user_id` links the member who may book their own agenda. */
+/**
+ * A professional who takes appointments at one location. `user_id` links the member who may book their own agenda.
+ * Archived when that member leaves the agenda (NA-13): not bookable and out of the plan's count, kept for its appointments.
+ */
 export const professional = pgTable(
   'professional',
   {
@@ -52,6 +55,7 @@ export const professional = pgTable(
     locationId: uuid('location_id').notNull(),
     name: text('name').notNull(),
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -84,7 +88,10 @@ export const professionalHours = pgTable(
   ],
 )
 
-/** A bookable service. Buffers occupy agenda time before and after the appointment but are not shown to clients. */
+/**
+ * A bookable service (NA-06). Buffers occupy agenda time before and after the appointment but are not shown to clients.
+ * Never deleted by the business, only archived: appointments refer to it. The checks repeat `validateService` in core.
+ */
 export const service = pgTable(
   'service',
   {
@@ -94,12 +101,46 @@ export const service = pgTable(
     durationMin: integer('duration_min').notNull(),
     bufferBeforeMin: integer('buffer_before_min').notNull().default(0),
     bufferAfterMin: integer('buffer_after_min').notNull().default(0),
+    description: text('description'),
+    category: text('category'),
+    /** `fixed`, `from` (a starting price) or `free`; null = not set. Only the first two have an amount. */
+    priceKind: text('price_kind').$type<'fixed' | 'from' | 'free'>(),
+    priceCents: integer('price_cents'),
+    /** Bookable by the business only, never offered to clients. */
+    hidden: boolean('hidden').notNull().default(false),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    /** A template sample nobody touched: any UPDATE clears it (trigger `service_touched`), and a type change removes it. */
+    fromTemplate: boolean('from_template').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     unique('service_tenant_id_id_unique').on(t.tenantId, t.id),
-    check('service_name_check', sql`length(btrim(${t.name})) > 0`),
-    check('service_duration_check', sql`${t.durationMin} > 0`),
-    check('service_buffers_check', sql`${t.bufferBeforeMin} >= 0 and ${t.bufferAfterMin} >= 0`),
+    check('service_name_check', sql`length(btrim(${t.name})) between 1 and 100`),
+    check('service_duration_check', sql`${t.durationMin} between 5 and 1440`),
+    check('service_buffers_check', sql`${t.bufferBeforeMin} between 0 and 240 and ${t.bufferAfterMin} between 0 and 240`),
+    check('service_text_check', sql`length(${t.description}) <= 1000 and length(${t.category}) <= 50`),
+    // `is true`: a null kind must not make the check null, which Postgres accepts.
+    check(
+      'service_price_check',
+      sql`case when ${t.priceKind} is null or ${t.priceKind} = 'free' then ${t.priceCents} is null else (${t.priceKind} in ('fixed', 'from') and ${t.priceCents} >= 0) is true end`,
+    ),
+  ],
+)
+
+/**
+ * A business's own configuration (NA-01): copied from its template's version when it is created or changes type, then
+ * the business's (a new template version never changes it). Shapes are `TemplateContent`'s in @saas/core, checked there.
+ */
+export const businessProfile = pgTable(
+  'business_profile',
+  {
+    tenantId: text('tenant_id').primaryKey(),
+    terminology: jsonb('terminology').notNull(),
+    fields: jsonb('fields').notNull(),
+    policies: jsonb('policies').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('business_profile_shape_check', sql`jsonb_typeof(${t.terminology}) = 'object' and jsonb_typeof(${t.fields}) = 'array' and jsonb_typeof(${t.policies}) = 'object'`),
   ],
 )

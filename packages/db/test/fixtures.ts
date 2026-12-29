@@ -50,7 +50,7 @@ export async function seedAgenda(db: Db, tenantId: string, opts: AgendaOptions =
 export async function cleanupTenants(owner: pg.Client, tenants: string[]): Promise<void> {
   await owner.query('BEGIN')
   await owner.query('SET LOCAL session_replication_role = replica')
-  for (const table of ['appointment_status_change', 'appointment', 'professional_hours', 'professional', 'service', 'schedule_rule', 'location']) {
+  for (const table of ['appointment_status_change', 'appointment', 'professional_hours', 'professional', 'service', 'schedule_rule', 'location', 'business_profile']) {
     await owner.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1)`, [tenants])
   }
   await owner.query('COMMIT')

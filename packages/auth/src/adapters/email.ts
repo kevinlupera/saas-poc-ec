@@ -9,6 +9,8 @@ export interface EmailMessage {
   html: string
 }
 
+export const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
 export type SendEmail = (message: EmailMessage, options?: { idempotencyKey?: string }) => Promise<void>
 
 /** Errors from opening a connection: the request never went out. */

@@ -1,6 +1,7 @@
-import { and, asc, eq, gt, lt, lte, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
 import type { Db } from './index.ts'
 import { appointment, appointmentStatusChange, type AppointmentStatusValue } from './appointment-schema.ts'
+import { organization } from './auth-schema.ts'
 import { location, professional, professionalHours, scheduleRule, service } from './scheduling-schema.ts'
 import { tenantAccount } from './platform-schema.ts'
 import { withTenant } from './tenant.ts'
@@ -84,13 +85,15 @@ export function makeBookingRepository(db: Db) {
           .select({ id: professional.id, userId: professional.userId, locationId: location.id, timeZone: location.timeZone })
           .from(professional)
           .innerJoin(location, and(eq(location.tenantId, professional.tenantId), eq(location.id, professional.locationId)))
-          .where(eq(professional.id, professionalId))
+          // Someone who left the agenda (NA-13) is not bookable.
+          .where(and(eq(professional.id, professionalId), isNull(professional.archivedAt)))
           .limit(1)
         if (!pro) return { found: false, missing: 'professional' } as const
         const [svc] = await tx
           .select({ id: service.id, durationMin: service.durationMin, bufferBeforeMin: service.bufferBeforeMin, bufferAfterMin: service.bufferAfterMin })
           .from(service)
-          .where(eq(service.id, serviceId))
+          // An archived service (NA-06) is not bookable; a hidden one is, since every booking path today is the business's own.
+          .where(and(eq(service.id, serviceId), isNull(service.archivedAt)))
           .limit(1)
         if (!svc) return { found: false, missing: 'service' } as const
 
@@ -153,12 +156,21 @@ export function makeBookingRepository(db: Db) {
      * and expired at or before `now` are cancelled first, each with a history row: the constraint cannot read the
      * clock, so an expired hold would block otherwise. If the insert fails, those cancellations roll back too.
      * `'plan_limit'` when the tenant's plan allows no more appointments this month. `'suspended'` when the tenant is
-     * suspended.
+     * suspended. `'service_not_found'` when the service was removed (a change of business type, NA-01) or archived (NA-06)
+     * since it was read, `'professional_not_found'` when the professional left the agenda since then (NA-13).
      */
-    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit' | 'suspended'> {
+    async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit' | 'suspended' | 'service_not_found' | 'professional_not_found'> {
       try {
         return await withTenant(db, row.tenantId, async (tx) => {
-          // Take the plan-limit lock (`plan_limit_check`, SA-07) before touching any row, whatever the tenant's plan, so
+          // Before any other lock, the organization row that leaving the agenda (NA-13) takes FOR NO KEY UPDATE: this
+          // booking either commits first and is counted there, or sees here that the professional left.
+          await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, row.tenantId)).for('share')
+          const [pro] = await tx.select({ id: professional.id }).from(professional).where(and(eq(professional.id, row.professionalId), isNull(professional.archivedAt)))
+          if (!pro) return 'professional_not_found' as const
+          // The same for the service: archiving or removing it (NA-06) waits for this lock.
+          const [svc] = await tx.select({ id: service.id }).from(service).where(and(eq(service.id, row.serviceId), isNull(service.archivedAt))).for('share')
+          if (!svc) return 'service_not_found' as const
+          // Take the plan-limit lock (`plan_limit_check`, SA-07) before touching any appointment, whatever the tenant's plan, so
           // a concurrent booking that holds it never waits on a hold this transaction cancels (a deadlock that would
           // read as a false 'taken'). Always, as staff can give the tenant a booking limit while this one runs; one
           // advisory lock per tenant is cheap. Re-entrant: the trigger taking it again later is a no-op.
