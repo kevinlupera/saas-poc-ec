@@ -30,6 +30,9 @@ export default defineEventHandler((event) => {
         bookAppointment: container.bookAppointment,
         modules: container.modules,
         onboarding: container.onboarding,
+        services: container.services,
+        team: container.team,
+        schedules: container.schedules,
       })
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       await server.connect(transport)

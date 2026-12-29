@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
-import { createDb, HOLD_EXPIRY_ACTOR, HOLD_EXPIRY_REASON, makeBookingRepository, schema, withTenant, type NewAppointmentRow } from '../src/index.ts'
+import { createDb, HOLD_EXPIRY_ACTOR, HOLD_EXPIRY_REASON, makeBookingRepository, makeServiceRepository, schema, withTenant, type NewAppointmentRow } from '../src/index.ts'
 import { cleanupTenants, seedAgenda, type Agenda } from './fixtures.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
@@ -128,6 +128,18 @@ test('insert: a service removed since it was read (a change of business type, NA
   assert.equal(await repo.insert(row(A, agenda, '10:00', '10:30')), 'service_not_found')
 })
 
+test('insert: waits for the service being archived at the same time, and then does not book it (NA-06)', async () => {
+  const agenda = await seedAgenda(app, A)
+  await owner.query('BEGIN')
+  await owner.query('UPDATE service SET archived_at = now() WHERE id = $1', [agenda.serviceId])
+  const booking = repo.insert(row(A, agenda, '10:00', '10:30'))
+  // Long enough for the booking to reach the lock; it cannot finish before the archiving commits.
+  const first = await Promise.race([booking, new Promise((resolve) => setTimeout(() => resolve('waiting'), 300))])
+  await owner.query('COMMIT')
+  assert.equal(first, 'waiting')
+  assert.equal(await booking, 'service_not_found')
+})
+
 test('insert: a confirmed appointment is created with its occupied time and creator', async () => {
   const agenda = await seedAgenda(app, A)
   const created = await repo.insert(row(A, agenda, '10:00', '10:30', { occupiedTo: at('10:45') }))
@@ -163,6 +175,31 @@ test('insert: a live hold makes the booking taken and stays held', async () => {
   assert.equal(await repo.insert(row(A, agenda, '10:00', '10:30')), 'taken')
   const [after] = await withTenant(app, A, (tx) => tx.select().from(schema.appointment).where(eq(schema.appointment.id, hold!.id)))
   assert.equal(after!.status, 'held')
+})
+
+test('loadContext: an archived service is not found, a hidden one is bookable (NA-06)', async () => {
+  const agenda = await seedAgenda(app, A)
+  const services = makeServiceRepository(app)
+  const load = () => repo.loadContext(A, agenda.professionalId, agenda.serviceId, window)
+  await services.update(A, agenda.serviceId, { hidden: true })
+  assert.equal((await load()).found, true)
+  await services.update(A, agenda.serviceId, { archived: true })
+  assert.deepEqual(await load(), { found: false, missing: 'service' })
+  await services.update(A, agenda.serviceId, { archived: false })
+  assert.equal((await load()).found, true)
+})
+
+const archive = (professionalId: string) => withTenant(app, A, (tx) => tx.update(schema.professional).set({ archivedAt: new Date() }).where(eq(schema.professional.id, professionalId)))
+
+test('a professional who left the agenda is not found, also when they left after the context was read (NA-13)', async () => {
+  const agenda = await seedAgenda(app, A)
+  await insert(A, agenda, '10:00', '10:30', { status: 'held', holdExpiresAt: at('07:00') })
+  await archive(agenda.professionalId)
+  assert.deepEqual(await repo.loadContext(A, agenda.professionalId, agenda.serviceId, window), { found: false, missing: 'professional' })
+  assert.equal(await repo.insert(row(A, agenda, '10:00', '10:30')), 'professional_not_found')
+  // Nothing was written: the expired hold is still there.
+  const [hold] = await withTenant(app, A, (tx) => tx.select().from(schema.appointment).where(eq(schema.appointment.professionalId, agenda.professionalId)))
+  assert.equal(hold!.status, 'held')
 })
 
 // --- Concurrency (issue #4 criterion) ------------------------------------------------------------------

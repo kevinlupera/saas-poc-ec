@@ -1,8 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { DeliveryUncertainError, type OwnerEmailResult } from '@saas/core'
-import type { SendEmail } from './email.ts'
-
-const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+import { escapeHtml, type SendEmail } from './email.ts'
 
 /** How long the owner's link to set a first password works (SA-05). After that, "¿Olvidaste tu contraseña?" sends a new one. */
 export const OWNER_INVITATION_DAYS = 7

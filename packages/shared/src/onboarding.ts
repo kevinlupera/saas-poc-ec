@@ -26,7 +26,7 @@ export const BusinessProfileSchema = z.object({
   terminology: Preloaded.shape.terminology.nullable(),
   fields: Preloaded.shape.fields,
   policies: Preloaded.shape.policies.nullable(),
-  services: z.array(z.object({ id: z.string(), name: z.string(), durationMin: z.number() })),
+  services: z.array(z.object({ id: z.string(), name: z.string(), durationMin: z.number(), hidden: z.boolean().describe('Only the business can book it: never offer or mention it to a client') })),
   canChangeTemplate: z.boolean(),
 })
 export type BusinessProfileView = z.infer<typeof BusinessProfileSchema>

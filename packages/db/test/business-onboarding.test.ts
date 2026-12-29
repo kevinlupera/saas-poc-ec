@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
-import { createDb, makeBusinessOnboarding, makeTemplateCatalog, schema, withTenant } from '../src/index.ts'
+import { createDb, makeBusinessOnboarding, makeServiceRepository, makeTemplateCatalog, schema, withTenant } from '../src/index.ts'
 import { cleanupTenants, seedAgenda } from './fixtures.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
@@ -13,7 +13,7 @@ const APP_URL = process.env.APP_DATABASE_URL ?? 'postgres://saas_app:saas_app@lo
 
 interface Content {
   terminology: { professional: { singular: string } }
-  services: { name: string; durationMin: number }[]
+  services: { name: string; durationMin: number; priceCents: number | null }[]
   fields: { key: string }[]
   policies: { slotIntervalMin: number }
 }
@@ -145,6 +145,46 @@ test('change type: the configuration and untouched samples are replaced; added a
   assert.deepEqual((await onboarding.profile(tenantId))!.services, profile!.services)
   assert.equal(await onboarding.changeTemplate(tenantId, 'nope'), 'template_not_found')
   assert.equal(await onboarding.changeTemplate(`org-${randomUUID()}`, 'barberia'), 'tenant_not_found')
+})
+
+test('register: samples keep their price, as a fixed one, or none when the template sets none', async () => {
+  const content = await contentOf('barberia')
+  const expected = content.services.map((s) => [s.name, s.priceCents === null ? null : { kind: 'fixed', amountCents: s.priceCents }])
+  const stored = (await makeServiceRepository(app).list(await register(), true)).map((s) => [s.name, s.price])
+  assert.deepEqual(Object.fromEntries(stored), Object.fromEntries(expected))
+})
+
+test('change type: a sample with only its price edited stays, and so does an archived one', async () => {
+  const tenantId = await register()
+  const services = makeServiceRepository(app)
+  const [priced, archived, ...untouched] = await services.list(tenantId, false)
+  await services.update(tenantId, priced!.id, { price: { kind: 'from', amountCents: 123 } })
+  await services.update(tenantId, archived!.id, { archived: true })
+  assert.equal(await onboarding.changeTemplate(tenantId, 'consultorio'), 'ok')
+  const after = await services.list(tenantId, true)
+  const kept = (id: string) => after.some((s) => s.id === id)
+  assert.ok(kept(priced!.id) && kept(archived!.id))
+  assert.ok(!untouched.some((s) => kept(s.id)))
+  // The profile lists active services only.
+  assert.equal((await onboarding.profile(tenantId))!.services.some((s) => s.id === archived!.id), false)
+})
+
+test('profile: a hidden service is listed and says so', async () => {
+  const tenantId = await register()
+  const services = makeServiceRepository(app)
+  const [hidden, shown] = await services.list(tenantId, false)
+  await services.update(tenantId, hidden!.id, { hidden: true })
+  const listed = (await onboarding.profile(tenantId))!.services
+  assert.deepEqual([hidden!, shown!].map((s) => listed.find((l) => l.id === s.id)?.hidden), [true, false])
+})
+
+test('change type: a service edited at the same time is either kept or gone, never a deadlock', async () => {
+  const tenantId = await register()
+  const [sample] = await makeServiceRepository(app).list(tenantId, false)
+  const [changed, edited] = await Promise.all([onboarding.changeTemplate(tenantId, 'consultorio'), makeServiceRepository(app2).update(tenantId, sample!.id, { hidden: true })])
+  assert.equal(changed, 'ok')
+  const kept = (await makeServiceRepository(app).list(tenantId, true)).some((s) => s.id === sample!.id)
+  assert.equal(kept, edited !== 'not_found')
 })
 
 test('change type: the type it already has changes nothing, also after staff publish a newer version', async () => {
