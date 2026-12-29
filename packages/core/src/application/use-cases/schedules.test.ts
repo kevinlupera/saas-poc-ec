@@ -27,9 +27,9 @@ function setup(over: Partial<ScheduleStore> = {}) {
   return { uc: makeScheduleUseCases(store), calls }
 }
 
-test('get: everyone with agenda:all, only oneself with agenda:own', async () => {
+test('get: everyone with agenda:all or business:settings, only oneself with agenda:own', async () => {
   const { uc } = setup()
-  for (const p of [as('owner'), as('recepcion'), key('agenda:all')]) assert.deepEqual(await uc.get(p, 't1'), stored)
+  for (const p of [as('owner'), as('recepcion'), key('agenda:all'), key('business:settings'), key('agenda:own', 'business:settings')]) assert.deepEqual(await uc.get(p, 't1'), stored)
   assert.deepEqual(await uc.get(as('profesional'), 't1'), { ...stored, professionals: [ana] })
   assert.deepEqual((await uc.get(key('agenda:own'), 't1')).professionals, [])
   for (const [p, tenant] of [[as('owner'), 't2'], [as('profesional'), 't2'], [key('business:revenue'), 't1']] as const) await assert.rejects(uc.get(p, tenant), ForbiddenError)

@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'getSchedule',
     summary: "Weekly hours of the business and its professionals",
     description:
-      "Requires `agenda:all` (every professional) or `agenda:own` (only the caller's own hours; an API key has none) inside the tenant. Local times of the business's location. Working hours, not free times (NA-14).",
+      "Requires `agenda:all` or `business:settings` (every professional), or `agenda:own` (only the caller's own hours; an API key has none) inside the tenant. Local times of the business's location. Working hours, not free times (NA-14).",
     security: [{ sessionCookie: [] }, { apiKey: [] }],
     parameters: [{ in: 'path', name: 'tenantId', required: true, description: 'Organization id', schema: { type: 'string' } }],
     responses: {

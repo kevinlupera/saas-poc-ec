@@ -37,7 +37,7 @@ The system SHALL refuse a professional's hours that leave the opening hours, nam
 - **THEN** the change is accepted and that professional has no hours if they return
 
 ### Requirement: Who reads and who writes
-Only an owner, an admin or an API key with the business settings scope SHALL set hours. Reception SHALL read everyone's hours; a professional SHALL read only their own. Anyone else SHALL get the same forbidden answer. A suspended business SHALL change nothing.
+Only an owner, an admin or an API key with the business settings scope SHALL set hours. Whoever sets hours, and reception, SHALL read everyone's hours; a professional SHALL read only their own. Anyone else SHALL get the same forbidden answer. A suspended business SHALL change nothing.
 
 #### Scenario: Professional
 - **WHEN** a professional reads the schedule, then tries to set their own hours

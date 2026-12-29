@@ -1,5 +1,6 @@
 import { PlanLimitReachedError } from '../../domain/plan.ts'
 import type { Principal } from '../../domain/principal.ts'
+import type { Action } from '../../domain/role.ts'
 import { OutsideOpeningHoursError, ProfessionalNotFoundError, ProfessionalsOutsideError, validateWeek, type Schedule } from '../../domain/schedule.ts'
 import { TenantSuspendedError } from '../../domain/tenant.ts'
 import { ForbiddenError } from '../errors.ts'
@@ -8,24 +9,23 @@ import { authorizeAction } from './authorize-action.ts'
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
-/** Whether the caller sees everyone's agenda or only their own; throws when neither. */
-function seesAll(principal: Principal, tenantId: string): boolean {
+function allowed(principal: Principal, action: Action, tenantId: string): boolean {
   try {
-    authorizeAction(principal, 'agenda:all', tenantId)
+    authorizeAction(principal, action, tenantId)
     return true
   } catch (e) {
-    if (!(e instanceof ForbiddenError)) throw e
-    authorizeAction(principal, 'agenda:own', tenantId)
-    return false
+    if (e instanceof ForbiddenError) return false
+    throw e
   }
 }
 
-/** NA-14: whoever changes the business's settings sets the hours; whoever has an agenda reads them. */
+/** NA-14: whoever changes the business's settings sets the hours; whoever sets them or has an agenda reads them. */
 export function makeScheduleUseCases(store: ScheduleStore) {
   return {
-    /** With `agenda:all`, every professional's hours; with `agenda:own`, only the caller's. */
+    /** With `agenda:all`, or `business:settings` (it writes them all), every professional's hours; with `agenda:own`, only the caller's. */
     async get(principal: Principal, tenantId: string): Promise<Schedule> {
-      const all = seesAll(principal, tenantId)
+      const all = allowed(principal, 'agenda:all', tenantId) || allowed(principal, 'business:settings', tenantId)
+      if (!all) authorizeAction(principal, 'agenda:own', tenantId)
       const schedule = await store.get(tenantId)
       return all ? schedule : { ...schedule, professionals: schedule.professionals.filter((p) => p.userId === principal.id) }
     },
