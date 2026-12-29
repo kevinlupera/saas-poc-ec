@@ -6,12 +6,13 @@ import { authorizeAction } from './authorize-action.ts'
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
-/** NA-06: whoever books needs the list; only who changes the business's settings writes it. */
+/** NA-06: whoever books or writes it needs the list; only who changes the business's settings writes it. */
 export function makeServiceUseCases(store: ServiceCatalog) {
   return {
     async list(principal: Principal, tenantId: string, options: { includeArchived?: boolean } = {}): Promise<Service[]> {
-      // Either agenda scope books (an API key may hold only `agenda:all`), so either one lists.
-      authorizeAction(principal, principal.scopes?.includes('agenda:all') ? 'agenda:all' : 'agenda:own', tenantId)
+      // An API key may hold only one scope: either agenda one books and `business:settings` writes, so each of them lists.
+      const scope = (['agenda:all', 'business:settings'] as const).find((s) => principal.scopes?.includes(s))
+      authorizeAction(principal, scope ?? 'agenda:own', tenantId)
       return await store.list(tenantId, options.includeArchived === true)
     },
 
