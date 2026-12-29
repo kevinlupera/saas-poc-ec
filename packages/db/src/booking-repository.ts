@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
+import { organization } from './auth-schema.ts'
 import type { Db } from './index.ts'
 import { appointment, appointmentStatusChange, type AppointmentStatusValue } from './appointment-schema.ts'
 import { location, professional, professionalHours, scheduleRule, service } from './scheduling-schema.ts'
@@ -154,12 +155,18 @@ export function makeBookingRepository(db: Db) {
      * and expired at or before `now` are cancelled first, each with a history row: the constraint cannot read the
      * clock, so an expired hold would block otherwise. If the insert fails, those cancellations roll back too.
      * `'plan_limit'` when the tenant's plan allows no more appointments this month. `'suspended'` when the tenant is
-     * suspended. `'service_not_found'` when the service was removed since it was read (a change of business type, NA-01).
+     * suspended. `'service_not_found'` when the service was removed (a change of business type, NA-01) or
+     * archived (NA-06) since it was read.
      */
     async insert(row: NewAppointmentRow): Promise<BookedAppointmentRow | 'taken' | 'plan_limit' | 'suspended' | 'service_not_found'> {
       try {
         return await withTenant(db, row.tenantId, async (tx) => {
-          // Take the plan-limit lock (`plan_limit_check`, SA-07) before touching any row, whatever the tenant's plan, so
+          // Read again under a lock that archiving or removing it waits for: `loadContext` read it in another transaction.
+          // The organization row goes first, as in every write that touches a service's row, or the two can deadlock.
+          await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, row.tenantId)).for('share')
+          const [svc] = await tx.select({ id: service.id }).from(service).where(and(eq(service.id, row.serviceId), isNull(service.archivedAt))).for('share')
+          if (!svc) return 'service_not_found' as const
+          // Take the plan-limit lock (`plan_limit_check`, SA-07) before touching any appointment, whatever the tenant's plan, so
           // a concurrent booking that holds it never waits on a hold this transaction cancels (a deadlock that would
           // read as a false 'taken'). Always, as staff can give the tenant a booking limit while this one runs; one
           // advisory lock per tenant is cheap. Re-entrant: the trigger taking it again later is a no-op.
@@ -201,7 +208,6 @@ export function makeBookingRepository(db: Db) {
         // The survivor holds the time, so the aborted one lost the race like on 23P01.
         const code = sqlState(e)
         if (code === '23P01' || code === '40P01') return 'taken'
-        if (code === '23503' && constraintOf(e) === 'appointment_service_fk') return 'service_not_found'
         // The tenant's plan allows no more appointments this month (`appointment_plan_limit` trigger, SA-07).
         if (code === '23514' && constraintOf(e) === 'plan_limit_bookings') return 'plan_limit'
         // Staff suspended the tenant: its data is read-only (`tenant_writable_check` trigger, SA-03).

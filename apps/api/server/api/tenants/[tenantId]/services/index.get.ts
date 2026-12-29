@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'listServices',
     summary: "This business's services",
     description:
-      "Requires `agenda:own` or `agenda:all` inside the tenant (any member, or a key with either scope). Every service with its price, buffers and whether it is hidden, sorted by name; archived ones only with `archived=true` (NA-06). For the business itself: buffers and hidden services are never for clients.",
+      "Requires `agenda:own`, `agenda:all` or `business:settings` inside the tenant (any member, or a key with one of those scopes). Every service with its price, buffers and whether it is hidden, sorted by name; archived ones only with `archived=true` (NA-06). For the business itself: buffers and hidden services are never for clients.",
     security: [{ sessionCookie: [] }, { apiKey: [] }],
     parameters: [{ in: 'path', name: 'tenantId', required: true, description: 'Organization id', schema: { type: 'string' } }, { in: 'query', name: 'archived', required: false, description: '`true` to include archived services', schema: { type: 'boolean' } }],
     responses: {

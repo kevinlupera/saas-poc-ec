@@ -23,9 +23,9 @@ function setup(over: Partial<ServiceCatalog> = {}) {
   return { uc: makeServiceUseCases(store), calls }
 }
 
-test('list: any member and any agenda scope; archived only when asked', async () => {
+test('list: any member, any agenda scope and whoever writes the catalog; archived only when asked', async () => {
   const { uc, calls } = setup()
-  for (const p of [as('owner'), as('recepcion'), as('profesional'), key('agenda:own'), key('agenda:all')]) assert.deepEqual(await uc.list(p, 't1'), [stored])
+  for (const p of [as('owner'), as('recepcion'), as('profesional'), key('agenda:own'), key('agenda:all'), key('business:settings')]) assert.deepEqual(await uc.list(p, 't1'), [stored])
   await uc.list(as('owner'), 't1', { includeArchived: true })
   assert.deepEqual([calls[0], calls.at(-1)], [['list', 't1', false], ['list', 't1', true]])
   await assert.rejects(uc.list(as('owner'), 't2'), ForbiddenError)

@@ -56,7 +56,7 @@ A service's price SHALL be fixed (an amount), from (a starting amount), free (no
 - **THEN** that service is stored with price not set
 
 ### Requirement: List services
-The system SHALL let any member of the business, and an API key or agent with an agenda scope, list its services with every stored field, sorted by name. Archived services SHALL be left out unless the caller asks for them.
+The system SHALL let any member of the business, and an API key or agent with an agenda scope or the business settings scope, list its services with every stored field, sorted by name. Archived services SHALL be left out unless the caller asks for them.
 
 #### Scenario: Receptionist lists services
 - **WHEN** a receptionist lists the services of their business
@@ -98,6 +98,10 @@ The system SHALL NOT delete services. An admin SHALL be able to archive a servic
 #### Scenario: Book an archived service
 - **WHEN** anyone books an archived service
 - **THEN** it is refused as service not found
+
+#### Scenario: Archived while someone books it
+- **WHEN** a service is archived between a booking's check and its creation
+- **THEN** the booking answers as for an unknown service and no appointment is created
 
 #### Scenario: Restore
 - **WHEN** an admin restores an archived service

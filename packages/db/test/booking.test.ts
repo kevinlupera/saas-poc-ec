@@ -128,6 +128,18 @@ test('insert: a service removed since it was read (a change of business type, NA
   assert.equal(await repo.insert(row(A, agenda, '10:00', '10:30')), 'service_not_found')
 })
 
+test('insert: waits for the service being archived at the same time, and then does not book it (NA-06)', async () => {
+  const agenda = await seedAgenda(app, A)
+  await owner.query('BEGIN')
+  await owner.query('UPDATE service SET archived_at = now() WHERE id = $1', [agenda.serviceId])
+  const booking = repo.insert(row(A, agenda, '10:00', '10:30'))
+  // Long enough for the booking to reach the lock; it cannot finish before the archiving commits.
+  const first = await Promise.race([booking, new Promise((resolve) => setTimeout(() => resolve('waiting'), 300))])
+  await owner.query('COMMIT')
+  assert.equal(first, 'waiting')
+  assert.equal(await booking, 'service_not_found')
+})
+
 test('insert: a confirmed appointment is created with its occupied time and creator', async () => {
   const agenda = await seedAgenda(app, A)
   const created = await repo.insert(row(A, agenda, '10:00', '10:30', { occupiedTo: at('10:45') }))
