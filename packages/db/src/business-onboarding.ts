@@ -128,7 +128,7 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
         const [org] = await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, tenantId)).for('no key update')
         if (!org) return 'tenant_not_found' as const
         const [before] = await tx
-          .select({ suspendedAt: tenantAccount.suspendedAt, versionId: tenantAccount.templateVersionId, content: verticalTemplateVersion.content })
+          .select({ suspendedAt: tenantAccount.suspendedAt, key: tenantAccount.vertical, versionId: tenantAccount.templateVersionId, content: verticalTemplateVersion.content })
           .from(tenantAccount)
           .leftJoin(verticalTemplateVersion, eq(verticalTemplateVersion.id, tenantAccount.templateVersionId))
           .where(eq(tenantAccount.organizationId, tenantId))
@@ -137,8 +137,8 @@ export function makeBusinessOnboarding<C extends PreloadedContent>(db: Db) {
         if (booked) return 'has_appointments' as const
         const template = await currentTemplate(tx, templateKey)
         if (!template) return 'template_not_found' as const
-        // Already on it (a repeated request): nothing to replace.
-        if (before?.versionId === template.versionId) return 'ok' as const
+        // Already of this type: nothing to replace, even if staff published a newer version since. A business keeps its own.
+        if (before?.versionId && before.key === template.key) return 'ok' as const
 
         // Only the services still exactly as the earlier template left them: one the business added or edited stays.
         const samples = sampleServices(before?.content)

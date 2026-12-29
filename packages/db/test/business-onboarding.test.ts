@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
-import { createDb, makeBusinessOnboarding, schema, withTenant } from '../src/index.ts'
+import { createDb, makeBusinessOnboarding, makeTemplateCatalog, schema, withTenant } from '../src/index.ts'
 import { cleanupTenants, seedAgenda } from './fixtures.ts'
 
 const OWNER_URL = process.env.DATABASE_URL ?? 'postgres://saas:saas@localhost:5433/saas'
@@ -24,6 +24,7 @@ const app2 = createDb(APP_URL)
 const onboarding = makeBusinessOnboarding<Content>(app)
 const run = randomUUID().slice(0, 8)
 const tenants: string[] = []
+const templateIds: string[] = []
 let n = 0
 
 const addSession = async (userId: string, active: string | null) => {
@@ -57,6 +58,8 @@ after(async () => {
   await owner.query('SET LOCAL session_replication_role = replica')
   for (const table of ['subscription_event', 'tenant_subscription', 'tenant_account', 'member']) await owner.query(`DELETE FROM ${table} WHERE organization_id = ANY($1)`, [tenants])
   await owner.query('DELETE FROM organization WHERE id = ANY($1)', [tenants])
+  await owner.query('DELETE FROM vertical_template WHERE id = ANY($1)', [templateIds])
+  await owner.query('DELETE FROM vertical_template_version WHERE template_id = ANY($1)', [templateIds])
   await owner.query('DELETE FROM session WHERE user_id LIKE $1', [`u-${run}-%`])
   await owner.query('DELETE FROM "user" WHERE id LIKE $1', [`u-${run}-%`])
   await owner.query('COMMIT')
@@ -142,6 +145,24 @@ test('change type: the configuration and untouched samples are replaced; added a
   assert.deepEqual((await onboarding.profile(tenantId))!.services, profile!.services)
   assert.equal(await onboarding.changeTemplate(tenantId, 'nope'), 'template_not_found')
   assert.equal(await onboarding.changeTemplate(`org-${randomUUID()}`, 'barberia'), 'tenant_not_found')
+})
+
+test('change type: the type it already has changes nothing, also after staff publish a newer version', async () => {
+  const catalog = makeTemplateCatalog(app)
+  const content = await contentOf('barberia')
+  const key = `own-${run}`
+  const v1 = await catalog.create({ key, name: 'Tipo de prueba', content, actorId: 'test' })
+  assert.ok(v1 !== 'key_taken')
+  templateIds.push(v1.id)
+  const tenantId = await register({ templateKey: key })
+  const before = await onboarding.profile(tenantId)
+  const newer = { ...content, policies: { ...content.policies, slotIntervalMin: content.policies.slotIntervalMin + 5 }, services: [{ name: 'Nuevo', durationMin: 25 }] }
+  const v2 = await catalog.publishVersion(v1.id, { name: 'Tipo de prueba', content: newer, baseVersionId: v1.current.id, actorId: 'test' })
+  assert.ok(typeof v2 !== 'string')
+  assert.equal(await onboarding.changeTemplate(tenantId, key), 'ok')
+  assert.deepEqual(await onboarding.profile(tenantId), before)
+  const { rows } = await owner.query('SELECT template_version_id FROM tenant_account WHERE organization_id = $1', [tenantId])
+  assert.equal(rows[0].template_version_id, v1.current.id)
 })
 
 const book = async (tenantId: string) => {
