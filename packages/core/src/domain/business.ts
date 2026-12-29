@@ -61,6 +61,11 @@ export class OwnerNotFoundError extends Error {
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{1,48})[a-z0-9]$/
 // Deliberately loose: one @, something on each side, a dot in the domain. The invitation proves the address.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+/** The email trimmed and lowercased, or undefined when it is not one. */
+export const asEmail = (value: unknown): string | undefined => {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return email.length <= 254 && EMAIL.test(email) ? email : undefined
+}
 /** The history row says "Alta asistida: " before the staff reason, within its 500 characters. */
 const MAX_REASON = 450
 
@@ -85,8 +90,8 @@ export function validateRegistration(input: Record<string, unknown>): BusinessRe
 /** Checks and normalizes a new business (slug and email lowercased). Throws `InvalidBusinessError`. */
 export function validateNewBusiness(input: Record<string, unknown>): NewBusiness {
   const registration = validateRegistration(input)
-  const ownerEmail = typeof input.ownerEmail === 'string' ? input.ownerEmail.trim().toLowerCase() : ''
-  if (ownerEmail.length > 254 || !EMAIL.test(ownerEmail)) throw new InvalidBusinessError('ownerEmail must be an email address')
+  const ownerEmail = asEmail(input.ownerEmail)
+  if (!ownerEmail) throw new InvalidBusinessError('ownerEmail must be an email address')
   if (input.trial !== undefined && typeof input.trial !== 'boolean') throw new InvalidBusinessError('trial must be true or false')
   return {
     ...registration,

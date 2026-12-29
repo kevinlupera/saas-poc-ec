@@ -1,7 +1,7 @@
-import { and, asc, eq, isNull, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { appointment } from './appointment-schema.ts'
-import { member, organization, session, user } from './auth-schema.ts'
-import { copyTemplate, currentTemplate, insertOrganization, setUpBusiness } from './business-setup.ts'
+import { member, organization, user } from './auth-schema.ts'
+import { activate, copyTemplate, currentTemplate, insertOrganization, setUpBusiness } from './business-setup.ts'
 import type { Db } from './index.ts'
 import { plan, tenantAccount, trialPolicy, verticalTemplate, verticalTemplateVersion } from './platform-schema.ts'
 import { businessProfile, service } from './scheduling-schema.ts'
@@ -26,21 +26,6 @@ export interface BusinessProfileRow<C extends PreloadedContent> {
   policies: C['policies'] | null
   services: { id: string; name: string; durationMin: number; hidden: boolean }[]
   canChangeTemplate: boolean
-}
-
-/**
- * Makes `tenantId` the active business of the user's sessions that have none, or one the user no longer belongs to
- * (removing a member leaves their sessions in it), and of `sessionId`. Sessions at work in another business stay there.
- */
-async function activate(tx: Tx, tenantId: string, userId: string, sessionId?: string): Promise<void> {
-  const membership = tx
-    .select({ id: member.id })
-    .from(member)
-    .where(and(eq(member.userId, userId), sql`${member.organizationId} = "session"."active_organization_id"`))
-  await tx
-    .update(session)
-    .set({ activeOrganizationId: tenantId })
-    .where(and(eq(session.userId, userId), or(isNull(session.activeOrganizationId), notExists(membership), sessionId ? eq(session.id, sessionId) : undefined)))
 }
 
 /** Driven adapter for the core `BusinessOnboarding` port (NA-01). */

@@ -97,7 +97,9 @@ test('no type change with bookings, nor for staff who do not manage the business
   await page.unrouteAll()
   await api(page, { registered: true, role: 'recepcion' })
   await page.reload()
-  await expect(page.getByRole('region', { name: 'Tu configuración' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Servicios' })).toBeVisible()
+  // Reception does not see the settings at all (NA-13).
+  await expect(page.getByRole('region', { name: 'Tu configuración' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Cambiar tipo de negocio' })).toHaveCount(0)
 })
 

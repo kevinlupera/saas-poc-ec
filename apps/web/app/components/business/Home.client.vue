@@ -9,9 +9,10 @@ const { $api } = useNuxtApp()
 const status = ref<'loading' | 'signed-out' | 'failed' | 'new' | 'ready'>('loading')
 const types = ref<BusinessTypeView[]>([])
 const profile = ref<BusinessProfileView | null>(null)
-const canManage = ref(false)
+const me = ref<{ id: string; role?: string } | null>(null)
+const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
 const changing = ref(false)
-const showServices = ref(false)
+const section = ref<'services' | 'schedule' | 'team' | null>(null)
 const pending = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -27,6 +28,9 @@ watch(
 )
 watch(form, () => (errors.value = {}))
 const formElement = ref<HTMLFormElement | null>(null)
+// The link of an invitation email (NA-13).
+const route = useRoute()
+const invited = computed(() => route.hash.startsWith('#invitacion='))
 const typeName = computed(() => types.value.find((t) => t.key === profile.value?.templateKey)?.name ?? profile.value?.templateKey)
 
 const MESSAGES: Record<string, string> = {
@@ -41,10 +45,10 @@ const codeOf = (cause: unknown) => (cause as Failure)?.data?.data?.code ?? (caus
 async function load() {
   status.value = 'loading'
   try {
-    const me = await $api('/api/me')
+    const caller = await $api('/api/me')
+    me.value = caller
     types.value = (await $api<{ types: BusinessTypeView[] }>('/api/business-types')).types
-    profile.value = me.tenantId ? await $api<BusinessProfileView>(`/api/tenants/${encodeURIComponent(me.tenantId)}/profile`) : null
-    canManage.value = me.role === 'owner' || me.role === 'admin'
+    profile.value = caller.tenantId ? await $api<BusinessProfileView>(`/api/tenants/${encodeURIComponent(caller.tenantId)}/profile`) : null
     status.value = profile.value ? 'ready' : 'new'
   } catch (cause) {
     status.value = (cause as Failure)?.status === 401 ? 'signed-out' : 'failed'
@@ -104,9 +108,17 @@ async function change() {
 }
 
 /** Back from the services (NA-06): the summary lists them, so it is read again. */
-async function closeServices() {
-  showServices.value = false
+async function closeSection() {
+  section.value = null
   await load()
+}
+
+/** Joined another business (NA-13): this session is in it now. */
+async function joined(businessName?: string) {
+  section.value = null
+  changing.value = false
+  await load()
+  notice.value = businessName ? `Ya eres parte del equipo de ${businessName}.` : 'Ya eres parte del equipo.'
 }
 
 onMounted(load)
@@ -114,10 +126,13 @@ onMounted(load)
 
 <template>
   <div class="space-y-5">
+    <BusinessInvitations v-if="status === 'new' || status === 'ready'" @joined="joined" />
     <p v-if="status === 'loading'" role="status" class="text-sm text-muted-foreground">Cargando tu negocio…</p>
     <template v-else-if="status === 'signed-out'">
-      <AuthMessage error>No hay una sesión activa.</AuthMessage>
+      <AuthMessage v-if="invited">Te invitaron a un equipo. Inicia sesión con el email que recibió la invitación, o crea tu cuenta con él, y vuelve a abrir el enlace del correo.</AuthMessage>
+      <AuthMessage v-else error>No hay una sesión activa.</AuthMessage>
       <Button as-child class="w-full"><NuxtLink to="/login">Ir a iniciar sesión</NuxtLink></Button>
+      <Button v-if="invited" as-child class="w-full" variant="outline"><NuxtLink to="/registro">Crear mi cuenta</NuxtLink></Button>
     </template>
     <template v-else-if="status === 'failed'">
       <AuthMessage error>No pudimos cargar tu negocio. Comprueba tu conexión e inténtalo de nuevo.</AuthMessage>
@@ -148,13 +163,18 @@ onMounted(load)
           <Button type="button" variant="outline" :disabled="pending" @click="changing = false">Cancelar</Button>
         </div>
       </form>
-      <template v-else-if="showServices">
-        <BusinessServices :tenant-id="profile.tenantId" :can-manage="canManage" />
-        <Button class="w-full" variant="outline" @click="closeServices">Volver a tu negocio</Button>
+      <template v-else-if="section">
+        <BusinessServices v-if="section === 'services'" :tenant-id="profile.tenantId" :can-manage="canManage" />
+        <BusinessSchedule v-else-if="section === 'schedule'" :tenant-id="profile.tenantId" :can-manage="canManage" />
+        <BusinessTeam v-else-if="me" :tenant-id="profile.tenantId" :user-id="me.id" :is-owner="me.role === 'owner'" />
+        <Button class="w-full" variant="outline" @click="closeSection">Volver a tu negocio</Button>
       </template>
       <template v-else>
-        <Button class="w-full" @click="showServices = true; notice = ''">Servicios</Button>
-        <BusinessConfig title="Tu configuración" :terminology="profile.terminology" :services="profile.services" :fields="profile.fields" :policies="profile.policies" />
+        <Button class="w-full" @click="section = 'services'; notice = ''">Servicios</Button>
+        <Button class="w-full" @click="section = 'schedule'; notice = ''">Horarios</Button>
+        <Button v-if="canManage" class="w-full" @click="section = 'team'; notice = ''">Equipo</Button>
+        <!-- Reception and professionals do not see the settings (NA-13). -->
+        <BusinessConfig v-if="canManage" title="Tu configuración" :terminology="profile.terminology" :services="profile.services" :fields="profile.fields" :policies="profile.policies" />
         <template v-if="canManage">
           <Button v-if="profile.canChangeTemplate" class="w-full" variant="outline" @click="startChange">Cambiar tipo de negocio</Button>
           <p v-else class="text-sm text-muted-foreground">El tipo de negocio ya no se puede cambiar: tu negocio ya tiene reservas.</p>

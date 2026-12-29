@@ -1,8 +1,8 @@
-// Steps shared by the two ways a business is created: by staff (SA-05) and by its owner (NA-01). Each runs inside the
-// caller's transaction.
+// Steps shared by the two ways a business is created, by staff (SA-05) and by its owner (NA-01), and by joining one
+// (NA-13). Each runs inside the caller's transaction.
 import { randomUUID } from 'node:crypto'
-import { eq, sql } from 'drizzle-orm'
-import { member, organization } from './auth-schema.ts'
+import { and, eq, isNull, notExists, or, sql } from 'drizzle-orm'
+import { member, organization, session } from './auth-schema.ts'
 import { subscriptionEvent, tenantAccount, tenantSubscription, verticalTemplate, verticalTemplateVersion } from './platform-schema.ts'
 import { businessProfile, service } from './scheduling-schema.ts'
 import { withTenant, type Tx } from './tenant.ts'
@@ -78,4 +78,19 @@ export async function setUpBusiness(
   await tx.insert(tenantSubscription).values({ organizationId, planVersionId, status: trialEndsAt ? 'trial' : 'active', trialEndsAt })
   await tx.insert(subscriptionEvent).values({ organizationId, kind: 'assigned', fromPlanVersionId: null, toPlanVersionId: planVersionId, actorId: input.actorId, reason: input.reason.slice(0, 500) })
   await copyTemplate(tx, organizationId, template.content)
+}
+
+/**
+ * Makes `tenantId` the active business of the user's sessions that have none, or one the user no longer belongs to
+ * (a membership deleted by other means than removing them, NA-13), and of `sessionId`. Sessions at work in another business stay there.
+ */
+export async function activate(tx: Tx, tenantId: string, userId: string, sessionId?: string): Promise<void> {
+  const membership = tx
+    .select({ id: member.id })
+    .from(member)
+    .where(and(eq(member.userId, userId), sql`${member.organizationId} = "session"."active_organization_id"`))
+  await tx
+    .update(session)
+    .set({ activeOrganizationId: tenantId })
+    .where(and(eq(session.userId, userId), or(isNull(session.activeOrganizationId), notExists(membership), sessionId ? eq(session.id, sessionId) : undefined)))
 }

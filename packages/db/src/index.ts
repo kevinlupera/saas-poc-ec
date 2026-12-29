@@ -48,6 +48,8 @@ export {
 export { makeAppointmentRepository, type AppointmentRepositoryAdapter, type AppointmentStatusChangeRow } from './appointment-repository.ts'
 export { createNotificationQueue, createTenantDirectory } from './notification-queue.ts'
 export { makeServiceRepository, type NewServiceRow, type ServiceRepositoryAdapter, type ServiceRow } from './service-repository.ts'
+export { makeTeamRepository, type TeamRepositoryAdapter, type TeamRole } from './team-repository.ts'
+export { makeScheduleRepository, type ScheduleBlockRow, type ScheduleRepositoryAdapter, type ScheduleRow } from './schedule-repository.ts'
 export { makeProviderRegistry, type ProviderInputRow, type ProviderRegistryAdapter } from './provider-registry.ts'
 export { makeSubscriptionPayments, type NewPaymentRow, type StoredPaymentRow, type SubscriptionPaymentsAdapter } from './subscription-payments.ts'
 export { revokePasswordResetTokens } from './verification.ts'

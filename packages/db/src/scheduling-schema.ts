@@ -43,7 +43,10 @@ export const scheduleRule = pgTable(
   ],
 )
 
-/** A professional who takes appointments at one location. `user_id` links the member who may book their own agenda. */
+/**
+ * A professional who takes appointments at one location. `user_id` links the member who may book their own agenda.
+ * Archived when that member leaves the agenda (NA-13): not bookable and out of the plan's count, kept for its appointments.
+ */
 export const professional = pgTable(
   'professional',
   {
@@ -52,6 +55,7 @@ export const professional = pgTable(
     locationId: uuid('location_id').notNull(),
     name: text('name').notNull(),
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

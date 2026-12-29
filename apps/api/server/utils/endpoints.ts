@@ -27,13 +27,20 @@ import {
   type PaymentUseCases,
   type PresentedPayment,
   type Principal,
+  type OutsideOpeningHoursError,
+  type ProfessionalsOutsideError,
+  type Schedule,
+  type ScheduleUseCases,
   type Service,
   type ServiceUseCases,
+  type TeamUseCases,
   type TenantUseCases,
   type SlotTakenError,
   type SlotUnavailableError,
 } from '@saas/core'
 import type {
+  AcceptedInvitationView,
+  AcceptInvitationRequest,
   AssignPlanRequest,
   BusinessProfileView,
   BusinessTypeView,
@@ -42,6 +49,16 @@ import type {
   BookAppointmentRequest,
   BookedAppointment,
   BookingConflict,
+  CancelledInvitationView,
+  ChangeMemberRoleRequest,
+  InvitedMemberView,
+  InviteMemberRequest,
+  MemberChangeView,
+  ReceivedInvitationsView,
+  ScheduleConflict,
+  ScheduleView,
+  SetScheduleRequest,
+  TeamView,
   CreateModuleRequest,
   DefaultMessageChangeView,
   CreateBusinessRequest,
@@ -333,6 +350,56 @@ export const createService = async (services: Pick<ServiceUseCases, 'create'>, p
 
 export const updateService = async (services: Pick<ServiceUseCases, 'update'>, principal: Principal, tenantId: string, serviceId: string, body: UpdateServiceRequest): Promise<ServiceView> =>
   serviceView(await services.update(principal, tenantId, serviceId, body))
+
+// NA-13: the team of a business.
+export async function listTeam(team: Pick<TeamUseCases, 'team'>, principal: Principal, tenantId: string): Promise<TeamView> {
+  const t = await team.team(principal, tenantId)
+  return {
+    ...t,
+    members: t.members.map((m) => ({ ...m, joinedAt: m.joinedAt.toISOString() })),
+    invitations: t.invitations.map((i) => ({ ...i, expiresAt: i.expiresAt.toISOString() })),
+  }
+}
+
+export async function inviteMember(team: Pick<TeamUseCases, 'invite'>, principal: Principal, tenantId: string, body: InviteMemberRequest): Promise<InvitedMemberView> {
+  const invited = await team.invite(principal, tenantId, body)
+  return { ...invited, expiresAt: invited.expiresAt.toISOString() }
+}
+
+export async function cancelInvitation(team: Pick<TeamUseCases, 'cancel'>, principal: Principal, tenantId: string, invitationId: string): Promise<CancelledInvitationView> {
+  await team.cancel(principal, tenantId, invitationId)
+  return { id: invitationId, status: 'cancelled' }
+}
+
+export const changeMemberRole = (team: Pick<TeamUseCases, 'changeRole'>, principal: Principal, tenantId: string, memberId: string, body: ChangeMemberRoleRequest): Promise<MemberChangeView> =>
+  team.changeRole(principal, tenantId, memberId, body)
+
+export const removeMember = (team: Pick<TeamUseCases, 'remove'>, principal: Principal, tenantId: string, memberId: string): Promise<MemberChangeView> => team.remove(principal, tenantId, memberId)
+
+export const receivedInvitations = async (team: Pick<TeamUseCases, 'received'>, principal: Principal): Promise<ReceivedInvitationsView> => ({
+  invitations: (await team.received(principal)).map((i) => ({ ...i, expiresAt: i.expiresAt.toISOString() })),
+})
+
+export const acceptInvitation = (team: Pick<TeamUseCases, 'accept'>, principal: Principal, body: AcceptInvitationRequest): Promise<AcceptedInvitationView> => team.accept(principal, body.invitationId)
+
+// NA-14: weekly hours of the business and its professionals.
+const scheduleView = (s: Schedule): ScheduleView => ({ ...s, professionals: s.professionals.map(({ id, name, blocks }) => ({ id, name, blocks })) })
+
+export const getSchedule = async (schedules: Pick<ScheduleUseCases, 'get'>, principal: Principal, tenantId: string): Promise<ScheduleView> => scheduleView(await schedules.get(principal, tenantId))
+
+export const setOpeningHours = async (schedules: Pick<ScheduleUseCases, 'setOpening'>, principal: Principal, tenantId: string, body: SetScheduleRequest): Promise<ScheduleView> =>
+  scheduleView(await schedules.setOpening(principal, tenantId, body))
+
+export const setProfessionalHours = async (schedules: Pick<ScheduleUseCases, 'setProfessional'>, principal: Principal, tenantId: string, professionalId: string, body: SetScheduleRequest): Promise<ScheduleView> =>
+  scheduleView(await schedules.setProfessional(principal, tenantId, professionalId, body))
+
+/** The 409 body (and the MCP tool error) for hours outside the opening hours. */
+export const scheduleConflict = (e: OutsideOpeningHoursError | ProfessionalsOutsideError): ScheduleConflict => ({
+  code: e.code,
+  message: e.message,
+  weekdays: e.code === 'outside_opening_hours' ? e.weekdays : [],
+  professionals: e.code === 'professionals_outside' ? e.professionals : [],
+})
 
 // SA-17: global providers. Never a secret: hints only.
 const providerView = (p: Provider): ProviderView => ({ ...p, updatedAt: p.updatedAt.toISOString() })
