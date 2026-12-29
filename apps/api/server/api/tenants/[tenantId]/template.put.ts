@@ -4,7 +4,7 @@ defineRouteMeta({
     operationId: 'changeBusinessTemplate',
     summary: "Change this business's type",
     description:
-      "Requires the `business:settings` action inside the tenant (owner, admin, or a key with that scope), and only before the first appointment (NA-01). Replaces the terminology, fields and policies with those of the chosen type, and the sample services still as the earlier type left them; services the business added or edited stay. Repeating it changes nothing.",
+      "Requires the `business:settings` action inside the tenant (owner, admin, or a key with that scope), and only before the first appointment (NA-01). Replaces the terminology, fields and policies with those of the chosen type, and the sample services still as the earlier type left them; services the business added or edited stay. Sending the type the business already has changes nothing, even when that type has a newer version.",
     security: [{ sessionCookie: [] }, { apiKey: [] }],
     parameters: [{ in: 'path', name: 'tenantId', required: true, description: 'Organization id', schema: { type: 'string' } }],
     requestBody: {
